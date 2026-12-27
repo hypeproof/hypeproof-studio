@@ -14,6 +14,8 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewTreeObserver;
+import android.view.WindowManager;
+import android.view.inspector.WindowInspector;
 import androidx.lifecycle.Lifecycle;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.espresso.Espresso;
@@ -270,6 +272,66 @@ final class UiSync {
         }
     }
 
+    /**
+     * The dialog on top of the resumed activity that has no window focus yet; null when there is none.
+     *
+     * Focus reaches a new dialog some time after show(). Until then Espresso's default root matcher does not
+     * take the dialog. It takes the activity behind it, and then waits 10 s for that one window to get the
+     * focus, which the dialog holds by then. Main thread only.
+     */
+    static View dialogWithoutFocus() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null; // WindowInspector is API 29+; CI runs API 35.
+        View waiting = null;
+        for (Activity activity : ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)) {
+            WindowManager.LayoutParams own = params(activity.getWindow().getDecorView());
+            if (own == null) continue;
+            for (View root : WindowInspector.getGlobalWindowViews()) {
+                WindowManager.LayoutParams window = params(root);
+                if (window == null) continue;
+                // A focused popup, such as a list opened inside the dialog, rightly holds the focus.
+                if (window.type >= WindowManager.LayoutParams.FIRST_SUB_WINDOW && root.hasWindowFocus()) return null;
+                if (window.type == WindowManager.LayoutParams.TYPE_APPLICATION && window.token == own.token
+                    && root.getVisibility() == View.VISIBLE && (window.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0)
+                    waiting = root.hasWindowFocus() ? null : root; // Windows come in the order they were opened.
+            }
+        }
+        return waiting;
+    }
+    private static WindowManager.LayoutParams params(View root) {
+        return root.getLayoutParams() instanceof WindowManager.LayoutParams ? (WindowManager.LayoutParams) root.getLayoutParams() : null;
+    }
+
+    /**
+     * Makes every Espresso lookup wait until the open dialog has its window focus, so that it looks into the
+     * dialog and not behind it. It ends with the focus. After FOCUS_MS, Espresso's own bound for a root, the
+     * lookup goes on and fails as before.
+     */
+    static final class DialogFocus implements IdlingResource {
+        private static final long FOCUS_MS = 10_000;
+        private final Handler main = new Handler(Looper.getMainLooper());
+        private volatile ResourceCallback callback;
+        private boolean recheckPosted;
+        private View waiting;
+        private long since;
+        @Override public String getName() { return "window focus of the open dialog"; }
+        @Override public void registerIdleTransitionCallback(ResourceCallback callback) { this.callback = callback; }
+        @Override public boolean isIdleNow() {
+            View dialog = dialogWithoutFocus();
+            if (dialog != waiting) { waiting = dialog; since = SystemClock.uptimeMillis(); }
+            if (dialog == null || SystemClock.uptimeMillis() - since >= FOCUS_MS) return true;
+            // Re-check on the main thread; Espresso does not poll a busy resource.
+            if (!recheckPosted) {
+                recheckPosted = true;
+                main.postDelayed(() -> {
+                    recheckPosted = false;
+                    ResourceCallback current = callback;
+                    if (isIdleNow() && current != null) current.onTransitionToIdle();
+                }, 16);
+            }
+            return false;
+        }
+    }
+
     private static final class ShortTap implements ViewAction {
         private final String label;
         private final JSONArray trace;
@@ -467,6 +529,8 @@ final class UiSync {
                 Espresso.setFailureHandler(focusAware(new DefaultFailureHandler(InstrumentationRegistry.getInstrumentation().getTargetContext())));
                 String leftover = leftoverWithoutFocus();
                 if (leftover != null) throw deviceFocusLost(description.getMethodName() + ": at test start " + leftover, null);
+                DialogFocus dialogFocus = new DialogFocus();
+                IdlingRegistry.getInstance().register(dialogFocus);
                 try {
                     base.evaluate();
                 } catch (DeviceFocusLost lost) {
@@ -480,6 +544,7 @@ final class UiSync {
                         + ": Espresso found no root with window focus ["
                         + (snapshot != null ? "at failure, before teardown: " + snapshot : "no snapshot before teardown") + "]", failure);
                 } finally {
+                    IdlingRegistry.getInstance().unregister(dialogFocus);
                     focusAtFailure = null;
                 }
             }

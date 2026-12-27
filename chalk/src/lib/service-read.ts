@@ -7,7 +7,7 @@ import { instructorAuthorization } from "./connect.ts";
 export async function forwardServiceRead(
   c: ChalkCtx,
   suffix: string,
-  options: { operator?: boolean; retrieval?: boolean } = {},
+  options: { operator?: boolean } = {},
 ): Promise<Response> {
   const rid = c.get("requestId") ?? "no-request-id";
   c.header("cache-control", "no-store");
@@ -22,7 +22,7 @@ export async function forwardServiceRead(
     const operatorSecret = c.req.header("x-hps-operator-secret");
     if (operatorSecret) headers.set("x-hps-operator-secret", operatorSecret);
   }
-  if (!options.retrieval && !headers.has("authorization") && !headers.has("x-hps-operator-secret")) {
+  if (!headers.has("authorization") && !headers.has("x-hps-operator-secret")) {
     return c.json({ error: instructor.ok ? "instructor connection required" : instructor.message, reason: instructor.ok ? "not_connected" : instructor.reason }, 401);
   }
   const search = new URL(c.req.url).search;

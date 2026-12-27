@@ -38,8 +38,22 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
 @MainActor final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     @Published private(set) var turn = VoiceTurn()
     @Published private(set) var status = ""
+    /// The reply text a reading is speaking now; empty when no reading is active. Shown only to UI tests.
+    @Published private(set) var readingText = ""
     @Published private(set) var canReplayOwnVoice = false
     @Published private(set) var timeline = VoiceTimeline()
+    /// The one session that owns capture, connection and queued playback of a voice conversation.
+    @Published private(set) var session = VoiceSession()
+    /// A question whose speaker was not confirmed. It is sent only after the person confirms it.
+    @Published private(set) var pendingConfirmation = ""
+#if DEBUG
+    static let fixtureSentences = ["첫 번째 문장이에요.", "두 번째 문장이에요.", "세 번째 문장이에요.", "네 번째 문장이에요.", "다섯 번째 문장이에요."]
+    private var fixtureSource: VoiceInputDecision.Source?
+    private var fixtureChunk = 0
+    private var fixtureMaxCapture = 0
+    /// Parts still queued right after the latest cancel; a later answer's own queue does not count.
+    private var fixtureCutQueued = -1
+#endif
     private var recognitionDraft = VoiceRecognitionDraft(existingText: "")
     private var captureObserved = false
     private var reviewEnabled = false
@@ -72,6 +86,8 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
     private var emptyCaptureRetries = 0
     private var automaticContinuation = false
     private var nextTurn: (() -> Void)?
+    /// The state of the reply being read aloud; it never listens.
+    private var reading = ReadAloud()
     /// The one voice inventory read in flight; cleared when it returns.
     private var voiceInventoryRead: Task<VoiceInventory, Never>?
     private var playbackSetup: Task<Void, Never>?
@@ -110,6 +126,24 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         case .idle: return "음성 대화"
         }
     }
+    /// Exactly one of connecting, listening, preparing, speaking, muted, ended or error while a session exists.
+    var sessionLabel: String? {
+        switch session.state {
+        case .idle: return nil
+        case .connecting: return "연결 중"
+        case .listening: return "듣는 중"
+        case .preparing: return "응답 준비"
+        case .speaking: return "말하는 중"
+        case .muted: return "음소거"
+        case .ended: return "종료"
+        case .error: return "오류"
+        }
+    }
+    /// A second tap on start, or a reconnect that overlaps a live turn, must not open another listener.
+    private var startIsDuplicate: Bool {
+        !automaticContinuation && session.ownsSession && turn.mode == .conversation
+            && [.authorizing, .listening, .finalizing, .waiting, .speaking].contains(turn.phase)
+    }
     override init() { super.init(); speaker.delegate = self; engine.attach(player) }
 
     /// Transcript updates contain the complete draft; final receives only this capture's words.
@@ -117,6 +151,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
                nextTurn: (() -> Void)? = nil,
                transcript: @escaping (String) -> Void,
                final: @escaping (String, VoiceTurn.Mode) -> Bool) {
+        if mode == .conversation, startIsDuplicate, turn.projectID == projectID { return }
         let retries = automaticContinuation ? emptyCaptureRetries : 0
 #if DEBUG
         fixturePriorToken = turn.token
@@ -126,6 +161,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         emptyCaptureRetries = retries
         self.nextTurn = mode == .conversation ? nextTurn : nil
         let token = turn.start(projectID: projectID, mode: mode)
+        if mode == .conversation { session.handle(.start(token)) }
         record(.start)
         authorizeSpeech(token)
     }
@@ -185,6 +221,14 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         guard turn.token == token, turn.phase == .authorizing else { return }
         record(.microphonePermissionGranted)
         authorizedToken = token
+        if turn.mode == .conversation { session.handle(.permission(token)) }
+#if DEBUG
+        if NativeJourneyFixture.voiceV1 {
+            // The connection is a port: the journey observes "연결 중" until it delivers the connect event.
+            status = "마이크 연결을 준비하고 있어요."
+            return
+        }
+#endif
         resumeIfActive()
     }
     func resumeIfActive() {
@@ -331,7 +375,10 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
     /// Starts a new recognition generation; the previous one, if any, becomes stale.
     private func newInput() -> UUID {
         let input = UUID(); inputToken = input
+        // A microphone request exists only after the connection: capture follows the session.
+        if turn.mode == .conversation { session.handle(.connected(turn.token)) }
 #if DEBUG
+        fixtureMaxCapture = max(fixtureMaxCapture, session.capturing ? 1 : 0)
         fixturePriorInput = fixtureLatestInput; fixtureLatestInput = (turn.token, input)
 #endif
         return input
@@ -433,10 +480,15 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         outputPaused = false
         if engine.isRunning { player.play() }
         record(.playbackResumed)
-        status = "답변을 읽고 있어요. 말하면 답변을 멈추고 들을게요."
+        status = playingStatus
     }
     /// Ends this answer's output; its later synthesis and playback callbacks are stale.
     private func cancelOutput() {
+        // Playing and queued parts are cancelled together; nothing of them can be replayed or counted as heard.
+        session.handle(.interrupt)
+#if DEBUG
+        fixtureCutQueued = session.queuedSegments.count
+#endif
         utteranceID = nil; candidateResume?.cancel(); candidateResume = nil; outputPaused = false
         scheduledPCM = 0; pendingPCM = 0; synthesisEOF = false
         player.stop(); speaker.stopSpeaking(at: .immediate)
@@ -481,6 +533,16 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             recoverEmptyCapture(token); return
         }
+        // Noise, silence and the speaker's own echo are never a command, and a question whose
+        // speaker is unknown waits for the person's confirmation before anything is sent.
+        var sendText = text
+        var held = false
+        if mode == .conversation {
+            let commands = session.handle(.recognized(token, text, recognitionSource))
+            if case .submit(let accepted)? = commands.last { sendText = accepted.text }
+            else if !session.pendingConfirmation.isEmpty { held = true }
+            else { recoverEmptyCapture(token); return }
+        }
         guard turn.advance(token, from: [.listening, .finalizing], to: mode == .conversation ? .waiting : .ready) else { return }
         timeout?.cancel(); endpointTask?.cancel(); stopInput(); request?.endAudio(); recognition?.cancel()
         recognition = nil; request = nil; inputToken = nil
@@ -488,7 +550,36 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         deactivateAudio()
         if mode == .dictation { status = "입력창에 담았어요. 확인하고 직접 기록하거나 보내 주세요." }
         else { status = "답변을 기다리고 있어요." }
-        if !final(text, mode) { fail("인식한 글을 입력창에 남겼어요. 연결 상태를 확인하고 직접 보내 주세요.") }
+        if held {
+            pendingConfirmation = session.pendingConfirmation
+            status = "내가 한 말이 맞나요? 확인하면 보내요. 멈춤을 누르면 글로 고칠 수 있어요."
+            return
+        }
+        if !final(sendText, mode) { fail("인식한 글을 입력창에 남겼어요. 연결 상태를 확인하고 직접 보내 주세요.") }
+    }
+    /// The speaker of Speech.framework results is not identified, so they are unknown and need confirmation.
+    /// Existing journeys deliver their synthetic speech as the person's own; only the Voice V1 journey does not.
+    private var recognitionSource: VoiceInputDecision.Source {
+#if DEBUG
+        if let fixtureSource { return fixtureSource }
+        if NativeJourneyFixture.enabled && !NativeJourneyFixture.voiceV1 { return .user }
+#endif
+        return .unknown
+    }
+    /// Confirms the held question: the one explicit action that lets it be sent.
+    func confirmPendingSpeech() {
+        guard turn.mode == .conversation, turn.phase == .waiting, !pendingConfirmation.isEmpty else { return }
+        guard case .submit(let accepted)? = session.handle(.confirm(turn.token)).last else { return }
+        pendingConfirmation = ""
+        status = "답변을 기다리고 있어요."
+        if !final(accepted.text, .conversation) { fail("인식한 글을 입력창에 남겼어요. 연결 상태를 확인하고 직접 보내 주세요.") }
+    }
+    /// Mute releases the microphone and the queued answer but keeps the conversation's session.
+    func mute() {
+        guard turn.mode == .conversation, isActive else { return }
+        session.handle(.mute)
+        stop(reason: .stopped, endsSession: false)
+        status = "음소거했어요. 마이크와 재생을 껐어요. 음성 대화를 누르면 다시 들어요."
     }
     private func recoverEmptyCapture(_ token: UUID) {
         guard turn.token == token, [.listening, .finalizing].contains(turn.phase) else { return }
@@ -524,8 +615,37 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         defer { automaticContinuation = false }
         nextTurn?()
     }
+    /// Reads one reply that is already on screen. It ends any earlier voice turn, opens no microphone
+    /// and sends nothing; its end, Stop, background and a scope change all end it without listening.
+    func readAloud(_ text: String, projectID: String) {
+        stop(reason: .restart)
+        turn.startReading(projectID: projectID)
+        record(.start)
+        reply(text, projectID: projectID)
+    }
+    private var playingStatus: String {
+        turn.mode == .readAloud ? ReadAloud.readingNotice : "답변을 읽고 있어요. 말하면 답변을 멈추고 들을게요."
+    }
     func reply(_ text: String, projectID: String) {
         guard turn.projectID == projectID, turn.advance(turn.token, from: [.waiting], to: .speaking) else { return }
+        if turn.mode == .conversation, let id = session.lastRequest?.id {
+            var segments = [text]
+#if DEBUG
+            if NativeJourneyFixture.voiceV1 { segments = Self.fixtureSentences }
+#endif
+            session.handle(.response(turn.token, id, segments))
+#if DEBUG
+            if NativeJourneyFixture.voiceV1 {
+                // Device callbacks arrive from the journey; until the first one the answer is only being prepared.
+                fixtureChunk = 0
+                status = "답변 재생 준비 중이에요. 말하면 답변을 멈출게요."
+                startInterruptionInput(turn.token)
+                return
+            }
+#endif
+            // The device plays the whole answer as one segment; a cut answer is then never claimed as heard.
+            session.handle(.synthesized(turn.token, id, 0)); session.handle(.playbackStarted(turn.token, id))
+        }
 #if DEBUG
         if NativeJourneyFixture.heldPlayback {
             // A condition-driven external playback port delivers the actual
@@ -533,14 +653,21 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
             let utterance = AVSpeechUtterance(string: text)
             fixtureUtterance = utterance; beginOutput(utterance)
             record(.syntheticPlaybackQueued)
-            status = "답변을 읽고 있어요. 말하면 답변을 멈추고 들을게요."
+            status = playingStatus
             startInterruptionInput(turn.token)
             speechSynthesizer(speaker, didStart: utterance)
             return
         }
         if NativeJourneyFixture.enabled && !NativeJourneyFixture.realPlayback && !NativeJourneyFixture.slowVoiceInventory {
             let token = turn.token
-            status = "답변을 읽고 있어요. 마이크는 꺼져 있어요."
+            status = ReadAloud.readingNotice
+            // A reading of one chosen reply has no listening turn to hand over to: the synthetic
+            // reading stays until 멈춤, so a journey can read the notice and tap it.
+            if turn.mode == .readAloud {
+                // The synthetic voice inventory is Korean; the text is the one ReadAloud selected.
+                if reading.start(answers: [text], selected: 0, voiceLanguages: ["ko-KR"]) { readingText = reading.utterance ?? "" }
+                return
+            }
             timeout = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 400_000_000)
                 guard !Task.isCancelled, let self, self.turn.token == token else { return }
@@ -585,8 +712,13 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         }
     }
     @inline(never) private func startPlayback(_ text: String, inventory: VoiceInventory) {
+        if turn.mode == .readAloud,
+           !reading.start(answers: [text], selected: 0, voiceLanguages: inventory.voices.map(\.language)) {
+            fail(reading.notice ?? ReadAloud.missingVoiceNotice); return
+        }
+        if turn.mode == .readAloud { readingText = reading.utterance ?? "" }
         guard let index = inventory.preferred else {
-            fail("한국어 읽기 음성을 사용할 수 없어요. 답변을 화면에서 확인해 주세요."); return
+            fail(ReadAloud.missingVoiceNotice); return
         }
         do {
             try activatePlaybackSession()
@@ -595,7 +727,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
             if NativeJourneyFixture.realPlayback { recordRequestedVoice(inventory.voices, utterance: utterance) }
 #endif
             beginOutput(utterance)
-            status = "답변을 읽고 있어요. 말하면 답변을 멈추고 들을게요."
+            status = playingStatus
             record(.playbackQueued)
             startInterruptionInput(turn.token)
             speak(utterance)
@@ -609,7 +741,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
     /// The microphone stays on the shared graph while the answer plays, so a person can correct it.
     /// Each call is a new recognition request with its own generation.
     private func startInterruptionInput(_ token: UUID) {
-        guard turn.token == token, turn.mode == .conversation, turn.phase == .speaking else { return }
+        guard turn.token == token, turn.mode == .conversation, turn.listens, turn.phase == .speaking else { return }
 #if DEBUG
         // Journeys deliver their synthetic recognition through receiveTranscript and acousticCandidate
         // with this request's generation.
@@ -742,7 +874,12 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
             return
         }
 #endif
-        try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        if turn.mode == .readAloud {
+            // Output only: the session never asks for the microphone.
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        } else {
+            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        }
         Self.audioClaim.activating(); try AVAudioSession.sharedInstance().setActive(true)
     }
     @inline(never) private func makeUtterance(_ text: String, voice: AVSpeechSynthesisVoice) -> AVSpeechUtterance {
@@ -786,11 +923,61 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         deliver(pcm); deliver(eof)
     }
 #endif
+#if DEBUG
+    /// What the journey may read: device-facing counts that must match the state the screen shows.
+    var fixtureV1Diagnostics: String {
+        let heard = session.heard.values.flatMap { value -> [String] in
+            if case .known(let segments) = value { return segments }
+            return []
+        }
+        let value: [String: Any] = [
+            "state": session.state.rawValue, "capture": inputToken == nil ? 0 : 1,
+            "capturing": session.capturing, "sessions": session.activeSessions, "maxCapture": fixtureMaxCapture,
+            "queued": session.queuedSegments.count + pendingPCM, "heard": heard.joined(separator: " "),
+            "pending": pendingConfirmation, "cutQueued": fixtureCutQueued
+        ]
+        return (try? JSONSerialization.data(withJSONObject: value)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+    /// Port events of the Voice V1 journey. Controls (start, confirm, mute, stop) come from the screen's buttons.
+    func deliverVoiceV1(_ event: String) {
+        guard NativeJourneyFixture.voiceV1 else { return }
+        switch event {
+        case "connect": resumeIfActive()
+        case "question":
+            guard let input = inputToken else { return }
+            // Silence, noise, background talk and the speaker's own output are not commands.
+            for (words, source) in [("", VoiceInputDecision.Source.silence), ("웅웅", .noise), ("옆 사람 대화", .background), ("스피커 출력", .echo)] {
+                session.handle(.recognized(turn.token, words, source))
+            }
+            fixtureSource = .unknown; defer { fixtureSource = nil }
+            receiveTranscript("노션을 설명해 줘", isFinal: true, token: turn.token, input: input)
+        case "chunk":
+            guard let id = session.responseID else { return }
+            let index = fixtureChunk; fixtureChunk += 1
+            if index < Self.fixtureSentences.count { session.handle(.synthesized(turn.token, id, index)) }
+            if index == 0 { session.handle(.playbackStarted(turn.token, id)) }
+            // The device reports each sentence played when the next one starts.
+            if index > 0 { session.handle(.played(turn.token, id, index - 1)) }
+        case "correction":
+            guard let input = inputToken else { return }
+            fixtureSource = .user; defer { fixtureSource = nil }
+            receiveTranscript("Norton이 아니라 Notion이야", isFinal: true, token: turn.token, input: input)
+        default: break
+        }
+    }
+#endif
     func record(_ event: VoiceTimeline.Event) {
         timeline.record(event, phase: turn.phase, now: ProcessInfo.processInfo.systemUptime)
     }
-    func stop(reason: VoiceTimeline.Event = .stopped) {
+    func stop(reason: VoiceTimeline.Event = .stopped, endsSession: Bool = true) {
         record(reason)
+        if endsSession {
+            let ending: VoiceSession.End = reason == .background ? .background : reason == .scopeChanged ? .screenExit : reason == .failed ? .failure : .stop
+            session.handle(.end(ending))
+        }
+        pendingConfirmation = ""
+        reading.handle(reason == .background ? .background : reason == .scopeChanged ? .conversationChanged : .stopPressed)
+        readingText = ""
         turn.stop(); timeout?.cancel(); timeout = nil; endpointTask?.cancel(); endpointTask = nil
         endpoint = nil; recognitionDraft = VoiceRecognitionDraft(existingText: ""); emptyCaptureRetries = 0; nextTurn = nil; authorizedToken = nil
 #if DEBUG
@@ -835,12 +1022,15 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
     func completeReply() {
         guard turn.advance(turn.token, from: [.waiting, .speaking], to: .ready) else { return }
         record(.ready)
+        // The answer was played to its end: it is heard in full, not a cut one.
+        if turn.mode == .conversation, let id = session.responseID { session.handle(.played(turn.token, id, 0)) }
         cancelOutput()
         // The interruption microphone of this answer ends with it; the next turn opens its own capture.
         stopInput(); request?.endAudio(); recognition?.cancel(); request = nil; recognition = nil; inputToken = nil
         deactivateAudio()
-        guard turn.mode == .conversation, UIApplication.shared.applicationState == .active, nextTurn != nil else {
-            status = "답변을 받았어요. 준비되면 다시 말해 주세요."; return
+        if turn.mode == .readAloud { reading.handle(.finished); readingText = "" }
+        guard turn.continuesAfterReply, UIApplication.shared.applicationState == .active, nextTurn != nil else {
+            status = turn.mode == .readAloud ? "답변 읽기를 마쳤어요." : "답변을 받았어요. 준비되면 다시 말해 주세요."; return
         }
         // The screen checks its current account, request and draft before opening
         // a new capture. Stop/navigation clears this callback and invalidates tokens.

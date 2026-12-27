@@ -8,7 +8,7 @@ const bundle = await build({ entryPoints:[fileURLToPath(new URL('../src/chatPane
 const module = { exports:{} };
 vm.runInNewContext(bundle.outputFiles[0].text, { module, exports:module.exports, require:id=>id==='vscode'?{}:require(id), console, Buffer, process, setTimeout, clearTimeout, setInterval, clearInterval, URL, AbortSignal, TextEncoder, TextDecoder });
 const provider = Object.create(module.exports.ChatPanelProvider.prototype);
-Object.assign(provider, { _instructorMode:{isInstructor:false}, resolveCoachCwd:()=>'/activity', turnRequestScope:()=> 'activity/task', taskChanging:false, connectionChanging:false });
+Object.assign(provider, { decidedSeat:'learner', resolveCoachCwd:()=>'/activity', turnRequestScope:()=> 'activity/task', taskChanging:false, connectionChanging:false });
 for (const profile of [{activity_kind:'personal'}, {activity_kind:'trial'}, {pass:{}}, {activity_kind:'classroom',minor_cohort:true}, {lesson:{}}]) {
   provider.cachedProfile = profile;
   assert.equal(provider.activityTrashBinding.root,'/activity');
@@ -16,8 +16,8 @@ for (const profile of [{activity_kind:'personal'}, {activity_kind:'trial'}, {pas
 }
 provider.cachedProfile = null; assert.equal(provider.activityTrashBinding,undefined);
 provider.cachedProfile = {activity_kind:'classroom'};
-for (const instructor of [true,null]) { provider._instructorMode.isInstructor=instructor; assert.equal(provider.activityTrashBinding,undefined); }
-provider._instructorMode.isInstructor=false;provider.taskChanging=true;assert.equal(provider.activityTrashBinding,undefined);
+for (const seat of ['instructor','undecided']) { provider.decidedSeat=seat; assert.equal(provider.activityTrashBinding,undefined); }
+provider.decidedSeat='learner';provider.taskChanging=true;assert.equal(provider.activityTrashBinding,undefined);
 provider.taskChanging=false;provider.connectionChanging=true;assert.equal(provider.activityTrashBinding,undefined);
 // Default-off for every seat (DEC-12, Confirmed by Jay: no): the shipped setting is false, machine-scoped.
 const manifest = JSON.parse(require('node:fs').readFileSync(new URL('../package.json', import.meta.url), 'utf8'));

@@ -29,6 +29,8 @@ import {
   ISSUER_REPLACE_BLOCKED,
   MINT_BLOCKED,
   ENTER_OPEN_FAILED,
+  ENTER_NO_ISSUER,
+  ENTER_ALREADY,
 } from "../src/rehearsalSeat.ts";
 import { ISSUER_TOKEN_KEY } from "../src/mintStudentTokenHelpers.ts";
 
@@ -61,7 +63,7 @@ function makeWindow({ store, root, openFails = 0, now = 1_000_000 }) {
     openFolder: async (folder) => {
       if (failOpens > 0) { failOpens--; throw new Error("open failed"); }
       events.opened.push(folder);
-      win.root = folder; // a reload: the next activation runs in the new folder
+      win.root = folder || undefined; // a reload: the next activation runs in the new folder, or in a window without one
     },
     bindStudentToken: async (token) => {
       if (token !== STUDENT) throw new Error("wrong token");
@@ -108,6 +110,50 @@ await t("enter: the issuer leaves its own key, the return key holds it, and the 
   assert.equal(store.get(REHEARSAL_RETURN_KEY), ISSUER);
   assert.deepEqual(win.events.opened, [folder]);
   assert.equal(await hasReturnIssuer(win.host), true);
+});
+
+// #5160 — an instructor who comes from the start screen has no work folder open.
+await t("no work folder: the rehearsal opens, and its end leads back to a window without a folder, with the credential", async () => {
+  const { store, win } = fresh(undefined);
+  win.root = undefined;
+  await enterAndBind(store, win);
+  assert.deepEqual([win.events.opened, win.events.bound], [[folder], [folder]]);
+  assert.equal(await endRehearsal(win.host), "reloading");
+  assert.deepEqual([win.events.opened, win.root], [[folder, ""], undefined], "the rehearsal folder is closed, no other folder is opened");
+  assert.equal(await resumeOnActivation(win.host), "done");
+  assert.equal(store.get(ISSUER_TOKEN_KEY), ISSUER);
+  assert.deepEqual([store.has(REHEARSAL_RETURN_KEY), store.has(REHEARSAL_SEAT_KEY), store.has("__student_binding__")], [false, false, false], "nothing of the rehearsal is left");
+  assert.deepEqual([win.events.notified, await resumeOnActivation(win.host)], [[], "none"], "no notice, and the next start is a plain one");
+  // A second rehearsal from the same window without a folder.
+  await enterAndBind(store, win);
+  assert.equal(await endRehearsal(win.host), "reloading");
+  assert.deepEqual([await resumeOnActivation(win.host), store.get(ISSUER_TOKEN_KEY), win.root, win.events.notified], ["done", ISSUER, undefined, []], "and back again");
+});
+
+await t("a refusal names its reason: no instructor credential, or a rehearsal that is still running", async () => {
+  const { store, win } = fresh();
+  await enterAndBind(store, win);
+  await assert.rejects(() => enterRehearsal(win.host, enterInput()), (e) => e.message === ENTER_ALREADY);
+  await endRehearsal(win.host); await resumeOnActivation(win.host);
+  store.delete(ISSUER_TOKEN_KEY);
+  await assert.rejects(() => enterRehearsal(win.host, enterInput()), (e) => e.message === ENTER_NO_ISSUER);
+});
+
+await t("no work folder: the app closed during the rehearsal and opened without a folder gives the credential back", async () => {
+  const { store, win } = fresh(undefined);
+  win.root = undefined;
+  await enterAndBind(store, win);
+  const again = makeWindow({ store, root: undefined });
+  assert.equal(await resumeOnActivation(again.host), "done");
+  assert.deepEqual([store.get(ISSUER_TOKEN_KEY), again.events.opened], [ISSUER, []]);
+});
+
+await t("a work folder is still the way back when the app opens without one", async () => {
+  const { store, win } = fresh();
+  await enterAndBind(store, win);
+  const again = makeWindow({ store, root: undefined });
+  assert.equal(await resumeOnActivation(again.host), "reloading");
+  assert.deepEqual(again.events.opened, [HOME]);
 });
 
 await t("control: before enter the issuer key is readable (a consumer sees the credential)", async () => {
@@ -291,7 +337,10 @@ await t("guard setInstructorToken control: no return held → the typed credenti
 await t("approved copy: the three sentences match the chalk-po wording exactly", () => {
   assert.equal(ISSUER_REPLACE_BLOCKED, "리허설을 끝낸 뒤에 강사 토큰을 바꾸세요.");
   assert.equal(MINT_BLOCKED, "리허설을 끝낸 뒤에 학생 토큰을 발급하세요.");
-  assert.equal(ENTER_OPEN_FAILED, "리허설 창을 열지 못했습니다. 강사 자격은 그대로입니다.");
+  // #5160 — the approved sentences, then the next step.
+  assert.equal(ENTER_OPEN_FAILED, "리허설 창을 열지 못했습니다. 강사 자격은 그대로입니다. 다시 눌러 주세요. 그래도 안 열리면 앱을 껐다가 켜 주세요.");
+  assert.equal(ENTER_NO_ISSUER, "강사 연결이 끊겨서 리허설을 열지 못했습니다. 강사 코드를 다시 입력한 뒤 눌러 주세요.");
+  assert.equal(ENTER_ALREADY, "이미 리허설 중입니다. 리허설 창에서 '끝내고 돌아가기'를 눌러 주세요. 그 창이 없으면 앱을 껐다가 켜 주세요.");
 });
 
 await t("static: the mask list hides both new keys, and the forget command and mint paths also clear the return key", () => {

@@ -253,6 +253,8 @@ const OLD_SCREENS = {
 // CGP-DS-D-015: only ChatPanel/adult-timeline was re-taken; the `dots` icon is now three filled circles
 // (<g fill="currentColor" stroke="none"> with three <circle r="1.5">) instead of a 2.6-stroke <path>.
 // The dumps of main and this branch differ only in that one element (diffed with HPS_A5_DUMP_DIR).
+// REQ-STUDIO-CLASS-CHAT-VISIBLE: the six ChatPanel digests were re-taken (TZ=UTC); the instructor inbox is built before the
+// return, so React's useId values (:R…:) shift. With ids normalized the dumps of main and this branch are byte-identical.
 // CGP-SHELL-R-006: only the effort labels change to Korean in five affected renders.
 // CGP-DS-D-022: the six ChatPanel digests were re-taken (TZ=UTC) because the footer now always mounts one
 // empty polite status region and one empty assertive region so copy results are announced. The dumps of
@@ -288,15 +290,21 @@ const OLD_SCREENS = {
 // Re-recorded for CGP-SHELL-R-026 (TZ=UTC): ChatPanel lost the blocked-link banner's state hooks, so React's useId
 // counters (:R…:) shift by two. With the ids normalized every ChatPanel render is byte-identical to main's; the
 // EffortControl digests are unchanged.
+// Re-recorded for SX-03 (#5216, TZ=UTC): the lesson header lost button.hp-mission-growth, which opened nothing. Diffed against main
+// 4d46a2092 with HPS_A5_DUMP_DIR: that one button is the only change on each of the six ChatPanel screens; the five EffortControl
+// digests are unchanged.
+// Re-recorded for the removed instructor view (#5155, TZ=UTC): ChatPanel lost its instructor hooks, so React's useId counters (:R…:)
+// shift. With the ids normalized each of the six ChatPanel screens is byte-identical to the one before; the EffortControl digests are
+// unchanged.
 const BASE = {
   // Re-recorded for CGP-CHAT-R-004 (TZ=UTC): a non-personal ChatPanel draws the 계획 먼저 chip in the composer's button row;
   // that button is the only markup change, so the composer height is unchanged (the personal seat uses the tools menu).
-  "ChatPanel/adult-plain": "9dd26509f4d51fbe9be29b9026b78a299515b2266e9c2a29c2ad90b0c99a8de7",
-  "ChatPanel/adult-effort-observed": "633eec920f792b9b59dccf7c377f52a167a60f8b11fe76824548e65e1859c1c8",
+  "ChatPanel/adult-plain": "ade1a47a6413d07c8b6446e597ce9cbd0128d516d5c0071859b53c9bb5f27fd7",
+  "ChatPanel/adult-effort-observed": "600322f61fb75955af81fb8f4a0e75c97143a5869fb4f6dfd24557d374db6313",
   // UX W12 groups steps belonging to a user turn. TOOL_LINES has no question, so these legacy
   // records retain their standalone presentation and the original main digest.
-  "ChatPanel/adult-timeline": "8e16becd7c169dc22147b10e441b7b92ca16284605f1930d8c9163cee0f8f81f",
-  "ChatPanel/kids": "1fc07c592fe456d7e542849f483a47295ff4006b0beffcacfe21217fee35b375",
+  "ChatPanel/adult-timeline": "2bed33b4b52fa70bb0babe9942b96c705e0e5a64625003b0ec5d3d0ab36e02d5",
+  "ChatPanel/kids": "572c21f7b7d24dfba0cbb5225e770e8f7526fec3e946570f1f8df03211942a44",
   "EffortControl/policy-observed": "0a4702c02aad246ce9e4111da47883d0ce562ad70b752c373defb87000f03895",
   "EffortControl/policy-loading": "b25cf34b92c35339417db49ebb142b5ef6dbce91b05afd563aa4c8ed6a6074d6",
   "EffortControl/unknown": "609bf49f1ec2494fba2b6e00acb2a52c15fee9d01269a0e0f68af80525d20dce",
@@ -319,8 +327,8 @@ const BASE = {
   // Re-recorded for CGP-SHELL-R-019 (#4086, TZ=UTC): the six ChatPanel screens' lesson tip row now also draws the
   // 팁 그만 보기 button. Diffed against origin/main 7e8e1fafb with HPS_A5_DUMP_DIR: that one added element is the
   // only change on each screen; the five EffortControl digests are unchanged.
-  "ChatPanel/classroom-class-funded": "bf44e7ebadcb688823157d781bd041111b28c86ea7490fb6daabbf26abe94fee",
-  "ChatPanel/classroom-access-unknown": "211625537ad6ad1037d937706f6158248414a9e4bd11aebfda643ad9b877ede6",
+  "ChatPanel/classroom-class-funded": "faa5f9a952f8529d0bee4ac0c58f10fa36164db58c645b5f7c30fd5719680557",
+  "ChatPanel/classroom-access-unknown": "7f863a4a2f94e44f3ffd8a4191d8963371e487ecc8bf55f114751925e8ce0a90",
 };
 
 async function test_tc_1174_unowned_legacy_steps_stay_standalone_before_a_question() {

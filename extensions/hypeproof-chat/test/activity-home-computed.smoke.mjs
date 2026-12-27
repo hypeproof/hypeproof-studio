@@ -144,7 +144,7 @@ async function runMatrix(b, extraCss) {
   for (const { theme, width, forced, reduced } of combos) {
     const where = `personal/${theme}/${width}${forced ? '/forced' : ''}${reduced ? '/reduced-transparency' : ''}`;
     await open(b, 'personal', theme, width, forced, extraCss, reduced);
-    if (width <= 700) { await b.evaluate(`document.querySelector('.tw-rail-toggle').click()`); await wait(b, `!!document.querySelector('.tw-rail') && document.querySelector('.tw-rail').getClientRects().length > 0`); }
+    if (width < 900) { await b.evaluate(`document.querySelector('.tw-rail-toggle').click()`); await wait(b, `!!document.querySelector('.tw-rail') && document.querySelector('.tw-rail').getClientRects().length > 0`); }
     await wait(b, `!!document.querySelector('#tw-home-tab-tasks')`);
     // A typed draft, through React's own input path.
     await b.evaluate(`(() => { const t = document.querySelector('textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, ${JSON.stringify(DRAFT)}); t.dispatchEvent(new Event('input', { bubbles: true })); })()`);

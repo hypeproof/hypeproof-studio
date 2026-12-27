@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
-import { parseTrialOffer, trialEntryNote, fetchTrialOffer } from '../src/trialOffer.ts';
+import { parseTrialOffer, trialEntryNote, fetchTrialOffer, readTrialOffer } from '../src/trialOffer.ts';
 const require = createRequire(import.meta.url);
 
 const CODE_LINE = '지금은 발급받은 체험 코드가 있어야 시작할 수 있습니다.';
@@ -66,6 +66,9 @@ const CODE_LINE = '지금은 발급받은 체험 코드가 있어야 시작할 �
   assert.equal(await fetchTrialOffer('https://service.test/v1', async () => new Response('{}', { status: 404 })), null);
   assert.equal(await fetchTrialOffer('https://service.test/v1', async () => { throw new Error('offline'); }), null);
   assert.equal(await fetchTrialOffer('https://service.test/v1', async () => new Response('not json', { status: 200 })), null);
+  // #4287: "the Service offers nothing" and "no usable answer" are told apart.
+  assert.equal(await readTrialOffer('https://service.test/v1', async () => new Response('{}', { status: 404 })), null);
+  for (const no of [async () => { throw new Error('offline'); }, async () => new Response('{}', { status: 503 }), async () => new Response('<html>', { status: 200 })]) assert.equal(await readTrialOffer('https://service.test/v1', no), 'unreadable');
   console.log('PASS fetch: GET /trial/offer without credentials; 404/offline/garbage → null');
 }
 

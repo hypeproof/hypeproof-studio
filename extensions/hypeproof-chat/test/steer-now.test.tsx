@@ -320,6 +320,8 @@ for (const [mode, config] of [["personal", personal], ["classroom", classroom]] 
     const h = await harness(config);
     await h.park("멈추고 생각할래");
     const stop = h.host.findAll((e) => e.localName === "button" && (e.getAttribute("class") ?? "").includes("hps-btn-stop"))[0];
+    // The learner reads a Korean word: on the button in a class, in its label where the button is an icon.
+    ok(`${stop.textContent}${stop.getAttribute("aria-label") ?? ""}`.includes("멈추기"), "the button says 멈추기");
     await h.press(stop);
     await h.set({ streaming: false, streamingId: null, stopNotice: "답변 생성이 중지되었습니다. 다시 채팅을 입력해주세요." });
     eq(h.sent.length, 0, "plain Stop never sends");

@@ -557,7 +557,7 @@ const reset = () => { posted.length = 0; opened.length = 0; copied.length = 0; i
 // Wiring: the preview forwards only a bounded http(s) string, and extension.ts routes it as a preview link.
 const preview = readFileSync(new URL("../src/previewProvider.ts", import.meta.url), "utf8");
 ok(/msg\?\.type === "preview_open_link"\) \{\s*if \(typeof msg\.href === "string" && msg\.href\.length <= 4096 && \/\^https\?:/.test(preview), "the panel forwards only bounded http(s) strings");
-ok(/injectInnerCsp\(injectLinkRelay\(baseAware\)/.test(preview), "every rendered page carries the relay");
+ok(/injectInnerCsp\(injectFirst\(injectLinkRelay\(baseAware\), /.test(preview), "every rendered page carries the relay");
 const ext = readFileSync(new URL("../src/extension.ts", import.meta.url), "utf8");
 ok(/preview\.onOpenLink\(\(href\) => void provider\.openLearnerLink\(href, "preview"\)\)/.test(ext), "extension.ts routes it as a preview link");
 console.log(`PASS link confirm host: ${checks} checks (request, browser-panel guard, chat/adult/preview/browser/fail-closed/Chalk)`);

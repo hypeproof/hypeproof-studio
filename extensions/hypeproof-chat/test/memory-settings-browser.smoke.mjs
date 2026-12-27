@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { THEMES } from './lib/vscode-default-themes.mjs';
 import { chatConfig } from './sx-screen-fixtures.mjs';
+import { memoryHarness, memoryItem, serviceMemory } from './fixtures/memory-service.ts';
 import { findChromium, launch } from './lib/headless-chromium.mjs';
 
 const { MEMORY_SETTINGS_COPY } = await import('../src/activityMemoryView.ts');
@@ -57,6 +58,56 @@ const probe = `(()=>{const s=document.querySelector('dialog[open] [data-testid=m
 const key = async (k, modifiers = 0) => { for (const type of ['rawKeyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key: k, code: k, windowsVirtualKeyCode: { Tab: 9, Escape: 27 }[k], modifiers }); await settle(60); };
 const evalAsync = async (expression) => { const r = await b.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? 'evaluate failed'); return r.result.value; };
 const deletes = () => b.evaluate(`window.posted.filter(m=>m.type==='activityMemoryAction')`);
+
+// Open the same menu/settings path with account memory supplied through the production client.
+async function test_tc_1194_account_memory_service_fields_and_styles_in_settings(tag) {
+  const longItem = { ...memoryItem(), title: '그림과색칠을좋아하는기억'.repeat(12) };
+  const nullItem = { ...memoryItem('0b1f6a52-3c1e-4d7a-9a51-000000000009'), title: null };
+  for (const response of [serviceMemory('on', [longItem, nullItem]), serviceMemory('paused', [longItem, nullItem]), serviceMemory('none', [longItem, nullItem]),
+    serviceMemory('on', [nullItem]),
+    { ...serviceMemory(), items: {} }, { ...serviceMemory(), state: 'unknown' }]) {
+    await evalAsync(`(async()=>{const d=document.querySelector('dialog.hps-preferences[open]');
+      d.querySelector('header button').click(); await Promise.allSettled(d.getAnimations().map(a=>a.finished));})()`); await settle();
+    await send({ type: 'config', config: { ...config, accountSignedIn: true } });
+    await openSettings();
+    const request = await b.evaluate(`window.posted.filter(m=>m.type==='memoryRecall' && m.action==='load').at(-1)`);
+    assert.ok(request, `${tag}: settings requests account memory`);
+    const host = memoryHarness(); host.world.getBody = response;
+    await send({ type: 'memoryRecallState', requestId: request.requestId, action: request.action, reply: await host.client.handle(request) });
+    await b.evaluate(`document.querySelector('#hps-memory-recall-entry').click()`); await settle();
+    const shown = await b.evaluate(`(()=>{
+      const s=document.querySelector('dialog[open] .hps-memory-recall');
+      const labels=[...s.querySelectorAll('dt')], values=[...s.querySelectorAll('dd')];
+      const nodes=[...s.querySelectorAll('h3,dt,dd,button')];
+      return {text:s.textContent, labels:labels.map(e=>e.textContent),
+        rows:[...s.querySelectorAll('.hps-memory-settings-list > li')].map(li=>({title:li.querySelector('h3')?.textContent??null,
+          words:[...li.querySelectorAll('dd p')].map(e=>e.textContent), interpretation:li.querySelectorAll('dd')[1]?.textContent})),
+        buttons:[...s.querySelectorAll('button')].map(e=>e.textContent.trim()), error:!!s.querySelector('[role=alert]'),
+        styles:nodes.map(e=>{const c=getComputedStyle(e);return {font:parseFloat(c.fontSize),wrap:c.overflowWrap}}),
+        weights:labels.map(e=>getComputedStyle(e).fontWeight),
+        definitions:values.map(e=>{const c=getComputedStyle(e);return {margin:c.marginInlineStart,whiteSpace:c.whiteSpace}}),
+        overflow:s.scrollWidth>s.clientWidth+1 || document.scrollingElement.scrollWidth>innerWidth};
+    })()`);
+    if (!Array.isArray(response.items) || response.state === 'unknown') {
+      assert.equal(shown.error, true, `${tag}: malformed Service response is visible as failure`);
+      assert.ok(shown.buttons.includes('다시 시도'));
+      assert.ok(!shown.buttons.includes('기억 멈추기'));
+      assert.ok(!shown.text.includes('아직 저장된 기억이 없어요'));
+      continue;
+    }
+    const items = response.items;
+    assert.deepEqual(shown.labels, items.flatMap(() => ['내가 한 말', 'Studio의 해석']));
+    assert.deepEqual(shown.rows, items.map(i => ({ title: i.title, words: i.own_words, interpretation: i.interpretation })), `${tag}: a null title shows no title line`);
+    assert.ok(shown.buttons.includes(response.state === 'paused' ? '다시 기억하기' : '기억 멈추기'));
+    assert.ok(shown.text.includes(response.state === 'paused' ? '계정 기억이 멈춰 있어요' : '계정 기억이 켜져 있어요'));
+    assert.equal(shown.error, false);
+    assert.ok(shown.styles.every(s=>s.font>=14 && s.wrap==='anywhere'), `${tag}: account text stays readable and wraps`);
+    assert.deepEqual(shown.weights, shown.labels.map(() => '600'));
+    assert.deepEqual(shown.definitions, shown.labels.map(() => ({margin:'0px',whiteSpace:'pre-wrap'})));
+    assert.equal(shown.overflow, false, `${tag}: long account memory stays inside the settings`);
+  }
+  console.log(`PASS test_tc_1194_account_memory_service_fields_and_styles_in_settings ${tag}`);
+}
 
 let states = 0;
 try {
@@ -156,6 +207,7 @@ try {
     // No store on this seat: no section.
     await send({ type: 'activityMemoryState', view: null });
     assert.equal(await b.evaluate(probe), null, `${tag}: no view, no list`);
+    await test_tc_1194_account_memory_service_fields_and_styles_in_settings(tag);
     states++;
   }
   console.log(`PASS memory settings: ${states} layouts (dark/light, 1420/800/320, forced colours)`);

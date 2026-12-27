@@ -53,9 +53,17 @@ async function run() {
  for (let i=0;i<3;i++) await key(source, 'ArrowLeft', {shiftKey:true}); assert.equal(size(source), 400);
  for (let i=0;i<4;i++) await key(source, 'ArrowRight', {shiftKey:true}); assert.equal(size(source), 240);
  window.innerWidth = 800; await act(() => window.dispatchEvent({type:'resize'} as any));
- assert.equal(host.querySelector('.tw-splitter-sources'), null); assert.ok(host.querySelector('.tw-splitter-rail'));
+ assert.equal(host.querySelector('.tw-splitter-sources'), null);
+ // collapses sidebar under 900px: crossing below 900 collapses the rail and drops its splitter until the toggle opens it.
+ assert.equal(host.querySelector('.tw-splitter-rail'), null, 'collapses sidebar under 900px');
+ assert.equal(host.querySelector('.tw-rail-toggle').getAttribute('aria-expanded'), 'false');
+ await act(() => click(host.querySelector('.tw-rail-toggle')));
+ assert.equal(host.querySelector('.tw-rail-toggle').getAttribute('aria-expanded'), 'true');
+ assert.ok(host.querySelector('.tw-splitter-rail'), 'the toggle opens the rail with its splitter at 800px');
  host.querySelector('.tw-splitter-rail').focus();
- window.innerWidth = 600; await act(() => window.dispatchEvent({type:'resize'} as any)); assert.equal(host.querySelector('[role="separator"]'), null); assert.equal(doc.activeElement, host.querySelector('.tw-rail-toggle')); 
+ window.innerWidth = 600; await act(() => window.dispatchEvent({type:'resize'} as any)); assert.equal(host.querySelector('[role="separator"]'), null); assert.equal(doc.activeElement, host.querySelector('.tw-rail-toggle'));
+ assert.equal(host.querySelector('[aria-modal="true"]'), null, 'shrinking to phone width closes the inline rail instead of turning it into a modal');
+ assert.equal(host.querySelector('.tw-rail-toggle').getAttribute('aria-expanded'), 'false');
  await render(false); await act(() => click(host.querySelector('.hps-skip-input'))); assert.equal(doc.activeElement, host.querySelector('textarea'));
  await act(() => root.unmount());
  const second = mountPoint(), r = createRoot(second); doc.body.focus();

@@ -1,6 +1,6 @@
 // CGP-AGENT-D-026 (DES-CGP-AGENT-64, REQ-STUDIO-PERF-TRACE): the real mounted ChatPanel with the shipped CSS in
 // headless Chromium. While the host reports a 느려요 기록, a red "기록 중 · 멈추기" pill sits above the composer in
-// personal, classroom and instructor chat, dark and light, at 320/800/1420 px: a 44px target, text at least 14px,
+// personal and classroom chat, dark and light, at 320/800/1420 px: a 44px target, text at least 14px,
 // ink at least 4.5:1 on a red fill, the fill at least 3:1 against the panel, inside the window, with a focus ring,
 // and an edge plus a ring in forced colours. The panel asks for the state on mount; a press sends the recording's
 // own id once (a second press waits); the host's "not recording" removes it.
@@ -16,7 +16,7 @@ const bin=findChromium();if(!bin){if(process.env.FOCUS_REQUIRE_BROWSER==='1')thr
 const props=chatPanelProps(),callbacks=Object.entries(props).filter(([,v])=>typeof v==='function').map(([k])=>`${k}:()=>{}`).join(',');
 const asset=await build({entryPoints:[`${root}/webview-ui/src/main.tsx`],bundle:true,write:false,outdir:'out',loader:{'.svg':'dataurl'},logLevel:'silent'});
 const css=asset.outputFiles.find(f=>f.path.endsWith('.css')).text;
-const js=(await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{ChatPanel}from'./src/ChatPanel';window.mount=(config,instructor)=>createRoot(document.getElementById('root')).render(<ChatPanel {...${JSON.stringify(props)}} {...{${callbacks}}} config={config} instructor={instructor} onSend={()=>{}}/>);`,resolveDir:root+'/webview-ui',loader:'tsx'},bundle:true,write:false,outdir:'fixture-assets',format:'iife',platform:'browser',loader:{'.svg':'dataurl'},logLevel:'silent'})).outputFiles.find(f=>f.path.endsWith('.js')).text;
+const js=(await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{ChatPanel}from'./src/ChatPanel';window.mount=config=>createRoot(document.getElementById('root')).render(<ChatPanel {...${JSON.stringify(props)}} {...{${callbacks}}} config={config} onSend={()=>{}}/>);`,resolveDir:root+'/webview-ui',loader:'tsx'},bundle:true,write:false,outdir:'fixture-assets',format:'iife',platform:'browser',loader:{'.svg':'dataurl'},logLevel:'silent'})).outputFiles.find(f=>f.path.endsWith('.js')).text;
 const browser=await launch(bin),evidence=process.env.PERF_TRACE_PILL_EVIDENCE;if(evidence)mkdirSync(evidence,{recursive:true});
 const until=async(expr,ms=3000)=>{const end=Date.now()+ms;for(;;){if(await browser.evaluate(`!!(${expr})`))return true;if(Date.now()>end)return false;await new Promise(r=>setTimeout(r,40));}};
 const delay=()=>new Promise(r=>setTimeout(r,80));
@@ -29,13 +29,13 @@ const measure=()=>browser.evaluate(`(()=>{const b=document.querySelector('[data-
    font:parseFloat(getComputedStyle(label).fontSize),fg:s.color,bg:s.backgroundColor,panel:panel(b),border:parseFloat(s.borderTopWidth),borderStyle:s.borderTopStyle,borderColor:s.borderTopColor,icon:!!b.querySelector('svg[data-icon=stop][aria-hidden=true]')}})()`);
 let cases=0;
 try{
- for(const seat of ['personal','classroom','instructor'])for(const dark of [false,true])for(const width of [320,800,1420]){
+ for(const seat of ['personal','classroom'])for(const dark of [false,true])for(const width of [320,800,1420]){
   const label=`${seat}/${dark?'dark':'light'}/${width}`;
   const kind=seat==='personal'?'personal':'classroom';
-  const config=chatConfig(3,{profile:{...chatConfig().profile,lesson:null,activity_kind:kind},activity:{id:'a1',name:'작업',kind,workspace:'/w',verified:true},...(seat==='instructor'?{isInstructor:true}:{}),...(seat==='personal'?{taskWorkspace:{scope:'a',revision:1,activeTaskId:'t1',tasks:[{id:'t1',title:'작업',createdAt:1,updatedAt:1,messageCount:0}],sourceSelection:null}}:{})});
+  const config=chatConfig(3,{profile:{...chatConfig().profile,lesson:null,activity_kind:kind},activity:{id:'a1',name:'작업',kind,workspace:'/w',verified:true},...(seat==='personal'?{taskWorkspace:{scope:'a',revision:1,activeTaskId:'t1',tasks:[{id:'t1',title:'작업',createdAt:1,updatedAt:1,messageCount:0}],sourceSelection:null}}:{})});
   const vars=Object.entries(THEMES[dark?'Dark+':'Light+']).filter(([k,v])=>typeof v==='string'&&!['kind','file'].includes(k)).map(([k,v])=>`--vscode-${k.replaceAll('.','-')}:${v}`).join(';');
   await browser.load(`<html style="${vars}"><style>${css}</style><body class="${dark?'vscode-dark':'vscode-light'}" style="background:var(--vscode-sideBar-background)"><div id="root"></div><script>window.posted=[];window.acquireVsCodeApi=()=>({postMessage:m=>posted.push(m),getState:()=>({}),setState:()=>{}});</script><script>${js}</script></body></html>`,{width,height:900,dark});
-  await browser.evaluate(`mount(${JSON.stringify(config)},${seat==='instructor'})`);await delay();
+  await browser.evaluate(`mount(${JSON.stringify(config)})`);await delay();
   await host({type:'config',config});await delay();
   assert.ok(await browser.evaluate(`posted.some(m=>m.type==='perfTraceStateRequest')`),`${label}: the panel asks for the state on mount`);
   assert.equal(await measure(),null,`${label}: no pill without a recording`);

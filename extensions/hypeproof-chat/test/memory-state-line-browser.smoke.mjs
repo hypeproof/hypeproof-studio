@@ -41,6 +41,13 @@ const bgOf = `e=>{let n=e;while(n){const c=getComputedStyle(n).backgroundColor;i
 const ran = new Map();
 const runCase = (name, fn) => { fn(); ran.set(name, (ran.get(name) || 0) + 1); };
 let forced0305 = false;
+// Below 900px the header is compact (title, status dot, overflow menu): the memory line is not drawn there.
+// Each narrow case first checks that compact state at its named width, then keeps all of its existing text
+// assertions on the same task widened to 900px, and the settings checks run again at the narrow width.
+const assertCompactHeader = (compact, tag) => {
+  assert.equal(compact.memoryShown, false, `${tag}: compact header hides memory`);
+  assert.ok(compact.titleShown && compact.menuShown, `${tag}: title and overflow stay visible`);
+};
 const assertSpaceBeforeSeparator = (header, tag) => {
   assert.ok(header.rendered.startsWith(`${MEMORY_STATE_LABEL} · `), `${tag}: the header reads "${MEMORY_STATE_LABEL} · " (${JSON.stringify(header.rendered)})`);
   assert.match(header.rendered, /켜짐 · /, `${tag}: a space before the separator (${JSON.stringify(header.rendered)})`);
@@ -51,10 +58,14 @@ const assertScopeWordsWhole = (header, tag) => {
   assert.deepEqual(header.words.map(w => w.w), ['·', ...MEMORY_SCOPE_HEADER.split(' ')], `${tag}: the scope words are drawn`);
   for (const w of header.words) assert.ok(w.lines === 1 && w.inside, `${tag}: scope word "${w.w}" whole on one line, in view (${JSON.stringify(w)})`);
 };
-function test_tc_0304_temporary_header_at_480_keeps_space_before_separator(header, tag) {
+function test_tc_0304_temporary_header_at_480_keeps_space_before_separator(header, tag, compact) {
+  assert.equal(compact.width, 480);
+  assertCompactHeader(compact, tag);
   assertSpaceBeforeSeparator(header, tag);
 }
-function test_tc_0305_temporary_header_at_320_dark_and_forced_keeps_space_and_whole_scope_words(header, tag) {
+function test_tc_0305_temporary_header_at_320_dark_and_forced_keeps_space_and_whole_scope_words(header, tag, compact) {
+  assert.equal(compact.width, 320);
+  assertCompactHeader(compact, tag);
   assertSpaceBeforeSeparator(header, tag);
   assertScopeWordsWhole(header, tag);
 }
@@ -72,7 +83,9 @@ function test_tc_0308_temporary_header_label_and_tooltip_unchanged(header, tag) 
   assert.equal(header.tip, `${MEMORY_SCOPE_SENTENCE} ${MEMORY_TEMPORARY_SENTENCE}`, `${tag}: the state tooltip`);
   assert.equal(header.scopeTip, MEMORY_SCOPE_SENTENCE, `${tag}: the folder tooltip`);
 }
-function test_tc_0309_smoke_space_check_at_320_and_480(header, tag) {
+function test_tc_0309_smoke_space_check_at_320_and_480(header, tag, compact) {
+  assert.ok([320, 480].includes(compact.width));
+  assertCompactHeader(compact, tag);
   assert.match(header.rendered, /켜짐 · /, `${tag}: rendered header matches /켜짐 · /`);
   assert.doesNotMatch(header.rendered, /켜짐·/, `${tag}: rendered header does not match /켜짐·/`);
   assertScopeWordsWhole(header, tag);
@@ -97,6 +110,15 @@ try {
     const config = seat === 'personal' ? { ...base, memoryState: { folder: MEMORY_FOLDER_LABEL } } : base;
     await send({ type: 'config', config });
     await send({ type: 'history', messages: [] });
+    // Compact workspaces hide the header line. Check that, then widen the same task before the wording,
+    // contrast, scope and accessibility assertions below. The settings checks run at the original width.
+    let compact = null;
+    if (seat === 'personal' && width < 900) {
+      compact = await b.evaluate(`(()=>{const h=document.querySelector('.tw-heading'),t=h.querySelector('.tw-title-button').getBoundingClientRect(),m=h.querySelector('.tw-chat-menu-toggle').getBoundingClientRect();return {width:innerWidth,memoryShown:h.innerText.includes('AI 기억'),titleShown:t.width>0&&t.left>=0&&t.right<=innerWidth,menuShown:m.width>0&&m.left>=0&&m.right<=innerWidth}})()`);
+      assertCompactHeader(compact, tag);
+      await b.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 760, deviceScaleFactor: 1, mobile: false });
+      await settle(150);
+    }
     const header = await b.evaluate(`(()=>{const e=document.querySelector('[data-testid=memory-state-header]');if(!e)return null;const s=e.querySelector('.hps-memory-now-state');const r=s.getBoundingClientRect();const c=getComputedStyle(s);
       // Nothing else in the header row may overlap the state words.
       const others=[...document.querySelectorAll('.hps-header button, .tw-heading button, .tw-heading h1, .hps-activity-now, .hps-trial-left, .hps-run-state')].filter(x=>!e.contains(x)).map(x=>{const g=document.createRange();g.selectNodeContents(x);return x.matches('.hps-run-state')?g.getBoundingClientRect():x.getBoundingClientRect()}).filter(q=>q.width>2&&q.height>2);
@@ -131,10 +153,10 @@ try {
       assert.doesNotMatch(header.rendered, /켜짐·/, `${tag}: 켜짐 and the separator are not glued`);
       assert.ok(header.sepGap === 'wrapped' || header.sepGap > 1, `${tag}: a visible gap before the separator (${header.sepGap})`);
       runCase('test_tc_0308_temporary_header_label_and_tooltip_unchanged', () => test_tc_0308_temporary_header_label_and_tooltip_unchanged(header, tag));
-      if (width === 480) runCase('test_tc_0304_temporary_header_at_480_keeps_space_before_separator', () => test_tc_0304_temporary_header_at_480_keeps_space_before_separator(header, tag));
+      if (width === 480) runCase('test_tc_0304_temporary_header_at_480_keeps_space_before_separator', () => test_tc_0304_temporary_header_at_480_keeps_space_before_separator(header, tag, compact));
       if (width === 320 && dark && forcedColors) forced0305 = true;
-      if (width === 320 && dark) runCase('test_tc_0305_temporary_header_at_320_dark_and_forced_keeps_space_and_whole_scope_words', () => test_tc_0305_temporary_header_at_320_dark_and_forced_keeps_space_and_whole_scope_words(header, tag));
-      if (width === 320 || width === 480) runCase('test_tc_0309_smoke_space_check_at_320_and_480', () => test_tc_0309_smoke_space_check_at_320_and_480(header, tag));
+      if (width === 320 && dark) runCase('test_tc_0305_temporary_header_at_320_dark_and_forced_keeps_space_and_whole_scope_words', () => test_tc_0305_temporary_header_at_320_dark_and_forced_keeps_space_and_whole_scope_words(header, tag, compact));
+      if (width === 320 || width === 480) runCase('test_tc_0309_smoke_space_check_at_320_and_480', () => test_tc_0309_smoke_space_check_at_320_and_480(header, tag, compact));
     } else runCase('test_tc_0306_normal_header_keeps_state_and_scope_text', () => test_tc_0306_normal_header_keeps_state_and_scope_text(header, tag));
     if (temp) assert.ok(header.temp && header.temp.whole && header.temp.inside && header.temp.height < header.temp.lineHeight * 1.5, `${tag}: the no-write phrase is one whole line in view (${JSON.stringify(header.temp)})`);
     else assert.equal(header.temp, null, `${tag}: no no-write phrase outside a temporary task`);
@@ -148,6 +170,10 @@ try {
     assert.equal(header.controls, 0, `${tag}: not a control`);
     assert.ok(header.tab < 0, `${tag}: no tab stop`);
     await shot(`${tag}-header`);
+    if (width < 900) {
+      await b.send('Emulation.setDeviceMetricsOverride', { width, height: 760, deviceScaleFactor: 1, mobile: false });
+      await settle(150);
+    }
     // The settings dialog.
     // Personal chat: the header actions sit in the 대화 메뉴; 설정 there opens 대화 설정.
     await b.evaluate(`document.querySelector('.tw-chat-menu button[aria-haspopup]').click()`); await settle(200);
@@ -172,7 +198,7 @@ try {
   const sweep = `(()=>{const now=document.querySelector('.hps-activity-now');const kind=now?.querySelector('.hps-activity-kind');
     let kindWhole=null;if(now&&kind&&!getComputedStyle(now).clipPath.includes('inset(50%')){const g=document.createRange();g.selectNodeContents(kind);const k=g.getBoundingClientRect();const n=now.getBoundingClientRect();kindWhole=k.right<=n.right+.5&&k.left>=n.left-.5&&kind.textContent.length>0;}
     const shown=e=>{const c=getComputedStyle(e);return !c.clipPath.includes('inset(50%')&&c.display!=='none'&&c.visibility!=='hidden'};
-    const box=e=>{if(e.matches('.hps-run-state')){const g=document.createRange();g.selectNodeContents(e);return g.getBoundingClientRect();}return e.getBoundingClientRect()};
+    const box=e=>{if(e.matches('.hps-run-state')&&!e.closest('[data-compact-header=true]')){const g=document.createRange();g.selectNodeContents(e);return g.getBoundingClientRect();}return e.getBoundingClientRect()};
     const items=[...document.querySelectorAll('.tw-heading > button, .tw-heading h1, .tw-heading .hps-activity-now, .tw-heading .hps-run-state, .tw-heading .hps-memory-now-state, .tw-heading .hps-memory-now-folder, .tw-heading .tw-chat-menu, .tw-heading .tw-chat-menu-toggle, .tw-heading .tw-sources-toggle, .tw-heading .tw-rail-toggle')].filter(shown).map(e=>({e,c:e.className,r:box(e)})).filter(x=>x.r.width>2&&x.r.height>2);
     const overlaps=[];for(let i=0;i<items.length;i++)for(let j=i+1;j<items.length;j++){const a=items[i].r,b=items[j].r;if(a.left<b.right-.5&&a.right>b.left+.5&&a.top<b.bottom-.5&&a.bottom>b.top+.5&&!items[i].e.contains(items[j].e)&&!items[j].e.contains(items[i].e))overlaps.push(items[i].c+' x '+items[j].c);}
     const out=[...document.querySelectorAll('.tw-heading button')].filter(shown).map(x=>x.getBoundingClientRect()).filter(q=>q.width>2&&(q.right>innerWidth+.5||q.left<-.5)).length;
@@ -201,7 +227,10 @@ try {
     const withLine = await measure({ ...base, memoryState: { folder: MEMORY_FOLDER_LABEL } });
     if (without.kindWhole) assert.equal(withLine.kindWhole, true, `${tag}: the activity kind stays whole with the line (as without it): "${withLine.kindText}"`);
     if (without.lineWhole) assert.equal(withLine.lineWhole, true, `${tag}: the activity line (kind · name) is not cut where it is whole without the memory line`);
-    assert.equal(withLine.stateInHeading, true, `${tag}: the state is drawn inside the heading, uncovered`);
+    if (width < 900) {
+      assert.notEqual(withLine.stateInHeading, true, `${tag}: memory is absent from the compact header`);
+      assert.ok(await b.evaluate(`!document.querySelector('.tw-heading').innerText.includes('AI 기억')`), `${tag}: no memory words in the compact header`);
+    } else assert.equal(withLine.stateInHeading, true, `${tag}: the state is drawn inside the heading, uncovered`);
     assert.deepEqual(withLine.overlaps, [], `${tag}: no two heading items overlap`);
     assert.equal(withLine.out, 0, `${tag}: every heading control stays in the window`);
     assert.equal(withLine.page, false, `${tag}: no sideways scroll`);

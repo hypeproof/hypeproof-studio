@@ -33,10 +33,11 @@ html body :is(
   .hps-codeblock[data-wrap="off"] > pre,
   .hps-shell:has(> .hp-mission .hp-mission-sentence),
   .hps-shell:has(.hps-effort:not(:empty)),
+  #root:has(> .hps-problem-offer) > .hps-shell,
   .hps-shell[data-chat-detail="personal"] .hps-input textarea,
   .hps-shell .hps-input[data-file-context] > textarea,
   .hps-shell[data-chat-detail="personal"] .hps-input[data-file-context] > textarea,
-  .automation-panel, .automation-share-preview, .hps-conversation-support, .hps-conversation-settings, .hps-shell-automation > .hps-input-area,
+  .automation-panel, .automation-share-preview, .hps-rehearsal-notes, .hps-conversation-support, .hps-conversation-settings, .hps-goal-expanded, .hps-shell-automation > .hps-input-area,
   .scroll, #ops-seats, #confirm-diff-lines, #confirm-groups-list, .ri-table-wrap, .side, #ops-detail
 ) {
   --hp-focus-offset: var(--ds-c-focus-inset);

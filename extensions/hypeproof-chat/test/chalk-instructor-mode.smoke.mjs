@@ -77,15 +77,6 @@ t("reset() clears state, re-fetches on next call", async () => {
 
 console.log("\n=== selectModel / revert — model choice lifecycle ===");
 
-t("non-instructor (null) ignores selectModelDirect — model unchanged", async () => {
-  // Guard in chatPanelProvider.ts: if (!this._instructorMode.isInstructor) return;
-  // This test exercises the manager directly: selectModel must not be guarded here,
-  // but the caller (chatPanelProvider) skips it when isInstructor is false/null.
-  // We verify isInstructor is null by default so the guard fires.
-  const mgr = new InstructorModeManager();
-  assert.strictEqual(mgr.isInstructor, null, "default must be null so provider guard fires");
-});
-
 t("first-turn error → revertModelOnTurnError restores prevChoice", async () => {
   const mgr = new InstructorModeManager();
   let stored = { scope: 'student', alias: 'claude-sonnet-5' };
@@ -242,50 +233,6 @@ t("INSTRUCTOR_TOOL_PROFILE: sdk_tools.read and write are true, browser true, she
   assert.strictEqual(INSTRUCTOR_TOOL_PROFILE.sdk_tools?.write, true, "write must be true");
   assert.strictEqual(INSTRUCTOR_TOOL_PROFILE.sdk_tools?.shell, undefined, "shell must be off (undefined)");
   assert.strictEqual(INSTRUCTOR_TOOL_PROFILE.sdk_tools?.browser, true, "browser must be on (true) — instructor uses live_preview_start + browser_open (#1295)");
-});
-
-// --- webview render guard (ChatPanel.tsx:553-554) ---
-// Verifies the boolean condition without DOM/React.
-// #1298: config null (postConfig not yet received) → DisconnectedChat regardless of instructor role.
-// Once config arrives, instructor may render without profile or activity.
-console.log("=== ChatPanel.tsx:553 — DisconnectedChat render guard ===");
-
-// Mirrors the two-step guard at ChatPanel.tsx:553-554.
-function shouldShowDisconnected(config, instructor) {
-  if (!config) return true;
-  return !config.profile && !config.activity && !instructor;
-}
-
-t("config null + instructor:true → DisconnectedChat (postConfig not yet received)", () => {
-  assert.strictEqual(
-    shouldShowDisconnected(null, true),
-    true,
-    "null config must show DisconnectedChat even for instructor"
-  );
-});
-
-t("instructor prop:true (config present, no profile, no activity) → NOT DisconnectedChat", () => {
-  assert.strictEqual(
-    shouldShowDisconnected({ profile: null, activity: null }, true),
-    false,
-    "instructor must not show DisconnectedChat when config is present"
-  );
-});
-
-t("student (no profile, no activity, instructor:false) → DisconnectedChat", () => {
-  assert.strictEqual(
-    shouldShowDisconnected({ profile: null, activity: null }, false),
-    true,
-    "student without profile must show DisconnectedChat"
-  );
-});
-
-t("student config with activity → NOT DisconnectedChat", () => {
-  assert.strictEqual(
-    shouldShowDisconnected({ profile: null, activity: { kind: "classroom", name: "test" } }, false),
-    false,
-    "activity presence must suppress DisconnectedChat"
-  );
 });
 
 // --- handleAutoReadResult — startPage skip / delete-and-show logic ---

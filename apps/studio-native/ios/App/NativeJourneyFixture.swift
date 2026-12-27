@@ -107,6 +107,12 @@ import UserNotifications
     static var queuedVoice: Bool { enabled && JourneyConfiguration.scenario == "queued-voice" }
     static var realPlayback: Bool { enabled && JourneyConfiguration.scenario == "voice-playback-real" }
     static var heldPlayback: Bool { enabled && JourneyConfiguration.scenario == "voice-playback-held" }
+    /// The Voice V1 lifecycle journey: permission, connection, recognition and playback are
+    /// delivered as ports; the session, controller, screen model and sender are the real ones.
+    static var voiceV1: Bool { enabled && JourneyConfiguration.scenario == "voice-v1" }
+    /// The next reflection POST is refused with 409 reflection_changed (read on the transport's queue).
+    nonisolated(unsafe) static var voiceRejectNext = false
+    static func rejectNextVoiceSubmit() { if voiceV1 { voiceRejectNext = true } }
     /// Journeys that may deliver a late final from the earlier recognition request.
     static var staleFinalEvents: Bool { heldPlayback || (enabled && JourneyConfiguration.scenario == "voice-answer") }
     /// Real-synthesis path whose voice list returns only after the playback deadline (#4432).
@@ -209,6 +215,7 @@ import UserNotifications
         switch JourneyConfiguration.scenario {
         case "draft-collision": draft = "Existing account draft"
         case "retry-once" where ProcessInfo.processInfo.arguments.contains("--seed-retry-draft"): draft = "Keep my unfinished question"
+        case "retry-once" where ProcessInfo.processInfo.arguments.contains("--seed-long-draft"): draft = String(repeating: "a", count: 4001)
         default: return
         }
         var cache = ConversationCache(); cache.draft = draft
@@ -222,6 +229,10 @@ import UserNotifications
                        stopAfterEmpty: @escaping @MainActor () -> Void = {}) -> Task<Void, Never>? {
         guard enabled else { return nil }
         let capture = JourneyTransport.store.nextSpeech()
+        if voiceV1 {
+            // Recognition arrives only from the journey's explicit events; the endpoint clock is held.
+            prepareEndpoint(true); return nil
+        }
         let heldPlaybackContinuation = realPlayback && capture == 2
         // The periodic-poll second capture ends only by its synthetic final after
         // the test's finish tap. Hold its endpoint clock as well: a host stall
@@ -314,7 +325,7 @@ private enum JourneyConfiguration {
     static let scenario = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY"] ?? ""
     static let namespace = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY_ID"] ?? ""
     static let enabled = ProcessInfo.processInfo.arguments.contains("--native-journey")
-        && ["dictation-failure", "first-answer", "pending-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message", "inline-question"].contains(scenario)
+        && ["dictation-failure", "first-answer", "pending-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-v1", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message", "inline-question"].contains(scenario)
         && !namespace.isEmpty && namespace.utf8.count <= 64
         && namespace.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 }
 }
@@ -513,7 +524,8 @@ private final class JourneyStore: @unchecked Sendable {
         return ["schema": "hps-card/1", "key": key, "kind": "qe:question", "attempt": 1, "prompt": "다음에는 무엇을 해 볼까요?",
             "select": tap ? "tap" : "pick", "segments": [["kind": "own_words", "text": "작게 시작하고 싶어요"]],
             "choices": [["id": "small", "label": "작게 해 보기"]],
-            "actions": tap ? [] : [["id": "save", "label": "답변 남기기", "primary": true, "needs_answer": true]],
+            "actions": tap ? [] : [["id": "save", "label": "답변 남기기", "primary": true, "needs_answer": true],
+                ["id": "revise", "label": "수정하기", "primary": false, "needs_answer": true], ["id": "example", "label": "예시 보기", "primary": false, "needs_answer": true]],
             "skip": "이번에는 넘기기"]
     }
     private func questionResponse(path: String, method: String, body: [String: Any]) -> (Int, [String: Any])? {
@@ -569,9 +581,12 @@ private final class JourneyStore: @unchecked Sendable {
     private var failedTurns: [JourneyAcceptedTurn] { (value.failed.map { [$0] } ?? []) + (value.additionalFailures ?? []) }
     private var historyAccount: Int { value.historyAccount ?? 1 }
     private var switchesAccounts: Bool { ["long-history", "logout-sync"].contains(JourneyConfiguration.scenario) }
-    private var sessionID: String { switchesAccounts ? "journey-session-\(historyAccount)" : "journey-session" }
-    private var accessToken: String { switchesAccounts ? "journey-access-\(historyAccount)" : "journey-access" }
-    private var accountID: String { switchesAccounts ? "journey-account-\(historyAccount)" : "journey-account" }
+    /// `HP_TEAM_ACCOUNT_SWITCH=1`: each logout toggles between the team journey account and a second synthetic
+    /// account, so a team screen can be reopened by another account after a real logout and sign-in.
+    private var teamSecondAccount: Bool { ProcessInfo.processInfo.environment["HP_TEAM_ACCOUNT_SWITCH"] == "1" && historyAccount == 2 }
+    private var sessionID: String { switchesAccounts ? "journey-session-\(historyAccount)" : teamSecondAccount ? "journey-session-2" : "journey-session" }
+    private var accessToken: String { switchesAccounts ? "journey-access-\(historyAccount)" : teamSecondAccount ? "journey-access-2" : "journey-access" }
+    private var accountID: String { switchesAccounts ? "journey-account-\(historyAccount)" : teamSecondAccount ? "journey-account-2" : "journey-account" }
     private func seedHistory() {
         value.accepted = (1...40).map { number in
             JourneyAcceptedTurn(id: "history-\(historyAccount)-\(number)", text: "Account \(historyAccount) thought \(number). I am saving this question to continue later.")
@@ -957,6 +972,9 @@ private final class JourneyStore: @unchecked Sendable {
             if JourneyConfiguration.scenario == "long-history" {
                 value.historyAccount = historyAccount + 1; seedHistory()
             }
+            if !switchesAccounts, ProcessInfo.processInfo.environment["HP_TEAM_ACCOUNT_SWITCH"] == "1" {
+                value.historyAccount = historyAccount == 2 ? 1 : 2
+            }
             return (200, ["ok": true])
         default: break
         }
@@ -1043,6 +1061,10 @@ private final class JourneyStore: @unchecked Sendable {
             guard let id = body["id"] as? String, let text = body["text"] as? String,
                   let revision = body["revision"] as? Int else { return (400, ["error": "invalid_request"]) }
             value.submittedIDs.append(id); value.submittedTexts.append(text)
+            if JourneyConfiguration.scenario == "voice-v1", NativeJourneyFixture.voiceRejectNext {
+                NativeJourneyFixture.voiceRejectNext = false
+                return (409, ["error": "reflection_changed"])
+            }
             if JourneyConfiguration.scenario == "edit-message" {
                 guard revision == 4, value.heldTurn == nil else { return (409, ["error": "reflection_changed"]) }
                 value.heldTurn = JourneyAcceptedTurn(id: id, text: text)

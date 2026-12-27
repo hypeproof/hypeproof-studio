@@ -125,19 +125,20 @@ cleanup() {
   # Studio dev creates the state folder after step 1.5; resolve it now so the wait and removal see it.
   refresh_state_dir_real
   service_stop
-  # Close Dev app: request quit by bundle ID (graceful), then wait up to 15 s.
-  # The launcher PID (start_new_session=True) may already be gone; rely on bundle ID.
+  # Close Dev app: ask the copy in this review's state folder to quit, then wait up to 15 s.
+  # The launcher PID (start_new_session=True) may already be gone; rely on the copy's path.
   if [[ -n "${STATE_HASH:-}" ]]; then
-    DEV_BUNDLE_ID="ai.hypeproof.studio.dev.$STATE_HASH"
-    echo "Requesting quit: $DEV_BUNDLE_ID"
-    osascript -e "quit app id \"$DEV_BUNDLE_ID\"" 2>/dev/null || true
+    if [[ -n "$STATE_DIR_REAL" ]]; then
+      echo "Requesting quit: $STATE_DIR_REAL/HypeProof Studio Dev.app"
+      request_dev_app_quit "$STATE_DIR_REAL/HypeProof Studio Dev.app"
+    fi
     # Also send SIGTERM to the launcher PID as a secondary signal (harmless if gone).
     [[ -n "${DEV_APP_PID:-}" ]] && kill "${DEV_APP_PID}" 2>/dev/null || true
     _QUIT_WAITED=0
     while [[ $_QUIT_WAITED -lt 15 ]]; do
       sleep 1
       _QUIT_WAITED=$(( _QUIT_WAITED + 1 ))
-      # App is gone when no process with that bundle ID remains.
+      # App is gone when no process of this state folder remains.
       if [[ -z "$(dev_app_pids "$STATE_DIR_REAL")" ]]; then
         break
       fi

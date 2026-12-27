@@ -46,7 +46,7 @@ vm.runInNewContext(bundle.outputFiles[0].text, { module: mod, exports: mod.expor
 const f = await createTaskHarness(path.join(top, 'tasks'));
 const h = f.h;
 h.cachedProfile = { profile_id: 'synthetic-personal' };
-h._instructorMode = { isInstructor: false };
+h._instructorMode = { isInstructor: false }; h.decidedSeat = 'learner';
 h.resolveCoachCwd = () => work;
 let provenancePosts = 0;
 h.postArtifactProvenance = async () => { provenancePosts++; };
@@ -91,8 +91,8 @@ try {
   });
 
   await t('instructor and no task workspace: no view', async () => {
-    h._instructorMode = { isInstructor: true }; assert.equal(await list(), null);
-    h._instructorMode = { isInstructor: false };
+    h._instructorMode = { isInstructor: true }; h.decidedSeat = 'instructor'; assert.equal(await list(), null);
+    h._instructorMode = { isInstructor: false }; h.decidedSeat = 'learner';
     const tw = h.taskWorkspace; h.taskWorkspace = undefined; assert.equal(await list(), null); h.taskWorkspace = tw;
     assert.ok(await list());
   });

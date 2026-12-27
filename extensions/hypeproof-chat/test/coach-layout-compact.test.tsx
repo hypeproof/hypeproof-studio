@@ -402,10 +402,6 @@ t("compact: a running-process card with a folder and no address still names the 
   ok(/\.hps-running-processes\[data-coach-layout="compact"\] \.hps-shell-purpose \{[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/.test(css), "the purpose ellipsizes");
   ok(/\.hps-running-processes\[data-coach-layout="compact"\] \.hps-process-title \{[^}]*min-width: 0;/.test(css), "the title can shrink");
 });
-t("compact: the instructor console never takes the layout", () => {
-  const html = renderToStaticMarkup(<ChatPanel {...(PROPS as never)} messages={CONVERSATION as never} config={config("compact")} instructor={true} />);
-  ok(!html.includes("data-coach-layout"), "no layout attribute");
-});
 t("compact: a running-process card is one row; the heading and state stay for screen readers", () => {
   const entries = [{ id: "live:1", purpose: "미리보기 서버", kind: "preview", folder: "site", address: "127.0.0.1:1", state: "running" }] as never;
   const html = renderToStaticMarkup(<RunningProcessesPanel entries={entries} onStop={noop} compact />);

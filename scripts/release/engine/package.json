@@ -23,6 +23,6 @@
   },
   "license": "UNLICENSED",
   "devDependencies": {
-    "miniflare": "5.20261006.1-alpha"
+    "miniflare": "5.20261217.1"
   }
 }

@@ -180,9 +180,9 @@ final class TeamEntryUITests: XCTestCase {
         }
         XCTAssertTrue(opened); XCTAssertTrue(choice.isHittable)
         let team = try teamTrace(app)
-        XCTAssertEqual(team["triggers"] as? Int, 0)
-        XCTAssertEqual(team["answers"] as? Int, 0)
-        XCTAssertEqual(team["events"] as? [String], [])
+        XCTAssertEqual(team.triggers, 0)
+        XCTAssertEqual(team.answers, 0)
+        XCTAssertEqual(team.events, [])
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "native-pending-push-opened-after-registration"; shot.lifetime = .keepAlways; add(shot)
         app.buttons["닫기"].tap()
@@ -218,17 +218,116 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND label == %@", "질문을 불러오지 못했어요. 작성한 답은 남겨 두었어요."), object: status)], timeout: 10) == .completed)
         XCTAssertFalse(app.staticTexts["accountQuestionPrompt"].exists)
     }
-    @MainActor private func teamTrace(_ app: XCUIApplication) throws -> [String: Any] {
-        let node = app.staticTexts["teamEntryTrace"]; XCTAssertTrue(node.waitForExistence(timeout: 5))
-        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(node.value as? String).utf8)) as? [String: Any])
+    /// Typed trace values. JSONDecoder refuses a JSON boolean where an Int is declared, which JSONSerialization
+    /// would bridge to 0 or 1 through NSNumber. A field the trace lacks is nil, never a silent 0.
+    struct TeamTraceValue: Decodable, Equatable {
+        var triggers: Int?, shown: Int?, answers: Int?, reads: Int?
+        var granted: Bool?
+        var events: [String]?
     }
-    @MainActor private func waitTeam(_ app: XCUIApplication, _ predicate: @escaping ([String: Any]) -> Bool) {
-        let node = app.staticTexts["teamEntryTrace"]; XCTAssertTrue(node.waitForExistence(timeout: 5))
-        let condition = NSPredicate { _, _ in guard let raw = node.value as? String, let value = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] else { return false }; return predicate(value) }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: condition, object: nil)], timeout: 10), .completed)
+    struct IntakeTraceValue: Decodable, Equatable {
+        var posts: Int?, starts: Int?, polls: Int?
+        var keys: [String]?
+        var render: [String: Int]?
     }
+    struct TextTraceValue: Decodable, Equatable { var textPosts: Int?; var textKeys: [String]? }
+    struct GitHubTraceValue: Decodable, Equatable { var githubPosts: Int?; var githubEvents: Int? }
+    /// A whole trace of the given type, or nil when it is cut, malformed or has a boolean in a count.
+    nonisolated static func decodeTrace<T: Decodable>(_ type: T.Type, _ value: String) -> T? {
+        try? JSONDecoder().decode(type, from: Data(value.utf8))
+    }
+    /// Every count field refuses true and false and takes an integer; the second team decode
+    /// (reads 3, granted true) changes only those two values. Runs inside the existing journeys, with no UI of its own.
+    /// `bridgedReader` feeds each rejected fixture as the 1 or 0 a JSONSerialization reader bridges true and false to,
+    /// so a caller can prove that this helper fails when a reader lets a boolean count through.
+    @discardableResult
+    private func assertTraceReadersRejectBooleanCounts(bridgedReader: Bool = false, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let team = #"{"answers":0,"events":[],"granted":false,"reads":2,"shown":1,"triggers":1}"#
+        let intake = #"{"keys":["k1","k1"],"polls":1,"posts":0,"render":{"arg.intake.lab":2},"starts":1}"#
+        let text = #"{"textKeys":["t1","t1"],"textPosts":0}"#
+        let github = #"{"githubEvents":1,"githubPosts":0}"#
+        let related = #"{"relationEvents":1,"relationPosts":0,"render":{"arg.relations.lab":1}}"#
+        func rejects<T: Decodable>(_ type: T.Type, _ json: String, _ paths: [[String]], _ name: String) {
+            guard let root = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else {
+                XCTFail("\(name) fixture is not an object", file: file, line: line); return
+            }
+            XCTAssertNotNil(Self.decodeTrace(type, json), "\(name): valid integer counts must decode", file: file, line: line)
+            for path in paths {
+                for flag in [true, false] {
+                    var copy = root
+                    let written: Any = bridgedReader ? (flag ? 1 : 0) : flag
+                    if path.count == 1 { copy[path[0]] = written }
+                    else { var inner = copy[path[0]] as? [String: Any] ?? [:]; inner[path[1]] = written; copy[path[0]] = inner }
+                    guard let data = try? JSONSerialization.data(withJSONObject: copy), let text = String(data: data, encoding: .utf8) else {
+                        XCTFail("\(name) \(path) fixture not encodable", file: file, line: line); continue
+                    }
+                    XCTAssertNil(Self.decodeTrace(type, text), "\(name): \(path.joined(separator: ".")) = \(flag) must be rejected", file: file, line: line)
+                }
+            }
+        }
+        rejects(TeamTraceValue.self, team, [["triggers"], ["shown"], ["answers"], ["reads"]], "team")
+        rejects(IntakeTraceValue.self, intake, [["posts"], ["starts"], ["polls"], ["render", "arg.intake.lab"]], "intake")
+        rejects(TextTraceValue.self, text, [["textPosts"]], "text")
+        rejects(GitHubTraceValue.self, github, [["githubPosts"], ["githubEvents"]], "github")
+        rejects(RelatedCounters.self, related, [["relationPosts"], ["relationEvents"], ["render", "arg.relations.lab"]], "related")
+        let first = Self.decodeTrace(TeamTraceValue.self, team)
+        let second = Self.decodeTrace(TeamTraceValue.self, #"{"answers":0,"events":[],"granted":true,"reads":3,"shown":1,"triggers":1}"#)
+        XCTAssertEqual(second?.reads, 3, file: file, line: line); XCTAssertEqual(second?.granted, true, file: file, line: line)
+        var expected = first; expected?.reads = 3; expected?.granted = true
+        XCTAssertEqual(second, expected, "Only reads and granted may differ from the first decode.", file: file, line: line)
+        XCTAssertEqual(Self.decodeTrace(IntakeTraceValue.self, intake)?.keys, ["k1", "k1"], file: file, line: line)
+        XCTAssertEqual(Self.decodeTrace(TextTraceValue.self, text)?.textKeys, ["t1", "t1"], file: file, line: line)
+        return true
+    }
+    /// The row is redrawn four times a second, so a read can be cut. Read until the value decodes (10 s at most);
+    /// a trace that never does fails here with the last read attached. Nothing becomes an empty dictionary or a 0.
+    @MainActor private func wholeTrace<T: Decodable>(_ type: T.Type, _ node: XCUIElement, _ name: String) throws -> T {
+        var value = ""
+        let deadline = Date().addingTimeInterval(10)
+        repeat {
+            value = node.value as? String ?? ""
+            if let decoded = Self.decodeTrace(type, value) { return decoded }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while Date() < deadline
+        let last = XCTAttachment(string: value); last.name = "\(name)-last-read"; last.lifetime = .keepAlways; add(last)
+        XCTFail("The \(name) never became a whole typed trace in 10 s; last read: \(value.prefix(300))")
+        throw UnreadableTrace()
+    }
+    @MainActor private func teamTrace(_ app: XCUIApplication) throws -> TeamTraceValue {
+        let node = app.staticTexts["teamEntryTrace"]; XCTAssertTrue(node.waitForExistence(timeout: 5))
+        return try wholeTrace(TeamTraceValue.self, node, "team trace")
+    }
+    @MainActor private func waitTeam(_ app: XCUIApplication, _ predicate: @escaping (TeamTraceValue) -> Bool) {
+        let node = app.staticTexts["teamEntryTrace"]; XCTAssertTrue(node.waitForExistence(timeout: 5))
+        final class Seen: @unchecked Sendable { var decoded = false; var last = "" }
+        let seen = Seen()
+        let condition = NSPredicate { _, _ in
+            let raw = node.value as? String ?? ""; seen.last = raw
+            guard let value = Self.decodeTrace(TeamTraceValue.self, raw) else { return false }
+            seen.decoded = true; return predicate(value)
+        }
+        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: condition, object: nil)], timeout: 10)
+        XCTAssertEqual(result, .completed)
+        if result != .completed && !seen.decoded { XCTFail("The team trace was malformed, not just unmet: \(seen.last.prefix(300))") }
+    }
+    // TC-0839
+    // TC-0843
+    // TC-0847
+    // Scenario review:56156:TC-0847:1
     @MainActor func testExplicitStartingChoiceRendersRealCardAndAnswerWithoutSharingConsent() throws {
+        // The team reader refuses a boolean count and keeps integer counts and the granted flag.
+        XCTAssertNil(Self.decodeTrace(TeamTraceValue.self, #"{"reads":true}"#), "{\"reads\":true} must not become reads=1")
+        XCTAssertNil(Self.decodeTrace(TeamTraceValue.self, #"{"reads":false}"#), "{\"reads\":false} must not become reads=0")
+        XCTAssertEqual(Self.decodeTrace(TeamTraceValue.self, #"{"reads":3}"#)?.reads, 3)
+        let granted = try XCTUnwrap(Self.decodeTrace(TeamTraceValue.self, #"{"reads":3,"granted":true}"#))
+        XCTAssertEqual(granted.reads, 3); XCTAssertEqual(granted.granted, true)
+        // The helper itself must catch a reader that bridges true/false to 1/0: with such a reader it has to fail.
+        // XCTExpectFailure is strict, so an emptied or lenient helper fails this test here.
+        XCTExpectFailure("A reader that bridges boolean counts to integers must fail assertTraceReadersRejectBooleanCounts") {
+            _ = assertTraceReadersRejectBooleanCounts(bridgedReader: true)
+        }
         continueAfterFailure = false
+        assertTraceReadersRejectBooleanCounts()
         let app = studioApp(); app.launchArguments = ["--native-journey"]
         app.launchEnvironment["HP_NATIVE_JOURNEY"] = "member-inbox"; app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString; app.launchEnvironment["HP_TEAM_ENTRY"] = "1"
         app.launch(); let login = app.buttons["linkDesktop"]; XCTAssertTrue(login.waitForExistence(timeout: 10)); login.tap()
@@ -266,22 +365,22 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertTrue(entry.exists); XCTAssertTrue(entry.isHittable)
         let restored = XCTAttachment(screenshot: app.screenshot()); restored.name = "native-team-draft-entry-restored"; restored.lifetime = .keepAlways; add(restored)
         entry.tap()
-        let choice = app.buttons["방법이 막혔어요"]; XCTAssertTrue(choice.waitForExistence(timeout: 10)); XCTAssertEqual(try teamTrace(app)["triggers"] as? Int, 0); choice.tap()
+        let choice = app.buttons["방법이 막혔어요"]; XCTAssertTrue(choice.waitForExistence(timeout: 10)); XCTAssertEqual(try teamTrace(app).triggers, 0); choice.tap()
         let prompt = app.staticTexts["accountQuestionPrompt"]; XCTAssertTrue(prompt.waitForExistence(timeout: 10)); XCTAssertEqual(prompt.label, "지금 바꿔 볼 작은 방법은 무엇인가요?")
-        waitTeam(app) { ($0["shown"] as? Int) == 1 }; XCTAssertEqual(try teamTrace(app)["answers"] as? Int, 0)
-        app.buttons["한 가지 바꿔 볼게요"].tap(); waitTeam(app) { ($0["answers"] as? Int) == 1 }
-        XCTAssertEqual(try teamTrace(app)["events"] as? [String], []); XCTAssertEqual(try teamTrace(app)["triggers"] as? Int, 1)
+        waitTeam(app) { $0.shown == 1 }; XCTAssertEqual(try teamTrace(app).answers, 0)
+        app.buttons["한 가지 바꿔 볼게요"].tap(); waitTeam(app) { $0.answers == 1 }
+        XCTAssertEqual(try teamTrace(app).events, []); XCTAssertEqual(try teamTrace(app).triggers, 1)
         let next = app.buttons["accountQuestionNext"]
         XCTAssertTrue(next.waitForExistence(timeout: 5)); XCTAssertTrue(next.isHittable)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "native-team-question-answer-consent-off"; shot.lifetime = .keepAlways; add(shot)
-        XCTAssertEqual(try teamTrace(app)["reads"] as? Int, 2, "Answer receipt must not fetch the next question")
+        XCTAssertEqual(try teamTrace(app).reads, 2, "Answer receipt must not fetch the next question")
         next.tap(); XCTAssertTrue(choice.waitForExistence(timeout: 10)); XCTAssertTrue(choice.isHittable)
         let after = try teamTrace(app)
-        XCTAssertEqual(after["reads"] as? Int, 3); XCTAssertEqual(after["answers"] as? Int, 1)
-        XCTAssertEqual(after["triggers"] as? Int, 1); XCTAssertEqual(after["shown"] as? Int, 1)
+        XCTAssertEqual(after.reads, 3); XCTAssertEqual(after.answers, 1)
+        XCTAssertEqual(after.triggers, 1); XCTAssertEqual(after.shown, 1)
         XCTAssertFalse(next.exists)
         let empty = XCTAttachment(screenshot: app.screenshot()); empty.name = "native-team-next-question-empty-choices"; empty.lifetime = .keepAlways; add(empty)
-        let counts = XCTAttachment(string: String(data: try JSONSerialization.data(withJSONObject: after, options: [.sortedKeys]), encoding: .utf8)!)
+        let counts = XCTAttachment(string: "reads=\(after.reads ?? -1) answers=\(after.answers ?? -1) triggers=\(after.triggers ?? -1) shown=\(after.shown ?? -1)")
         counts.name = "native-team-explicit-next-read"; counts.lifetime = .keepAlways; add(counts)
         app.buttons["닫기"].tap()
         XCTAssertTrue(input.waitForExistence(timeout: 5)); XCTAssertEqual(input.value as? String, "Keep my next thought")
@@ -300,9 +399,9 @@ final class TeamEntryUITests: XCTestCase {
         // real control before tapping; never substitute a direct action.
         listReveal(app, experience)
         XCTAssertEqual(experience.label, "사용 경험 공유 설정"); experience.tap()
-        let allow = app.buttons["productExperienceAllow"]; XCTAssertTrue(allow.waitForExistence(timeout: 10)); allow.tap(); waitTeam(app) { ($0["granted"] as? Bool) == true }
-        app.buttons["productExperienceDecline"].tap(); waitTeam(app) { ($0["granted"] as? Bool) == false }
-        XCTAssertEqual(try teamTrace(app)["events"] as? [String], [])
+        let allow = app.buttons["productExperienceAllow"]; XCTAssertTrue(allow.waitForExistence(timeout: 10)); allow.tap(); waitTeam(app) { $0.granted == true }
+        app.buttons["productExperienceDecline"].tap(); waitTeam(app) { $0.granted == false }
+        XCTAssertEqual(try teamTrace(app).events, [])
         app.buttons["닫기"].tap(); let entry = app.buttons["accountQuestionsEntry"]; XCTAssertTrue(entry.waitForExistence(timeout: 5)); entry.tap()
         XCTAssertTrue(app.buttons["방법이 막혔어요"].waitForExistence(timeout: 10))
     }
@@ -505,8 +604,8 @@ final class TeamEntryUITests: XCTestCase {
     }
     private var viewportSnapshotFailureAttached = false
     private let homeIndicatorInset: CGFloat = 34
-    /// One short drag inside the viewport. A drag has no fling, so it cannot
-    /// carry a lazily loaded row past the viewport the way a swipe can.
+    /// One short drag inside the viewport. It glides on after the
+    /// release: a 60 pt drag moved a List by 268 pt.
     /// The drag runs in the List's left margin (8 pt in), outside the inset
     /// cells. At the centre it started inside the focused teamRequestBody
     /// TextView {36,396,330x130}, which took the drag, so the List never
@@ -517,6 +616,16 @@ final class TeamEntryUITests: XCTestCase {
         let lane = area.minX + 8
         origin.withOffset(CGVector(dx: lane, dy: area.minY + area.height * from))
             .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: lane, dy: area.minY + area.height * to)))
+        listMayGlide = true
+    }
+    private var listMayGlide = false
+    /// `isHittable`, or after a drag the same as a condition: it answers "not yet" where the direct read ends the case.
+    @MainActor private func canBeTapped(_ item: XCUIElement) -> Bool {
+        guard listMayGlide else { return item.isHittable }
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: item)
+        guard XCTWaiter.wait(for: [settled], timeout: 3) == .completed else { return false }
+        listMayGlide = false
+        return true
     }
     @MainActor private func revealFailure(_ app: XCUIApplication, _ item: XCUIElement, _ steps: [String], file: StaticString, line: UInt) {
         let name = "reveal-failure-" + String(item.description.prefix(60))
@@ -528,6 +637,8 @@ final class TeamEntryUITests: XCTestCase {
     /// real hittability. XCTest fails a case outright when asked whether an
     /// offscreen element is hittable ("Activation point invalid"), so
     /// isHittable is read only once the frame is inside the viewport (#4432).
+    /// The same failure came with the frame inside, right after a drag (run 52035688534
+    /// shard 5), probably because the List was still gliding; see canBeTapped.
     @MainActor private func listReveal(_ app: XCUIApplication, _ item: XCUIElement, containerID: String? = nil,
                                        toward preferred: RevealDirection = .towardEnd, file: StaticString = #filePath, line: UInt = #line) {
         var steps: [String] = []
@@ -540,7 +651,7 @@ final class TeamEntryUITests: XCTestCase {
             var direction = preferred
             if let frame, usableFrame(frame) {
                 if area.contains(frame) {
-                    if item.isHittable { return }
+                    if canBeTapped(item) { return }
                     steps.append("\(attempt): inside viewport \(area) but not hittable; frame=\(frame)")
                 } else {
                     steps.append("\(attempt): outside viewport \(area); frame=\(frame)")
@@ -625,6 +736,12 @@ final class TeamEntryUITests: XCTestCase {
         readReveal(app, trace)
         return trace.value as? String ?? ""
     }
+    /// The GitHub association counts as typed values; a cut or malformed trace fails explicitly.
+    @MainActor private func githubTypedTrace(_ app: XCUIApplication) throws -> GitHubTraceValue {
+        let trace = app.staticTexts["teamGitHubTrace"]
+        readReveal(app, trace)
+        return try wholeTrace(GitHubTraceValue.self, trace, "GitHub trace")
+    }
     /// The related trace's counters. JSONDecoder refuses a JSON boolean where an Int is declared, which
     /// JSONSerialization would bridge to 0 or 1 through NSNumber.
     struct RelatedCounters: Decodable { let relationPosts: Int; let relationEvents: Int?; let render: [String: Int]? }
@@ -662,11 +779,10 @@ final class TeamEntryUITests: XCTestCase {
         XCTFail("The related trace never became a whole JSON object with relationPosts in 10 s (\(misses.count) reads).")
         throw UnreadableTrace()
     }
-    @MainActor private func textTrace(_ app: XCUIApplication) -> [String:Any] {
+    @MainActor private func textTrace(_ app: XCUIApplication) throws -> TextTraceValue {
         let trace=app.staticTexts["teamTextTrace"]
         readReveal(app, trace)
-        let value=trace.value as? String ?? "{}"
-        return (try? JSONSerialization.jsonObject(with:Data(value.utf8))) as? [String:Any] ?? [:]
+        return try wholeTrace(TextTraceValue.self, trace, "text trace")
     }
     @MainActor private func intakeReveal(_ app:XCUIApplication,_ item:XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         if app.keyboards.firstMatch.exists {
@@ -680,12 +796,15 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertTrue(form.waitForExistence(timeout: 5), file: file, line: line)
         listReveal(app, item, containerID: "teamIntakeForm", file: file, line: line)
     }
-    @MainActor private func intakeTrace(_ app: XCUIApplication) throws -> [String:Any] {
+    @MainActor private func intakeTrace(_ app: XCUIApplication) throws -> IntakeTraceValue {
         let item = app.staticTexts["teamIntakeTrace"]
         readReveal(app, item, containerID: "teamIntakeForm")
-        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data((item.value as? String ?? "{}").utf8)) as? [String:Any])
+        return try wholeTrace(IntakeTraceValue.self, item, "intake trace")
     }
+    // TC-0840
+    // TC-0844
     @MainActor func testIntakeExplicitPreviewUnknownRecoveryPreservesPublishedIssue() throws {
+        assertTraceReadersRejectBooleanCounts()
         let app = githubApp(["HP_TEAM_INTAKE":"unknown","HP_TEAM_TEXT":"1","HP_TEAM_RELATED":"1","HP_TEAM_INTAKE_ASSOCIATION_FAIL":"1"])
         githubReveal(app, app.buttons["teamIntakeEntry"]); app.buttons["teamIntakeEntry"].tap()
         XCTAssertTrue(app.buttons["teamIntakeLogin"].waitForExistence(timeout:10)); app.buttons["teamIntakeLogin"].tap()
@@ -698,19 +817,19 @@ final class TeamEntryUITests: XCTestCase {
         }
         intakeReveal(app,app.buttons["teamIntakePreview"]); app.buttons["teamIntakePreview"].tap()
         intakeReveal(app,app.buttons["teamIntakeSend"]); app.buttons["teamIntakeSend"].tap(); app.alerts.buttons["취소"].tap()
-        XCTAssertEqual(try intakeTrace(app)["posts"] as? Int,0)
+        XCTAssertEqual(try intakeTrace(app).posts,0)
         intakeReveal(app,app.buttons["teamIntakeSend"]); app.buttons["teamIntakeSend"].tap(); app.alerts.buttons["확인하고 전송"].tap()
         XCTAssertTrue(app.staticTexts["teamIntakeFailure"].waitForExistence(timeout:10))
         intakeReveal(app,app.buttons["teamIntakeSend"]); app.buttons["teamIntakeSend"].tap(); app.alerts.buttons["확인하고 전송"].tap()
         intakeReveal(app, app.descendants(matching:.any).matching(identifier:"teamIntakeIssue").firstMatch); XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"teamIntakeIssue").firstMatch.isHittable)
-        let keys = try XCTUnwrap(intakeTrace(app)["keys"] as? [String]); XCTAssertEqual(keys.count,2); XCTAssertEqual(keys[0],keys[1])
+        let keys = try XCTUnwrap(intakeTrace(app).keys); XCTAssertEqual(keys.count,2); XCTAssertEqual(keys[0],keys[1])
         intakeReveal(app,app.buttons["teamIntakeAssociate"]); app.buttons["teamIntakeAssociate"].tap()
         XCTAssertTrue(app.navigationBars["GitHub 연결 근거"].waitForExistence(timeout:10))
         githubReveal(app,app.buttons["teamGitHubSend"]); app.buttons["teamGitHubSend"].tap(); app.alerts.buttons["저장"].tap()
         XCTAssertTrue(app.staticTexts["teamGitHubMessage"].waitForExistence(timeout:10))
-        let associationTrace = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(githubTrace(app).utf8)) as? [String:Any]); XCTAssertEqual(associationTrace["githubPosts"] as? Int,1); XCTAssertEqual(associationTrace["githubEvents"] as? Int,0)
+        let associationTrace = try githubTypedTrace(app); XCTAssertEqual(associationTrace.githubPosts,1); XCTAssertEqual(associationTrace.githubEvents,0)
         app.navigationBars.buttons.element(boundBy:0).tap()
-        intakeReveal(app, app.descendants(matching:.any).matching(identifier:"teamIntakeIssue").firstMatch); XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"teamIntakeIssue").firstMatch.isHittable); XCTAssertEqual(try intakeTrace(app)["posts"] as? Int,2)
+        intakeReveal(app, app.descendants(matching:.any).matching(identifier:"teamIntakeIssue").firstMatch); XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"teamIntakeIssue").firstMatch.isHittable); XCTAssertEqual(try intakeTrace(app).posts,2)
     }
 
     // TC-0256
@@ -724,7 +843,7 @@ final class TeamEntryUITests: XCTestCase {
         app.buttons["teamIntakeDisconnect"].tap()
         XCTAssertTrue(app.staticTexts["teamIntakeMessage"].waitForExistence(timeout:5));XCTAssertTrue(app.staticTexts["teamIntakeMessage"].label.contains("지우지 못했어요"))
         XCTAssertTrue(app.buttons["teamIntakeDisconnect"].exists);XCTAssertFalse(app.buttons["teamIntakeLogin"].exists)
-        let authTrace=try intakeTrace(app);XCTAssertEqual(authTrace["starts"] as? Int,1);XCTAssertEqual(authTrace["polls"] as? Int,1)
+        let authTrace=try intakeTrace(app);XCTAssertEqual(authTrace.starts,1);XCTAssertEqual(authTrace.polls,1)
         let title=app.descendants(matching:.any).matching(identifier:"teamIntakeTitle").firstMatch
         intakeReveal(app,title);title.tap();title.typeText("Unstored public summary");XCTAssertEqual(title.value as? String,"Unstored public summary")
         // One real tap on the keyboard Done action only removes focus: the draft stays and nothing is sent.
@@ -736,16 +855,19 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, "Done must remove focus and the keyboard.")
         XCTAssertFalse(app.alerts.firstMatch.exists, "Done must not open the send confirmation.")
         XCTAssertEqual(title.value as? String, "Unstored public summary", "Done must keep the draft.")
-        XCTAssertEqual(try intakeTrace(app)["posts"] as? Int, 0, "Done must not send.")
+        XCTAssertEqual(try intakeTrace(app).posts, 0, "Done must not send.")
         intakeReveal(app,app.buttons["teamIntakeSummaryExport"]);XCTAssertTrue(app.buttons["teamIntakeSummaryExport"].isHittable);XCTAssertFalse(app.buttons["teamIntakePreview"].isEnabled)
-        XCTAssertEqual(try intakeTrace(app)["posts"] as? Int,0)
+        XCTAssertEqual(try intakeTrace(app).posts,0)
         intakeReveal(app,app.buttons["teamIntakeRefresh"]);app.buttons["teamIntakeRefresh"].tap()
         intakeReveal(app,title);XCTAssertEqual(title.value as? String,"Unstored public summary")
         app.navigationBars["공개 요청 제안"].buttons["닫기"].tap();app.alerts.buttons["계속 작성"].tap()
         intakeReveal(app,title);XCTAssertEqual(title.value as? String,"Unstored public summary")
     }
 
+    // TC-0841
+    // TC-0845
     @MainActor func testTextHistoryLatestQuestionUnknownRecoveryAndConflictChoice() throws {
+        assertTraceReadersRejectBooleanCounts()
         let app=githubApp(["HP_TEAM_TEXT":"1","HP_TEAM_TEXT_RECOVERY":"1","HP_TEAM_RELATED":"1"])
         let latest=app.buttons["teamLatestQuestion"];githubReveal(app,latest);latest.tap()
         XCTAssertTrue(app.staticTexts["teamTextCurrent"].waitForExistence(timeout:10));XCTAssertEqual(app.staticTexts["teamTextCurrent"].label,"Latest explicit question beyond first page")
@@ -756,11 +878,11 @@ final class TeamEntryUITests: XCTestCase {
         let editor=app.textViews["teamTextBody"];githubReveal(app,editor);XCTAssertEqual(editor.value as? String,"GitHub fixture request");editor.tap();editor.typeText(" corrected")
         let firstWords=try XCTUnwrap(editor.value as? String);XCTAssertEqual(firstWords.components(separatedBy:" corrected").count,2);XCTAssertEqual(firstWords.replacingOccurrences(of:" corrected",with:""),"GitHub fixture request")
         githubReveal(app,app.buttons["teamTextSend"]);app.buttons["teamTextSend"].tap();app.alerts.buttons["취소"].tap()
-        XCTAssertEqual(textTrace(app)["textPosts"] as? Int,0)
+        XCTAssertEqual(try textTrace(app).textPosts,0)
         githubReveal(app,app.buttons["teamTextSend"]);app.buttons["teamTextSend"].tap();app.alerts.buttons["저장"].tap()
         XCTAssertTrue(app.staticTexts["teamTextPreservedBody"].waitForExistence(timeout:10));XCTAssertEqual(app.staticTexts["teamTextPreservedBody"].label,firstWords)
         app.buttons["teamTextRefresh"].tap();githubReveal(app,app.buttons["teamTextSend"]);app.buttons["teamTextSend"].tap();app.alerts.buttons["저장"].tap()
-        XCTAssertTrue(app.staticTexts["teamTextReceipt"].waitForExistence(timeout:10));var keys=textTrace(app)["textKeys"] as? [String] ?? [];XCTAssertEqual(keys.count,2);XCTAssertEqual(keys.first,keys.last)
+        XCTAssertTrue(app.staticTexts["teamTextReceipt"].waitForExistence(timeout:10));var keys=try XCTUnwrap(textTrace(app).textKeys);XCTAssertEqual(keys.count,2);XCTAssertEqual(keys.first,keys.last)
         app.buttons["teamTextRefresh"].tap();githubReveal(app,app.buttons["teamTextBeginEdit"]);app.buttons["teamTextBeginEdit"].tap()
         githubReveal(app,editor);XCTAssertEqual(editor.value as? String,firstWords);editor.tap();editor.typeText(" again")
         let secondWords=try XCTUnwrap(editor.value as? String);XCTAssertEqual(secondWords.components(separatedBy:" again").count,2);XCTAssertEqual(secondWords.replacingOccurrences(of:" again",with:""),firstWords)
@@ -768,7 +890,7 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["teamTextConflict"].waitForExistence(timeout:10))
         app.buttons["teamTextRefresh"].tap();githubReveal(app,app.buttons["teamTextBeginEdit"]);app.buttons["teamTextBeginEdit"].tap()
         githubReveal(app,app.buttons["teamTextSend"]);app.buttons["teamTextSend"].tap();app.alerts.buttons["저장"].tap()
-        XCTAssertTrue(app.staticTexts["teamTextReceipt"].waitForExistence(timeout:10));keys=textTrace(app)["textKeys"] as? [String] ?? [];XCTAssertEqual(keys.count,4);XCTAssertNotEqual(keys[2],keys[3])
+        XCTAssertTrue(app.staticTexts["teamTextReceipt"].waitForExistence(timeout:10));keys=try XCTUnwrap(textTrace(app).textKeys);XCTAssertEqual(keys.count,4);XCTAssertNotEqual(keys[2],keys[3])
         app.buttons["teamTextRefresh"].tap();XCTAssertTrue(app.staticTexts["teamTextCurrent"].waitForExistence(timeout:10));XCTAssertEqual(app.staticTexts["teamTextCurrent"].label,secondWords);XCTAssertEqual(app.staticTexts["teamTextOriginal"].label,"GitHub fixture request")
         let shot=XCTAttachment(screenshot:app.screenshot());shot.name="text-revision-original-current-confirmed-history";shot.lifetime = .keepAlways;add(shot)
     }
@@ -782,15 +904,16 @@ final class TeamEntryUITests: XCTestCase {
     @MainActor func testTextHistoryReadonlyAndFailedSavePreservesExport() throws {
         let readonly=githubApp(["HP_TEAM_TEXT":"1","HP_TEAM_TEXT_READONLY":"1","HP_TEAM_RELATED":"1"])
         openRequestTextHistory(readonly)
-        XCTAssertTrue(readonly.staticTexts["teamTextReadOnly"].waitForExistence(timeout:10));XCTAssertFalse(readonly.buttons["teamTextBeginEdit"].exists);XCTAssertEqual(textTrace(readonly)["textPosts"] as? Int,0);readonly.terminate()
+        XCTAssertTrue(readonly.staticTexts["teamTextReadOnly"].waitForExistence(timeout:10));XCTAssertFalse(readonly.buttons["teamTextBeginEdit"].exists);XCTAssertEqual(try textTrace(readonly).textPosts,0);readonly.terminate()
         let app=githubApp(["HP_TEAM_TEXT":"1","HP_TEAM_DRAFT_SAVE_FAILURE":"text","HP_TEAM_RELATED":"1"])
         openRequestTextHistory(app)
         githubReveal(app,app.buttons["teamTextBeginEdit"]);app.buttons["teamTextBeginEdit"].tap()
         let editor=app.textViews["teamTextBody"];githubReveal(app,editor);XCTAssertEqual(editor.value as? String,"GitHub fixture request");editor.tap();editor.typeText(" Unstored")
-        let unsaved=try XCTUnwrap(editor.value as? String);XCTAssertEqual(unsaved.components(separatedBy:" Unstored").count,2);XCTAssertEqual(unsaved.replacingOccurrences(of:" Unstored",with:""),"GitHub fixture request");githubReveal(app,app.buttons["teamTextExport"]);XCTAssertTrue(app.buttons["teamTextExport"].isHittable);XCTAssertFalse(app.buttons["teamTextSend"].isEnabled);XCTAssertEqual(textTrace(app)["textPosts"] as? Int,0)
+        let unsaved=try XCTUnwrap(editor.value as? String);XCTAssertEqual(unsaved.components(separatedBy:" Unstored").count,2);XCTAssertEqual(unsaved.replacingOccurrences(of:" Unstored",with:""),"GitHub fixture request");githubReveal(app,app.buttons["teamTextExport"]);XCTAssertTrue(app.buttons["teamTextExport"].isHittable);XCTAssertFalse(app.buttons["teamTextSend"].isEnabled);XCTAssertEqual(try textTrace(app).textPosts,0)
         app.buttons["뒤로"].tap();XCTAssertTrue(app.alerts.buttons["계속 작성"].waitForExistence(timeout:5));app.alerts.buttons["계속 작성"].tap();githubReveal(app,editor);XCTAssertEqual(editor.value as? String,unsaved)
     }
 
+    // TC-0915
     @MainActor func testHiddenRequestEvidenceAndExplicitReporterReopen() throws {
         let app = githubApp(["HP_TEAM_HIDDEN":"1","HP_TEAM_RELATED":"1"])
         XCTAssertTrue(app.staticTexts["teamHiddenContentNotice"].waitForExistence(timeout:10))
@@ -810,13 +933,32 @@ final class TeamEntryUITests: XCTestCase {
         app.alerts.buttons["보내기"].tap()
         XCTAssertTrue(app.staticTexts["teamOutcomeReceipt"].waitForExistence(timeout:10))
         let shot=XCTAttachment(screenshot:app.screenshot());shot.name="hidden-request-explicit-reopen";shot.lifetime = .keepAlways;add(shot)
+        app.terminate()
+        // A failed device save keeps the unconfirmed words on screen and exportable; nothing is sent or inferred.
+        let failing = githubApp(["HP_TEAM_HIDDEN":"1","HP_TEAM_RELATED":"1","HP_TEAM_DRAFT_SAVE_FAILURE":"outcome"])
+        XCTAssertTrue(failing.staticTexts["teamHiddenContentNotice"].waitForExistence(timeout:10))
+        githubReveal(failing,failing.buttons["teamOutcomeEntry"]);failing.buttons["teamOutcomeEntry"].tap()
+        XCTAssertTrue(failing.buttons["teamOutcomeReopened"].waitForExistence(timeout:10));failing.buttons["teamOutcomeReopened"].tap()
+        let unknown=failing.textViews["teamOutcomeResult"];githubReveal(failing,unknown);unknown.tap();unknown.typeText("U")
+        XCTAssertEqual(unknown.value as? String,"U")
+        githubReveal(failing,failing.buttons["결과 초안 내보내기"]);XCTAssertTrue(failing.buttons["결과 초안 내보내기"].isEnabled);XCTAssertFalse(failing.buttons["teamOutcomeSend"].isEnabled)
+        XCTAssertFalse(failing.staticTexts["teamOutcomeReceipt"].exists)
     }
 
+    // TC-0778
+    // Scenario review:56409:REQ-0847:1
+    // TC-0862
     @MainActor func testRelatedCancelUnknownRecoveryOriginalAndUnlink() throws{
         let app=githubApp(["HP_TEAM_RELATED":"1","HP_TEAM_RELATED_UNKNOWN":"1"]),target="trq_"+String(repeating:"b",count:32)
         let entry=app.buttons["teamRelationsEntry"];githubReveal(app,entry);entry.tap()
         let choose=app.buttons["teamRelatedSelect-"+target];XCTAssertTrue(choose.waitForExistence(timeout:10));githubReveal(app,choose);choose.tap()
-        let reason=app.textViews["teamRelatedReason"];githubReveal(app,reason);reason.tap();reason.typeText("Same symptom, separate original")
+        let reason=app.textViews["teamRelatedReason"];githubReveal(app,reason);reason.tap();reason.typeText("Same symptom, separate origina")
+        // One typed character publishes the related state at most once (it rose by 31 for 31 characters plus extra renders before).
+        let publishedBefore=try relatedTrace(app).render?["pub.related"] ?? 0
+        reason.typeText("l")
+        let publishedAfter=try relatedTrace(app).render?["pub.related"]
+        XCTAssertNotNil(publishedAfter,"The related trace must carry pub.related.")
+        XCTAssertLessThanOrEqual((publishedAfter ?? Int.max)-publishedBefore, 1)
         let send=app.buttons["teamRelatedSend"];githubReveal(app,send);send.tap();app.alerts.buttons["취소"].tap()
         XCTAssertEqual(try relatedTrace(app).relationPosts, 0)
         githubReveal(app,send);send.tap();app.alerts.buttons["저장"].tap()
@@ -824,6 +966,9 @@ final class TeamEntryUITests: XCTestCase {
         githubReveal(app,send);XCTAssertEqual(send.label,"같은 내용으로 결과 다시 확인");XCTAssertEqual(reason.value as? String,"Same symptom, separate original")
         send.tap();app.alerts.buttons["저장"].tap();githubReveal(app,app.staticTexts["teamRelatedReceipt"])
         XCTAssertEqual(try relatedTrace(app).relationEvents, 1)
+        // The one saved link appears in the pair's history with its immutable reason.
+        let linked=app.staticTexts["관련 요청으로 연결됨"];githubReveal(app,linked);XCTAssertTrue(linked.exists)
+        let linkedReason=app.staticTexts["Same symptom, separate original"];githubReveal(app,linkedReason);XCTAssertTrue(linkedReason.exists)
         let original=app.buttons["teamRelatedOriginal-"+target];githubReveal(app,original);original.tap()
         XCTAssertTrue(app.staticTexts["Related original request"].waitForExistence(timeout:10));app.navigationBars["요청과 논의"].buttons.element(boundBy:0).tap()
         XCTAssertTrue(app.navigationBars["관련 요청"].waitForExistence(timeout:10))
@@ -844,12 +989,15 @@ final class TeamEntryUITests: XCTestCase {
         githubReveal(app,app.buttons["연결 초안 내보내기"]);XCTAssertTrue(app.buttons["연결 초안 내보내기"].isEnabled)
         XCTAssertEqual(try relatedTrace(app).relationPosts, 0);XCTAssertFalse(app.buttons["teamRelatedOriginal-"+target].isEnabled)
     }
+    // Scenario review:56409:TC-0862:1
+    // TC-0862
     @MainActor func testRelatedReadOnlyHistoryPreservesCommentDraft() throws{
         let app=githubApp(["HP_TEAM_RELATED":"1","HP_TEAM_RELATED_READONLY":"1"])
         let comment=app.textViews["teamCommentBody"];githubReveal(app,comment);comment.tap();comment.typeText("Keep my comment draft")
         let entry=app.buttons["teamRelationsEntry"]
         listReveal(app, entry, toward: .towardStart);entry.tap()
         XCTAssertTrue(app.staticTexts["teamRelatedReadOnly"].waitForExistence(timeout:10));XCTAssertFalse(app.buttons["teamRelatedSend"].exists)
+        XCTAssertFalse(app.buttons["teamRelatedSelect-trq_"+String(repeating:"b",count:32)].exists,"A read-only member gets no target to link.")
         let inspect=app.buttons["연결 이력 보기"];githubReveal(app,inspect);inspect.tap();githubReveal(app,app.staticTexts["Existing related reason"])
         XCTAssertEqual(try relatedTrace(app).relationPosts, 0)
         app.navigationBars["관련 요청"].buttons.element(boundBy:0).tap();XCTAssertTrue(app.navigationBars["요청과 논의"].waitForExistence(timeout:10))
@@ -859,6 +1007,8 @@ final class TeamEntryUITests: XCTestCase {
         githubReveal(app,comment);XCTAssertEqual(comment.value as? String,"Keep my comment draft")
         let restored=XCTAttachment(screenshot:app.screenshot());restored.name="Readonly history preserves comment draft";restored.lifetime = .keepAlways;add(restored)
     }
+    // Scenario review:56639:REQ-0874:1
+    // TC-0897
     @MainActor func testGitHubObservationsPreserveDraftAndSeparateStaleFailure() throws {
         let app = githubApp(["HP_TEAM_GITHUB_OBSERVATIONS":"1"])
         let issue = app.textFields["teamGitHubIssue"]
@@ -871,9 +1021,26 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertTrue(freshness.waitForExistence(timeout:10)); XCTAssertEqual(freshness.label,"확인한 시점에는 아래 상태였어요.")
         let hierarchy = XCTAttachment(string:app.debugDescription); hierarchy.name="GitHub current observation hierarchy"; hierarchy.lifetime = .keepAlways; add(hierarchy)
         XCTAssertTrue(app.staticTexts["teamObservationSourceMismatch"].exists)
+        let runLabel = app.staticTexts["teamObservationRunLabel"]
+        XCTAssertTrue(runLabel.exists); XCTAssertEqual(runLabel.label,"기록된 실행 · PR head와 달라요")
+        XCTAssertEqual(app.staticTexts["teamObservationPRHead"].label,"PR head: bbbbbbb")
+        XCTAssertEqual(app.staticTexts["teamObservationRunSHA"].label,"기록된 실행 SHA: aaaaaaa")
+        XCTAssertFalse(app.staticTexts["최신 PR 체크"].exists)
+        // A history row whose head equalled its run SHA at observation time is not the current PR head: no latest label.
+        let historyLabel = app.staticTexts["teamObservationHistoryRunLabel"]
+        githubReveal(app,historyLabel)
+        XCTAssertEqual(historyLabel.label,"기록된 실행 · 지금 PR의 최신 체크인지는 확인되지 않았어요")
+        XCTAssertEqual(app.staticTexts["teamObservationHistoryPRHead"].label,"확인 당시 PR head: aaaaaaa")
+        XCTAssertEqual(app.staticTexts["teamObservationHistoryRunSHA"].label,"기록된 실행 SHA: aaaaaaa")
+        XCTAssertFalse(app.staticTexts["최신 PR 체크"].exists)
         app.buttons["teamObservationRefresh"].tap()
         XCTAssertTrue(app.staticTexts["teamObservationProviderError"].waitForExistence(timeout:10))
         XCTAssertEqual(freshness.label,"현재 상태는 다시 확인이 필요해요.")
+        // The expired current record has head == run SHA, yet it never shows as the latest PR check.
+        XCTAssertEqual(runLabel.label,"기록된 실행 · 지금 PR의 최신 체크인지는 확인되지 않았어요")
+        XCTAssertEqual(app.staticTexts["teamObservationPRHead"].label,"확인 당시 PR head: aaaaaaa")
+        XCTAssertEqual(app.staticTexts["teamObservationRunSHA"].label,"기록된 실행 SHA: aaaaaaa")
+        XCTAssertFalse(app.staticTexts["최신 PR 체크"].exists)
         let stale = XCTAttachment(screenshot:app.screenshot()); stale.name="GitHub old record and failed provider check"; stale.lifetime = .keepAlways; add(stale)
         app.buttons["teamObservationRefresh"].tap()
         XCTAssertTrue(app.staticTexts["teamObservationUnavailable"].waitForExistence(timeout:10))
@@ -881,6 +1048,7 @@ final class TeamEntryUITests: XCTestCase {
         app.navigationBars["GitHub 상태 기록"].buttons.element(boundBy:0).tap()
         XCTAssertTrue(app.navigationBars["GitHub 연결 근거"].waitForExistence(timeout:10))
         githubReveal(app,issue); XCTAssertEqual(issue.value as? String,"77")
+        issue.tap(); issue.typeText("1"); XCTAssertEqual(issue.value as? String,"771")
         XCTAssertTrue(githubTrace(app).contains("\"githubPosts\":0"))
     }
     @MainActor func testInternalGitHubCancelSaveAndHistory() throws {
@@ -899,6 +1067,8 @@ final class TeamEntryUITests: XCTestCase {
         githubReveal(app,history)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "github-association-verified-metadata-not-delivery"; shot.lifetime = .keepAlways; add(shot)
     }
+    // Scenario review:59147:TC-0979:1
+    // TC-0979
     @MainActor func testInternalGitHubReadOnlyAndUnsavedExitGuard() throws {
         let readOnly = githubApp(["HP_TEAM_GITHUB_READONLY":"1"])
         XCTAssertTrue(readOnly.staticTexts["teamGitHubReadOnly"].waitForExistence(timeout: 10)); XCTAssertFalse(readOnly.buttons["teamGitHubSend"].exists); readOnly.terminate()
@@ -908,24 +1078,93 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["연결 초안 내보내기"].isEnabled); XCTAssertFalse(app.buttons["teamGitHubSend"].isEnabled)
         app.buttons["teamGitHubBack"].tap(); XCTAssertTrue(app.alerts["저장되지 않은 연결 초안이 있어요"].waitForExistence(timeout: 5)); app.alerts.buttons["계속 작성"].tap()
         XCTAssertEqual(reason.value as? String,"X")
+        // Closing the share sheet without sharing records no export, so leaving still warns.
+        app.buttons["연결 초안 내보내기"].tap()
+        let close = app.buttons["Close"].firstMatch, list = app.otherElements["ActivityListView"], copy = app.buttons["Copy"].firstMatch
+        let opened = close.waitForExistence(timeout: 10) || list.exists || copy.exists
+        let shot2 = XCTAttachment(screenshot: app.screenshot()); shot2.name = "github-export-share-sheet"; shot2.lifetime = .keepAlways; add(shot2)
+        XCTAssertTrue(opened, "The system share sheet did not open: " + app.debugDescription.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "  ", with: "").suffix(2500))
+        if close.exists { close.tap() } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        }
+        XCTAssertTrue(app.buttons["teamGitHubBack"].waitForExistence(timeout: 10))
+        let exports = app.staticTexts["teamGitHubExports"]; githubReveal(app, exports); XCTAssertEqual(exports.label, "exports 0")
+        app.buttons["teamGitHubBack"].tap()
+        XCTAssertTrue(app.alerts["저장되지 않은 연결 초안이 있어요"].waitForExistence(timeout: 5)); app.alerts.buttons["계속 작성"].tap()
+        // Finishing a share (Copy) records the export once; leaving then needs no warning.
+        githubReveal(app, app.buttons["연결 초안 내보내기"]); app.buttons["연결 초안 내보내기"].tap()
+        let copyAction = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@ OR label IN %@", ["Copy", "copy"], ["Copy", "복사", "복사하기"])).firstMatch
+        if !copyAction.waitForExistence(timeout: 10) || !copyAction.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)))
+        }
+        XCTAssertTrue(copyAction.waitForExistence(timeout: 5) && copyAction.isHittable, "The share sheet offers no Copy action: " + app.debugDescription.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "  ", with: "").suffix(4000))
+        copyAction.tap()
+        XCTAssertTrue(copyAction.waitForNonExistence(timeout: 10))
+        githubReveal(app, exports); XCTAssertEqual(exports.label, "exports 1")
+        app.buttons["teamGitHubBack"].tap()
+        XCTAssertFalse(app.alerts["저장되지 않은 연결 초안이 있어요"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["teamGitHubBack"].waitForNonExistence(timeout: 10))
     }
 
+    /// After a launch or a logout: signs in when asked, then opens the seeded request's GitHub screen.
+    @MainActor private func reopenGitHubAfterLaunch(_ app: XCUIApplication) {
+        let link = app.buttons["linkDesktop"], home = app.buttons["teamRequestHomeEntry"]
+        XCTAssertTrue(link.waitForExistence(timeout: 15) || home.exists)
+        if link.exists { link.tap() }
+        XCTAssertTrue(home.waitForExistence(timeout: 15)); home.tap()
+        XCTAssertTrue(app.staticTexts["teamRequestReceipt"].waitForExistence(timeout: 10))
+        githubReveal(app,app.buttons["요청과 논의 보기"]); app.buttons["요청과 논의 보기"].tap()
+        XCTAssertTrue(app.buttons["teamRequestTextHistory"].waitForExistence(timeout: 10))
+        let entry = app.buttons["teamGitHubEntry"]; detailReveal(app, entry); entry.tap()
+        XCTAssertTrue(app.navigationBars["GitHub 연결 근거"].waitForExistence(timeout: 10))
+    }
+    /// Restarts the app, then logs the signed-in account out from the real settings button.
+    @MainActor private func restartAndLogOut(_ app: XCUIApplication) {
+        app.terminate(); app.launch()
+        let link = app.buttons["linkDesktop"], settings = app.buttons["conversationSettings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15)); XCTAssertFalse(link.exists, "A restart keeps the signed-in account.")
+        settings.tap()
+        let logout = app.buttons["로그아웃"]; XCTAssertTrue(logout.waitForExistence(timeout: 10)); githubReveal(app, logout); logout.tap()
+        XCTAssertTrue(link.waitForExistence(timeout: 15))
+    }
+
+    // TC-0971
     @MainActor func testInternalGitHubUnknownReopenKeepsOneAssociation() throws {
-        let app = githubApp(["HP_TEAM_GITHUB_UNKNOWN":"1"])
+        assertTraceReadersRejectBooleanCounts()
+        let app = githubApp(["HP_TEAM_GITHUB_UNKNOWN":"1","HP_TEAM_ACCOUNT_SWITCH":"1"])
         let issue = app.textFields["teamGitHubIssue"], reason = app.textViews["teamGitHubReason"]
         XCTAssertTrue(issue.waitForExistence(timeout: 10)); issue.tap(); issue.typeText("123")
         githubReveal(app,reason); reason.tap(); reason.typeText("Unknown association")
-        let send = app.buttons["teamGitHubSend"]; githubReveal(app,send); send.tap(); app.alerts.buttons["저장"].tap()
+        let send = app.buttons["teamGitHubSend"]; githubReveal(app,send)
+        // Cancel in the confirmation keeps the words; the one POST counted below (after cancel and one save)
+        // proves the cancel sent nothing.
+        send.tap(); app.alerts.buttons["취소"].tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5)); XCTAssertEqual(reason.value as? String,"Unknown association")
+        // A fresh simulator may show its one-time keyboard tip over the form; close it as a person would.
+        let keyboardTip = app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@","Speed up your typing")).firstMatch
+        if keyboardTip.waitForExistence(timeout: 2) { let proceed = app.buttons["Continue"]; XCTAssertTrue(proceed.isHittable); proceed.tap() }
+        githubReveal(app,send); send.tap(); app.alerts.buttons["저장"].tap()
         let retry = app.buttons["같은 번호로 다시 확인·저장"]; githubReveal(app,retry)
         XCTAssertFalse(app.staticTexts["teamGitHubReceipt"].exists)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        githubReveal(app,app.buttons["teamGitHubEntry"]); app.buttons["teamGitHubEntry"].tap()
-        XCTAssertTrue(app.staticTexts["teamGitHubTrace"].waitForExistence(timeout: 10))
-        XCTAssertTrue((app.staticTexts["teamGitHubTrace"].value as? String ?? "").contains("\"githubPosts\":1"))
+        XCTAssertEqual(try githubTypedTrace(app).githubPosts, 1)
+        // Restart, then a real logout and sign-in as the second synthetic account: the first account's
+        // uncertain draft is not shown, and nothing is sent for it.
+        restartAndLogOut(app); reopenGitHubAfterLaunch(app)
+        XCTAssertTrue(reason.waitForExistence(timeout: 10)); githubReveal(app,reason)
+        XCTAssertNotEqual(reason.value as? String,"Unknown association"); XCTAssertNotEqual(issue.value as? String,"123")
+        XCTAssertFalse(retry.exists, "Another account must not see the first account's uncertain draft.")
+        XCTAssertEqual(try githubTypedTrace(app).githubPosts, 1)
+        let otherShot = XCTAttachment(screenshot: app.screenshot()); otherShot.name = "github-other-account-no-prior-draft"; otherShot.lifetime = .keepAlways; add(otherShot)
+        // Restart again and return to the first account: the same uncertain draft is back and was not resent.
+        restartAndLogOut(app); reopenGitHubAfterLaunch(app)
+        githubReveal(app,retry); XCTAssertEqual(reason.value as? String,"Unknown association")
+        XCTAssertFalse(app.staticTexts["teamGitHubReceipt"].exists)
+        XCTAssertEqual(try githubTypedTrace(app).githubPosts, 1, "Restart and account switch must not resend.")
+        // Only the explicit retry sends, with the same key: one recorded association.
         githubReveal(app,retry); retry.tap(); app.alerts.buttons["저장"].tap()
         githubReveal(app,app.staticTexts["teamGitHubReceipt"])
-        let trace = githubTrace(app)
-        XCTAssertTrue(trace.contains("\"githubPosts\":2")); XCTAssertTrue(trace.contains("\"githubEvents\":1"))
+        let trace = try githubTypedTrace(app)
+        XCTAssertEqual(trace.githubPosts, 2); XCTAssertEqual(trace.githubEvents, 1)
     }
 
     @MainActor func testInternalDeliveryShowsExactBuildAndUnobservedPersonalStatus() throws {
@@ -955,10 +1194,14 @@ final class TeamEntryUITests: XCTestCase {
         // Diagnostic counters are read, not touch targets.
         readReveal(app, trace); return trace.value as? String ?? ""
     }
+    // TC-0950
     @MainActor func testInternalOutcomeCancelResolveRefreshAndReopen() throws {
         let app = githubApp(outcome: true), resolve = app.buttons["teamOutcomeResolved"]
         XCTAssertTrue(resolve.waitForExistence(timeout: 10)); githubReveal(app,resolve); resolve.tap()
         XCTAssertTrue(app.staticTexts["teamOutcomeBuild"].label.contains("18.1"))
+        let boundary = app.staticTexts["teamOutcomeReportBoundary"]; githubReveal(app,boundary)
+        XCTAssertTrue(boundary.label.contains("설치"));XCTAssertTrue(boundary.label.contains("테스터 자격"))
+        let retention = app.staticTexts["자동 삭제는 아직 적용되지 않았어요."]; githubReveal(app,retention); XCTAssertTrue(retention.exists)
         let send = app.buttons["teamOutcomeSend"]; githubReveal(app,send); send.tap(); app.alerts.buttons["취소"].tap()
         XCTAssertTrue(outcomeTrace(app).contains("\"outcomePosts\":0"))
         githubReveal(app,send); send.tap(); app.alerts.buttons["보내기"].tap()
@@ -1136,7 +1379,7 @@ final class TeamEntryUITests: XCTestCase {
         let intake = labRequestDetail(["HP_TEAM_INTAKE":"normal","HP_TEAM_TEXT":"1","HP_TEAM_RELATED":"1"])
         let intakeEntry = intake.buttons["teamIntakeEntry"]; XCTAssertTrue(intakeEntry.waitForExistence(timeout: 10)); detailReveal(intake, intakeEntry); intakeEntry.tap()
         XCTAssertTrue(intake.buttons["teamIntakeLogin"].waitForExistence(timeout: 10))
-        let intakeRender = try XCTUnwrap(intakeTrace(intake)["render"] as? [String:Any])
+        let intakeRender = try XCTUnwrap(intakeTrace(intake).render)
         XCTAssertNotNil(intakeRender["arg.intake.lab"], "Intake must be built for the request's product.")
         XCTAssertNil(intakeRender["arg.intake.studio"], "Intake must not be built with the Studio default.")
         intake.terminate()

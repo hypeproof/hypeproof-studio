@@ -49,7 +49,8 @@ try {
     await send({ type: 'history', messages: [] });
     const tag = `${width}-${dark ? 'dark' : 'light'}`;
     const narrow = width < 360;
-    if (width <= 700) { await b.evaluate(`document.querySelector('.tw-rail-toggle').click()`); await settle(120); }
+    // Below 900px the rail starts collapsed; the learner opens it with the rail toggle.
+    if (width < 900) { await b.evaluate(`document.querySelector('.tw-rail-toggle').click()`); await settle(120); }
 
     // Placement: the search control is the first thing above the task list heading, after 새 작업.
     const order = await b.evaluate(`(()=>{const p=document.querySelector('#tw-home-tasks');const s=p.querySelector('.tw-search, .tw-search-toggle'),n=p.querySelector('.tw-new'),h=p.querySelector('.tw-rail-heading');return {afterNew:!!(n.compareDocumentPosition(s)&Node.DOCUMENT_POSITION_FOLLOWING),beforeHeading:!!(s.compareDocumentPosition(h)&Node.DOCUMENT_POSITION_FOLLOWING)}})()`);

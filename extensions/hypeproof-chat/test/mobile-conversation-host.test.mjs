@@ -4,6 +4,13 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createTaskHarness} from './task-workspace-harness.mjs';
+// #5030: a failed question turn ends in the error banner (다시 보내기), never inputRejected; the unsent words stay on screen.
+function keptInBanner(posts,text){
+ assert.equal(posts.filter(p=>p.type==='inputRejected').length,0,'A failed question turn is not answered with inputRejected.');
+ const error=posts.findLastIndex(p=>p.type==='streamError'),history=posts.findLastIndex(p=>p.type==='history');
+ assert.ok(error>=0,'The failure reaches the error banner.');assert.ok(history<error,'No later history clears the banner.');
+ assert.ok(posts[history]?.messages.some(m=>m.role==='user'&&m.content===text),'The unsent words stay on screen for 다시 보내기.');
+}
 async function host(run){const root=await mkdtemp(join(tmpdir(),'mobile-host-'));try{const f=await createTaskHarness(root);Object.assign(f.h,{_instructorMode:{isInstructor:false},reflectionStreams:new Map(),reflectionRefreshing:false});await run(f);}finally{await rm(root,{recursive:true,force:true})}}
 test('actual existing task history is projected, drafts and classroom block remote work',async()=>host(async f=>{
  const id=f.store.getView().activeTaskId;await f.store.append(id,[{id:'user-1',role:'user',content:'내 생각',createdAt:1}]);
@@ -42,7 +49,7 @@ test('uncertain reflection send preserves an idempotent pending request and rest
  const scope=f.h.mobileConversationScope();const binding={session:'s',activity:scope.activity,workspace:scope.workspace,task:scope.task,revision:0};await f.h.saveReflectionBinding(binding);
  const calls=[];f.h.setReflectionAccount({conversationSession:async()=> 's',reflectionRequest:async(s,path,body)=>{if(body)calls.push(body);throw Error('synthetic offline');}});
  const msg={type:'sendMessage',text:'남겨야 하는 내 이야기',history:[],userMessageId:'original-turn'};
- await f.h.sendPersonalReflection(msg);assert.equal(f.h.reflectionBinding().pending.id,'original-turn');assert.ok(f.posts.some(p=>p.type==='inputRejected'&&p.text===msg.text));
+ await f.h.sendPersonalReflection(msg);assert.equal(f.h.reflectionBinding().pending.id,'original-turn');keptInBanner(f.posts,msg.text);
  await f.h.sendPersonalReflection({...msg,userMessageId:'a-new-ui-id'});assert.equal(calls.length,2);assert.equal(calls[1].id,'original-turn');
 }));
 
@@ -117,7 +124,7 @@ test('failed or aborted GET preserves queued input across reopen and never repla
   const o=await overlapHost(f),refresh=f.h.refreshPersonalReflection();const observed=assert.rejects(refresh);
   const sending=f.h.sendPersonalReflection(o.message);await flush();o.get.reject(error);await Promise.all([observed,sending]);
   assert.equal(o.calls.length,1,'A failed prerequisite must not dispatch or start a hidden follow-up GET.');
-  assert.ok(f.posts.some(p=>p.type==='inputRejected'&&p.text===o.message.text));assert.equal(f.h.reflectionBinding().pending.id,o.message.userMessageId);
+  keptInBanner(f.posts,o.message.text);assert.equal(f.h.reflectionBinding().pending.id,o.message.userMessageId);
   // Recreate the provider and disk store, restoring only the persisted Memento
   // value; no in-flight promise, stream lock or callback survives this boundary.
   const saved=JSON.parse(JSON.stringify(f.h.reflectionBinding())),reopened=await createTaskHarness(f.activity.workspace);
@@ -165,7 +172,7 @@ test('a known rejection after refresh clears only that request so edited Send us
   const refresh=f.h.refreshPersonalReflection(),sending=f.h.sendPersonalReflection(o.message);await flush();o.get.resolve(privateSnapshot);await Promise.all([refresh,sending]);
   assert.equal(posts,1,'Reconciliation may read, but must not replay the rejected POST.');assert.equal(reads,2);
   assert.equal(f.h.reflectionBinding().revision,4);assert.equal(f.h.reflectionBinding().pending,undefined,'A known rejection must clear its pending request at the latest binding revision.');
-  assert.ok(f.posts.some(p=>p.type==='inputRejected'&&p.text===o.message.text));
+  keptInBanner(f.posts,o.message.text);
   await f.h.sendPersonalReflection({...o.message,userMessageId:'edited-explicit',text:'내가 고쳐 쓴 이야기'});assert.equal(posts,2);
   assert.equal(f.store.getHistory(o.scope.task).filter(m=>m.id==='edited-explicit').length,1);
  }));
@@ -173,7 +180,7 @@ test('a known rejection after refresh clears only that request so edited Send us
 test('failed queued outbox persistence cannot dispatch when the GET later completes',async()=>host(async f=>{
  const o=await overlapHost(f),refresh=f.h.refreshPersonalReflection(),save=f.h.saveReflectionBinding.bind(f.h);
  f.h.saveReflectionBinding=async(b,update)=>{if(b.pending)throw Error('synthetic disk failure');return save(b,update);};
- await f.h.sendPersonalReflection(o.message);assert.ok(f.posts.some(p=>p.type==='inputRejected'&&p.text===o.message.text));
+ await f.h.sendPersonalReflection(o.message);keptInBanner(f.posts,o.message.text);
  o.get.resolve(privateSnapshot);await refresh;assert.equal(o.calls.filter(c=>c.body).length,0);assert.equal(f.h.activeStreams.size,0);
 }));
 test('draft history refresh still defers during unsafe host work',async()=>host(async f=>{

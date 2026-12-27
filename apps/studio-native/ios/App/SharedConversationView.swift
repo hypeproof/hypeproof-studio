@@ -55,6 +55,7 @@ struct SharedConversationView: View {
 #if DEBUG
         case finishPlayback, advanceHistory, holdHistory, releaseHistory, releaseResponse, finishSecondSpeech
         case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate, priorRequestCallbacks, recognitionError, dictationResult
+        case voiceV1Connect, voiceV1Question, voiceV1Chunk, voiceV1Correction, voiceV1RejectNext
 #endif
     }
     @StateObject private var model: SharedConversationScreenModel
@@ -279,7 +280,7 @@ struct SharedConversationView: View {
         .confirmationDialog("계정을 삭제할까요?", isPresented: $deleteAccount, titleVisibility: .visible) {
             Button("계정 영구 삭제", role: .destructive) { voice.stop(); voiceRequestID = nil; model.deleteAccount() }
                 .accessibilityIdentifier("confirmAccountDeletion")
-        } message: { Text("계정과 서버에 저장된 대화, 동의 기록, 연결된 기기가 모두 지워지고 되돌릴 수 없어요. 이 기기의 사본도 지워요.") }
+        } message: { Text("계정과 서버에 저장된 대화, 동의 기록, 연결된 기기가 모두 지워지고 되돌릴 수 없어요. 이 기기의 사본도 지워요." + (model.unreadOriginalWouldBeDeleted ? " 이 기기에서 읽지 못한 대화 파일의 원본도 지워지니, 남기려면 먼저 ‘이 기기의 연동 기록 내보내기’로 보관해 주세요." : "")) }
     }
     /// App Store 5.1.2(i): name the AI providers and ask before the first message leaves the device.
     private var aiConsentGranted: Bool {
@@ -366,7 +367,7 @@ struct SharedConversationView: View {
                         settingsButton("팀 요청·논의") { leaveSettings(for: .teamRequests) }.disabled(model.loggingOut).accessibilityIdentifier("teamRequestEntry")
                         settingsButton("Studio가 기억하는 나") { leaveSettings(for: .memory) }.disabled(model.loggingOut).accessibilityIdentifier("personMemoryEntry")
                         settingsButton("Studio가 배운 나의 대화 방식") { leaveSettings(for: .tendencies) }.disabled(model.loggingOut).accessibilityIdentifier("tendenciesSettings")
-                        settingsButton("새로 고침") { showSettings = false; model.refresh() }
+                        settingsButton("새로 고침") { showSettings = false; model.checkAgain() }
                         settingsButton("이 기기의 연동 기록 내보내기") { leaveSettings(for: .exportCache) }
                         settingsButton("이 기기의 사본 삭제") { leaveSettings(for: .clearCache) }
                         settingsButton("계정 삭제") { leaveSettings(for: .deleteAccount) }
@@ -393,6 +394,13 @@ struct SharedConversationView: View {
                     settingsButton("Deliver empty candidate") { leaveSettings(for: .emptyCandidate) }.accessibilityIdentifier("nativeEmptyCandidate")
                     settingsButton("Deliver backchannel candidate") { leaveSettings(for: .backchannelCandidate) }.accessibilityIdentifier("nativeBackchannelCandidate")
                     settingsButton("Deliver recognition error") { leaveSettings(for: .recognitionError) }.accessibilityIdentifier("nativeRecognitionError")
+                }
+                if NativeJourneyFixture.voiceV1 {
+                    settingsButton("Connect microphone") { leaveSettings(for: .voiceV1Connect) }.accessibilityIdentifier("nativeVoiceV1Connect")
+                    settingsButton("Deliver question") { leaveSettings(for: .voiceV1Question) }.accessibilityIdentifier("nativeVoiceV1Question")
+                    settingsButton("Play next sentence") { leaveSettings(for: .voiceV1Chunk) }.accessibilityIdentifier("nativeVoiceV1Chunk")
+                    settingsButton("Deliver correction") { leaveSettings(for: .voiceV1Correction) }.accessibilityIdentifier("nativeVoiceV1Correction")
+                    settingsButton("Refuse next send") { leaveSettings(for: .voiceV1RejectNext) }.accessibilityIdentifier("nativeVoiceV1RejectNext")
                 }
                 if NativeJourneyFixture.staleFinalEvents {
                     settingsButton("Deliver stale final") { leaveSettings(for: .staleFinal) }.accessibilityIdentifier("nativeStaleFinal")
@@ -446,7 +454,8 @@ struct SharedConversationView: View {
         case .push, .experience, .tendencies, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login, .memory: voice.stop(); focused = false
 #if DEBUG
         case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .releaseResponse, .finishSecondSpeech,
-             .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate, .priorRequestCallbacks, .recognitionError, .dictationResult: break
+             .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate, .priorRequestCallbacks, .recognitionError, .dictationResult,
+             .voiceV1Connect, .voiceV1Question, .voiceV1Chunk, .voiceV1Correction, .voiceV1RejectNext: break
 #endif
         }
         settingsDestination = destination; showSettings = false
@@ -490,7 +499,8 @@ struct SharedConversationView: View {
         case .experience:
             if model.signedIn && !model.loggingOut { showExperience = true }
         case .tendencies:
-            if model.signedIn && !model.loggingOut { showTendencies = true }
+            // The sheet's one opening read belongs to this member choice, never to the sheet's view lifetime (#4851).
+            if model.signedIn && !model.loggingOut { showTendencies = true; Task { await model.tendencies.controller?.refresh() } }
         case .approvals:
             if model.signedIn && model.approvalEntryVisible && !model.loggingOut { showApprovals = true }
         case .context:
@@ -517,6 +527,11 @@ struct SharedConversationView: View {
         case .priorRequestCallbacks: voice.deliverFixturePriorRequestCallbacks()
         case .recognitionError: voice.deliverFixtureRecognitionError()
         case .dictationResult: voice.deliverFixtureDictationResult()
+        case .voiceV1Connect: voice.deliverVoiceV1("connect")
+        case .voiceV1Question: voice.deliverVoiceV1("question")
+        case .voiceV1Chunk: voice.deliverVoiceV1("chunk")
+        case .voiceV1Correction: voice.deliverVoiceV1("correction")
+        case .voiceV1RejectNext: NativeJourneyFixture.rejectNextVoiceSubmit()
         case .advanceHistory: NativeJourneyFixture.advanceHistory()
         case .holdHistory:
             NativeJourneyFixture.holdNextHistory()
@@ -626,8 +641,8 @@ struct SharedConversationView: View {
                             // Long press opens only this menu. textSelection on the same Text
                             // also installs the system edit menu, and that menu's "복사" exists
                             // while its activation point is still invalid (main run 48290777159
-                            // and #4091 run 48299159646: isHittable stayed false). "복사" here
-                            // copies the whole reply. The person's own message stays selectable.
+                            // and #4091 run 48299159646: isHittable stayed false). "답변 복사"
+                            // here copies the whole reply. The person's own message stays selectable.
                             let formatted = CoachReplyFormatter.format(message.content)
                             Text(formatted).lineSpacing(5)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
@@ -636,11 +651,14 @@ struct SharedConversationView: View {
                                 .contextMenu {
                                     Button("답변 복사", systemImage: "doc.on.doc") { copyReply(message.content) }
                                         .accessibilityIdentifier("copyReply")
+                                    Button("소리 내어 읽기", systemImage: "speaker.wave.2") { readAloud(message.content) }
+                                        .accessibilityIdentifier("readAloudReply")
                                     // App Review 1.2 / AI content: report one AI reply through the existing feedback form.
                                     Button("이 답변 신고", systemImage: "flag") { voice.stop(); focused = false; reportedReply = message.content; showFeedback = true }
                                         .accessibilityIdentifier("reportReply")
                                 }
                                 .accessibilityAction(named: "답변 복사") { copyReply(message.content) }
+                                .accessibilityAction(named: "소리 내어 읽기") { readAloud(message.content) }
                                 .accessibilityAction(named: "이 답변 신고") { voice.stop(); focused = false; reportedReply = message.content; showFeedback = true }
                         }
                         questionBubbles(after: message.id)
@@ -817,15 +835,11 @@ struct SharedConversationView: View {
         guard !timelineDragging else { return }
         let decision = ConversationPosition.decide(previous: old.map(anchor), next: anchor(next), reading: !timelineFollowing, ownSend: sent)
         if changedConversation || (sent && decision == .showLatest) { latestTimeline(scroll); return }
-        if timelineProgrammatic {
-            if next.atLatest { timelineProgrammatic = false }
-            else if changedContent { latestTimeline(scroll) }
-            return
-        }
-        // Stable-layout movement is reader intent; size changes alone are not.
-        if moved && !changedContent { timelineFollowing = next.atLatest }
-        if changedContent && timelineFollowing { latestTimeline(scroll) }
-        else if next.atLatest { timelineFollowing = true }
+        let after = ConversationPosition.afterLayout(
+            .init(following: timelineFollowing, programmatic: timelineProgrammatic, scrollPending: timelineScrollPending),
+            moved: moved, contentChanged: changedContent, atLatest: next.atLatest)
+        timelineFollowing = after.state.following; timelineProgrammatic = after.state.programmatic
+        if after.showLatest { latestTimeline(scroll) }
     }
     private var composer: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -876,10 +890,17 @@ struct SharedConversationView: View {
 #if DEBUG
                     .onChange(of: focused) { _, now in NativeJourneyFixture.focusChanged(now) }
 #endif
+                if let notice = SharedRequest.lengthNotice(for: model.draftText) {
+                    Text(notice).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4).accessibilityIdentifier("draftLengthNotice")
+                }
                 HStack(spacing: 4) {
                     if voice.isActive {
                         Label(voice.activityLabel, systemImage: voice.isCapturing ? "waveform" : "speaker.wave.2").font(.callout)
                         Spacer()
+                        if voice.turn.mode == .conversation {
+                            Button("음소거") { voice.mute() }.frame(minWidth: 44, minHeight: 44).accessibilityLabel("음성 음소거").accessibilityIdentifier("sharedVoiceMute")
+                        }
                         Button("멈춤") { voice.stop() }.frame(minWidth: 44, minHeight: 44).accessibilityLabel("음성 멈춤").accessibilityIdentifier("sharedVoiceStop")
                     } else {
                         Button { beginVoice(.dictation) } label: {
@@ -930,7 +951,28 @@ struct SharedConversationView: View {
                     }.buttonStyle(.plain).accessibilityIdentifier("conversationPrivacy")
                 }
             }
+            if let phase = voice.sessionLabel {
+                Text(phase).font(.caption.weight(.semibold)).accessibilityIdentifier("sharedVoicePhase")
+            }
+            if !voice.pendingConfirmation.isEmpty {
+                // The speaker of this question is unknown: nothing is sent until the person confirms it.
+                HStack {
+                    Text(voice.pendingConfirmation).font(.callout).accessibilityIdentifier("sharedVoiceConfirmationText")
+                    Spacer()
+                    Button("확인") { voice.confirmPendingSpeech() }.buttonStyle(.bordered).frame(minHeight: 44)
+                        .accessibilityLabel("내가 한 말 확인하고 보내기").accessibilityIdentifier("sharedVoiceConfirm")
+                }
+            }
             if !voice.status.isEmpty { Text(voice.status).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("sharedVoiceStatus") }
+#if DEBUG
+            if NativeJourneyFixture.enabled {
+                // The text VoiceController is reading now; empty when nothing is read.
+                journeyDiagnostic("sharedReadingText", label: "Reading text", value: voice.readingText)
+            }
+            if NativeJourneyFixture.voiceV1 {
+                journeyDiagnostic("nativeVoiceV1State", label: "Voice V1 state", value: voice.fixtureV1Diagnostics)
+            }
+#endif
             if reviewRecording { Text("원음은 최대 30초만 메모리에 담아요. 파일이나 서버에 저장하지 않으며 화면을 나가거나 다음 녹음을 시작하면 지워요.").font(.caption2).foregroundStyle(.secondary) }
             if voice.canReplayOwnVoice {
                 HStack {
@@ -986,7 +1028,7 @@ struct SharedConversationView: View {
         // disables it. Removing it moved every row above it by its height each poll, so a
         // tap meant for "다시 보내기" could land on "답변 중지" (#4432, run 45011755448).
         if model.signedIn && model.error != nil && !model.showsSyncProgress && !model.loggingOut {
-            Button { voice.stop(); model.refresh() } label: {
+            Button { voice.stop(); model.checkAgain() } label: {
                 Label("대화 다시 확인", systemImage: "arrow.clockwise").frame(minHeight: 44)
             }
             .buttonStyle(.bordered).disabled(model.busy || model.syncing)
@@ -1004,6 +1046,7 @@ struct SharedConversationView: View {
                 if NativeJourneyFixture.inlineQuestions {
                     if model.signedIn {
                         Button("질문 도착") { NativeJourneyFixture.questionEvent("arrive"); model.refresh() }.accessibilityIdentifier("questionFixtureArrive")
+                        Button("다른 대화 질문") { model.arriveQuestionElsewhere() }.accessibilityIdentifier("questionFixtureArriveElsewhere")
                     }
                     TimelineView(.periodic(from: .now, by: 0.2)) { _ in
                         journeyDiagnostic("inlineQuestionTrace", label: "Question fixture trace", value: model.inlineQuestionTrace)
@@ -1041,6 +1084,12 @@ struct SharedConversationView: View {
     /// The menu item and the VoiceOver action both copy the source text (line breaks and Markdown kept).
     /// The clipboard is local: no request, no feedback form.
     private func copyReply(_ content: String) { UIPasteboard.general.string = content }
+    /// Reads only this reply aloud. The draft and send state are not touched, nothing is sent and
+    /// the microphone stays off.
+    private func readAloud(_ content: String) {
+        voiceRequestID = nil; voiceCompletionWaitStarted = nil
+        voice.readAloud(String(CoachReplyFormatter.format(content).characters), projectID: model.selected ?? "local-first-thought")
+    }
     private func startLogin() {
 #if DEBUG
         // Tap → voice.stop → busy → signed in, as uptime marks (#4432 F23). Diagnostics only.
@@ -1085,10 +1134,12 @@ struct SharedConversationView: View {
         }, transcript: { text in
             guard model.selected == selection, model.signedIn == signedIn else { return }
             model.editDraft(text)
-        }, final: { _, mode in
+        }, final: { text, mode in
             guard model.selected == selection, model.signedIn == signedIn else { return false }
             if mode == .dictation { return true }
             model.experience.controller?.record(.voiceFinal)
+            // The session's request carries the confirmed name correction and what was actually heard.
+            if model.draftText != text { model.editDraft(text) }
             guard model.canSend else { return false }
             guard aiConsentGranted else { showAIConsent = true; return false }
             model.send(); voiceRequestID = model.cache.request?.id; return model.cache.request?.outstanding == true

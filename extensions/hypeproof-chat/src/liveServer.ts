@@ -3,6 +3,7 @@ import * as http from "node:http";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { LIVERELOAD_PATH, serveStatic, staticResponseHeaders } from "./liveServerHelpers";
+import { PAGE_ERROR_MAX_BYTES, PAGE_ERROR_PATH, readPageError, type PageError } from "./pageError.ts";
 import { FOLLOW_CHOICE_PATH, SSE_RELOAD, SSE_RELOAD_FOLLOW, stateMessage, type FollowState } from "./liveFollow.ts";
 
 // #278 Phase 1 — in-process live server for the "live_server" preview path.
@@ -25,7 +26,8 @@ import { FOLLOW_CHOICE_PATH, SSE_RELOAD, SSE_RELOAD_FOLLOW, stateMessage, type F
 // Every request whose Host is not 127.0.0.1:<port> or localhost:<port> for this server's own port
 // gets 403 (DNS rebinding). The only state a page can write is the learner's 따라 보기 choice
 // (POST /__hp_follow, a boolean, at most 256 bytes, refused without this server's random token or
-// with a foreign Origin; CGP-ART-R-017).
+// with a foreign Origin; CGP-ART-R-017). A page can also report its first thrown error (POST /__hp_page_error, at most
+// 2 KB, the same checks; REQ-STUDIO-PAGE-ERROR): page text, shortened and treated as data.
 // Lifecycle is owned by the extension — dispose() on deactivate closes the
 // server + watcher + open SSE streams.
 
@@ -50,6 +52,10 @@ export class LiveServer {
   private readonly listeners = new Set<() => void>();
   onChange(listener: () => void): { dispose(): void } { this.listeners.add(listener); return { dispose: () => { this.listeners.delete(listener); } }; }
   private changed(): void { for (const listener of this.listeners) listener(); }
+  /** REQ-STUDIO-PAGE-ERROR — a page was opened (or opened again) in a tab, and the first error a page threw. */
+  onPageOpened?: (load: string) => void;
+  onPageError?: (error: PageError) => void;
+  private pageLoads = 0;
   private server: http.Server | undefined;
   private root: string | undefined;
   private baseUrl: string | undefined;
@@ -308,13 +314,37 @@ export class LiveServer {
       this.handleFollowChoice(req, res);
       return;
     }
-    const result = serveStatic(root, req.url ?? "/", this.followState(), this.followToken);
+    if (urlPath === PAGE_ERROR_PATH) {
+      this.readPost(req, res, PAGE_ERROR_MAX_BYTES, (body) => {
+        const error = readPageError(body, "live");
+        if (!error) return false;
+        this.onPageError?.(error);
+        return true;
+      });
+      return;
+    }
+    // Only a page opened in a tab counts: Studio's own probes send no such header, the width check loads it in a frame.
+    const load = req.headers["sec-fetch-dest"] === "document" ? this.pageLoads + 1 : undefined;
+    const result = serveStatic(root, req.url ?? "/", this.followState(), this.followToken, load);
+    if (load !== undefined && result.status === 200 && result.contentType.startsWith("text/html")) {
+      this.pageLoads = load;
+      this.onPageOpened?.(`live:${load}`);
+    }
     res.writeHead(result.status, staticResponseHeaders(result.contentType));
     res.end(result.body);
   }
 
   /** CGP-ART-R-017 — the page client reports the learner's choice: `{on: boolean, t: token}`, POST only. */
   private handleFollowChoice(req: http.IncomingMessage, res: http.ServerResponse): void {
+    this.readPost(req, res, 256, ({ on }) => {
+      if (typeof on !== "boolean") return false;
+      this.learnerFollow = on;
+      return true;
+    });
+  }
+
+  /** A small JSON POST from a page this server served: same origin, this server's token, at most `max` bytes. */
+  private readPost(req: http.IncomingMessage, res: http.ServerResponse, max: number, accept: (body: Record<string, unknown>) => boolean): void {
     const reply = (status: number) => { res.writeHead(status, { "cache-control": "no-store" }); res.end(); };
     if (req.method !== "POST") { reply(405); return; }
     // The Host was checked in handle(); a present Origin must be that same origin (a missing one stays
@@ -325,18 +355,17 @@ export class LiveServer {
     let size = 0;
     req.on("data", (c: Buffer) => {
       size += c.length;
-      if (size > 256) { if (!res.headersSent) reply(413); req.destroy(); return; }
+      if (size > max) { if (!res.headersSent) reply(413); req.destroy(); return; }
       chunks.push(c);
     });
     req.on("end", () => {
-      if (size > 256) return;
+      if (size > max) return;
       let body: unknown;
       try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { reply(400); return; }
-      const { on, t } = (body ?? {}) as { on?: unknown; t?: unknown };
+      const sent = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
       const want = Buffer.from(this.followToken);
-      const got = Buffer.from(typeof t === "string" ? t : "");
-      if (typeof on !== "boolean" || got.length !== want.length || !timingSafeEqual(got, want)) { reply(403); return; }
-      this.learnerFollow = on;
+      const got = Buffer.from(typeof sent.t === "string" ? sent.t : "");
+      if (got.length !== want.length || !timingSafeEqual(got, want) || !accept(sent)) { reply(403); return; }
       reply(204);
     });
   }

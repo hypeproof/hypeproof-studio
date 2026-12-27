@@ -5,6 +5,8 @@
 // suppress the hint. Announcements change by phase, never on each timer tick.
 // Legacy tool-duration helpers remain below for existing host-clock consumers/tests.
 
+import { DOWNLOAD_WAIT_TEXT } from './downloadQuestion.ts';
+
 /** First hint after one step has run this long. */
 export const LONG_STEP_HINT_MS = 20_000;
 /** The hint offers stopping after this long. */
@@ -160,7 +162,12 @@ export function idleTurnHint(args: {
   stalled: boolean;
   approvalPending: boolean;
   step?: string | null;
+  /** The runtime download question is open: say so from the first second, whatever the elapsed time. */
+  downloadPending?: boolean;
 }): LongStepHint | null {
+  if (args.downloadPending && args.streaming && !args.stalled) {
+    return { phase: 'wait', text: DOWNLOAD_WAIT_TEXT, choice: '', offerStop: true, announce: DOWNLOAD_WAIT_TEXT };
+  }
   if (!args.streaming || args.stalled || args.approvalPending) return null;
   const elapsed = args.now - args.since;
   if (!Number.isFinite(elapsed) || elapsed < LONG_STEP_HINT_MS) return null;

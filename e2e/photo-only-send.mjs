@@ -55,7 +55,7 @@ try {
  await input.fill('');
  const locked=await drop();await ack(locked);await p.evaluate(()=>window.render({sendLocked:true}));await expect(send).toBeDisabled();await input.press('Enter');assert.equal(await p.evaluate(()=>window.sends.length),2,'instructor lock retained');
  await p.evaluate(()=>window.render({config:{...window.baseConfig,activity:{id:'unverified',verified:false}}}));await expect(send).toBeDisabled();await input.press('Enter');assert.equal(await p.evaluate(()=>window.sends.length),2,'unverified activity cannot send');
- await p.evaluate(()=>window.render({streaming:true}));await p.getByRole('button',{name:'Stop',exact:true}).waitFor();await input.press('Enter');assert.equal(await p.evaluate(()=>window.sends.length),2,'no second photo-only turn while streaming');
+ await p.evaluate(()=>window.render({streaming:true}));await p.getByRole('button',{name:'멈추기',exact:true}).waitFor();await input.press('Enter');assert.equal(await p.evaluate(()=>window.sends.length),2,'no second photo-only turn while streaming');
  await p.evaluate(()=>window.render({}));await expect(send).toBeEnabled();await p.screenshot({path:path.join(out,'ready-photo.png')});
  await writeFile(path.join(out,'result.json'),JSON.stringify({pass:true,scope:'actual ChatPanel React with controlled host',checks:['host acknowledgement required','photo-only Send','photo-only Enter','file attachment not vision','refusal','late ack after remove','instructor lock','unavailable activity','streaming']},null,2));console.log('PASS photo-only Send/Enter, staging acknowledgement, refusal, removal, locks and streaming');
 }finally{await browser.close();server.close();await rm(temp,{recursive:true,force:true});}

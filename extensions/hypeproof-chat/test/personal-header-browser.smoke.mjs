@@ -53,8 +53,12 @@ async function open(width, initial = config()) {
 }
 async function click(selector) {
   await waitFor(`document.querySelector(${JSON.stringify(selector)})`, selector);
-  const point = await browser.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});const r=e.getBoundingClientRect();const x=r.left+r.width/2,y=r.top+r.height/2;return {x,y,visible:r.width>0&&r.height>0&&e.contains(document.elementFromPoint(x,y)),disabled:e.disabled}})()`);
-  assert.ok(point.visible && !point.disabled, `${selector}: reachable control`);
+  const look = () => browser.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});const r=e.getBoundingClientRect();const x=r.left+r.width/2,y=r.top+r.height/2;const h=document.elementFromPoint(x,y);return {x,y,visible:r.width>0&&r.height>0&&e.contains(h),disabled:e.disabled,hit:h?(h.localName+'.'+[...h.classList].join('.')):'none'}})()`);
+  // Rows of the task list are content-visibility:auto: until the list's first picture is drawn, a hit lands on the row,
+  // not on its button. Wait for that picture; a control that stays covered still fails below.
+  let point = await look();
+  for (const end = Date.now() + 5000; !point.visible && Date.now() < end; point = await look()) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(point.visible && !point.disabled, `${selector}: reachable control ${JSON.stringify(point)}`);
   await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 });
   await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 });
 }
@@ -83,12 +87,45 @@ const measure = `window.headerMeasure=(selector)=>{
     if(s.overflowX!=='visible'&&(text.left<q.left-.5||text.right>q.right+.5))full=false;
     if(s.overflowY!=='visible'&&(text.top<q.top-.5||text.bottom>q.bottom+.5))full=false;
   }
-  const uncovered=[.1,.5,.9].every(f=>el.contains(document.elementFromPoint(text.left+text.width*f,text.top+text.height/2)));
-  return {text:el.textContent,full,uncovered,left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height};
+  const hits=[.1,.5,.9].map(f=>document.elementFromPoint(text.left+text.width*f,text.top+text.height/2));
+  const uncovered=hits.every(h=>el.contains(h));
+  const coveredBy=hits.filter(h=>!el.contains(h)).map(h=>h?(h.localName+'.'+[...h.classList].join('.')):'none');
+  return {text:el.textContent,full,uncovered,coveredBy,left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height};
 }`;
 async function readyFits(where) {
   await waitFor("document.querySelector('.tw-heading .hps-run-state')?.dataset.runState==='ready'", `${where}: ready`);
   await browser.evaluate(measure);
+  const width = await browser.evaluate('innerWidth');
+  if (width < 900) {
+    // Below 900px the compact header draws the run state as one status dot beside the title; 준비됨 stays
+    // in the accessibility tree. The words are then checked whole and visible on the same task at 900px.
+    const c = await browser.evaluate(`(()=>{
+      const title=document.querySelector('.tw-title-button'),t=title.getBoundingClientRect();
+      const all=[...document.querySelectorAll('.tw-heading .hps-run-state')],dot=all[0],d=dot.getBoundingClientRect();
+      const hit=document.elementFromPoint(d.left+d.width/2,d.top+d.height/2);
+      return {compact:document.querySelector('.tw-workspace').dataset.compactHeader,count:all.length,w:d.width,h:d.height,
+        inView:d.left>=0&&d.right<=innerWidth,uncovered:dot.contains(hit),label:dot.querySelector('.hps-run-state-label').textContent,
+        overlap:Math.max(0,Math.min(t.right,d.right)-Math.max(t.left,d.left))*Math.max(0,Math.min(t.bottom,d.bottom)-Math.max(t.top,d.top)),
+        titleWidth:t.width,scroll:document.documentElement.scrollWidth>innerWidth};
+    })()`);
+    assert.equal(c.compact, 'true', `${where}: compact header at ${width}px`);
+    assert.equal(c.count, 1, `${where}: one status dot`);
+    assert.ok(c.w > 0 && c.h > 0 && c.inView && c.uncovered, `${where}: the status dot is drawn and uncovered ${JSON.stringify(c)}`);
+    assert.ok(c.titleWidth > 0, `${where}: title retains space`);
+    assert.equal(c.overlap, 0, `${where}: title and status dot have zero intersection`);
+    assert.equal(c.label, '준비됨');
+    const { nodes } = await browser.send('Accessibility.getFullAXTree');
+    assert.ok(nodes.some(n => !n.ignored && n.role?.value === 'StaticText' && n.name?.value === '준비됨'), `${where}: 준비됨 remains in the accessibility tree`);
+    assert.equal(c.scroll, false, `${where}: no horizontal page overflow`);
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 900, deviceScaleFactor: 1, mobile: false });
+    await waitFor("document.querySelector('.tw-workspace').dataset.compactHeader==='false'", `${where}: widened to 900px`);
+    try { await readyFits(`${where} widened to 900px`); }
+    finally {
+      await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      await waitFor("document.querySelector('.tw-workspace').dataset.compactHeader==='true'", `${where}: back to ${width}px`);
+    }
+    return;
+  }
   const m = await browser.evaluate(`(()=>{
     const title=document.querySelector('.tw-title-button'),t=title.getBoundingClientRect();
     const state=document.querySelector('.tw-heading .hps-run-state').getBoundingClientRect();

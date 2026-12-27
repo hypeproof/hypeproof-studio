@@ -89,7 +89,7 @@ try {
     }
   };
   const inRoot = (body) => `(() => { const r = window.__hpRoot; if (!r) return null; ${body} })()`;
-  const ready = () => waitFor("document.readyState === 'complete' && !window.__hpMark && !!window.__hpRoot", "the reloaded page");
+  const ready = () => waitFor("document.readyState === 'complete' && !window.__hpMark && !!window.__hpRoot", "the reloaded page", 20000); // a busy runner may need long for the first page
 
   await send("Page.navigate", { url: base });
   await ready();

@@ -10,11 +10,14 @@
 //   2. One Claude call per OS, at most, sending that OS's images with a fixed prompt and asking for a JSON
 //      verdict. Skipped with a visible notice when HPS_ACCEPTANCE_ANTHROPIC_API_KEY is absent
 //      (the secret is named here, not created here).
-// A state is flagged when either layer flags it. The exit code is 0 whatever the verdict (a flag is a
-// warning annotation); only a usage error exits 2.
+// A state is flagged when either layer flags it. A flag is a warning annotation and leaves the exit code 0.
+// A model call that failed (an API error, a cut-off or malformed answer) is an ::error:: annotation and exit 1,
+// so the job shows red instead of passing on the local check alone (#5027). That still never gates a publish:
+// publish does not need this job and the job is continue-on-error. A usage error exits 2.
 //
-// Cost: at most 5 images (about 1.4k input tokens each at 1280x800) and max_tokens 800 per call, one call
-// per OS, so a Mac+Windows rc costs two calls of roughly 8k tokens in and 0.5k out.
+// Cost: at most 5 images (about 1.4k input tokens each at 1280x800) and max_tokens 1500 per call, one call
+// per OS, so a Mac+Windows rc costs two calls of roughly 8k tokens in and 0.5k out (at most 1.5k out each,
+// thinking included: about $0.03 per call at $2/$10 per MTok).
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -30,6 +33,9 @@ export const MANIFEST_SCHEMA = 'hps-acceptance-screenshots/1';
 export const REVIEW_SCHEMA = 'hps-screenshot-review/1';
 export const MAX_IMAGES = 5;
 export const MAX_BYTES = 3_000_000;
+export const MAX_TOKENS = 1500;
+// Longest model.error kept in the JSON artifact and the annotation.
+export const MAX_ERROR_CHARS = 300;
 export const ISSUES = ['blank_or_black_window', 'overlapping_or_clipped_ui', 'error_overlay', 'untranslated_placeholder', 'other'];
 
 export const PROMPT = `You review screenshots of the HypeProof Studio desktop app taken by an automated release check. Each image is labelled with its state name just before it. The UI text is Korean by design; that is not a problem.
@@ -112,7 +118,12 @@ export function buildRequest(images, {model = MODEL} = {}) {
     content.push({type: 'text', text: `State: ${name}`}, {type: 'image', source: {type: 'base64', media_type: 'image/png', data: buf.toString('base64')}});
   }
   content.push({type: 'text', text: PROMPT});
-  return {model, max_tokens: 800, temperature: 0, messages: [{role: 'user', content}]};
+  // No temperature, top_p or top_k: Claude Sonnet 5.5 answers HTTP 400 for a non-default value (temperature 0
+  // failed every call from 2026-11-16, #5027), and API version 2026-10-21 rejects them at any value. The fixed
+  // prompt and parseVerdict's strict check keep the answer usable; temperature 0 never made it identical anyway.
+  // Thinking is adaptive on this model and counts toward max_tokens, so effort is low (a short classification)
+  // and max_tokens leaves room for the JSON after any thinking.
+  return {model, max_tokens: MAX_TOKENS, output_config: {effort: 'low'}, messages: [{role: 'user', content}]};
 }
 
 /** Strict validation of the model's answer against the states we sent. Throws on any deviation. */
@@ -134,13 +145,32 @@ export function parseVerdict(text, stateNames) {
   return v;
 }
 
+/**
+ * One line, at most MAX_ERROR_CHARS, for model.error and its annotation: the key and any long base64 run (image
+ * data) are removed, and control characters become spaces so the text cannot start a workflow command.
+ */
+export function boundError(text, apiKey = '') {
+  let s = String(text ?? '');
+  if (apiKey.length >= 16) s = s.split(apiKey).join('[key]'); // a real key is far longer; a short test value would eat words
+  s = s.replace(/[A-Za-z0-9+/]{80,}={0,2}/g, '[data]').replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
+  return s.length > MAX_ERROR_CHARS ? `${s.slice(0, MAX_ERROR_CHARS - 3)}...` : s;
+}
+
+/** The reason the API gave for a non-2xx answer: the body's error.type and error.message, nothing else. */
+async function apiErrorReason(res) {
+  let error;
+  try { error = JSON.parse(await res.text())?.error; } catch { /* no body, or not JSON */ }
+  if (typeof error?.message !== 'string') return 'no API error in the body';
+  return typeof error.type === 'string' ? `${error.type}: ${error.message}` : error.message;
+}
+
 export async function callModel(request, {apiKey, fetchImpl = fetch}) {
   const res = await fetchImpl('https://api.anthropic.com/v1/messages', {
     method: 'POST', headers: {'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01'}, body: JSON.stringify(request), signal: AbortSignal.timeout(90_000),
   });
-  if (!res.ok) throw Error(`Anthropic API answered HTTP ${res.status}`);
+  if (!res.ok) throw Error(boundError(`Anthropic API answered HTTP ${res.status}: ${await apiErrorReason(res)}`, apiKey));
   const body = await res.json();
-  return {text: body.content?.filter(b => b.type === 'text').map(b => b.text).join('') ?? '', usage: body.usage ?? null};
+  return {text: body.content?.filter(b => b.type === 'text').map(b => b.text).join('') ?? '', usage: body.usage ?? null, stopReason: body.stop_reason ?? null};
 }
 
 /**
@@ -162,14 +192,15 @@ export async function reviewOs({os, states, read, apiKey, fetchImpl}) {
   else {
     try {
       const picked = images.slice(0, MAX_IMAGES);
-      const {text, usage} = await callModel(buildRequest(picked), {apiKey, fetchImpl});
+      const {text, usage, stopReason} = await callModel(buildRequest(picked), {apiKey, fetchImpl});
       model.called = true; model.usage = usage;
+      if (stopReason === 'max_tokens' || stopReason === 'refusal') throw Error(`the model answer stopped early (stop_reason ${stopReason})`);
       const verdict = parseVerdict(text, picked.map(i => i.name));
       for (const s of verdict.states) {
         const row = out.find(r => r.name === s.state);
         if (!s.ok && row.ok) Object.assign(row, {ok: false, issue: s.issue, detail: s.detail, source: 'model'});
       }
-    } catch (error) { model.error = error.message; }
+    } catch (error) { model.error = boundError(error.message, apiKey); }
   }
   return {os, model, states: out, verdict: out.some(r => r.reached && !r.ok) ? 'flagged' : 'ok'};
 }
@@ -188,6 +219,9 @@ export function findManifests(dir) {
   return found.sort();
 }
 
+// Workflow-command data escaping, so a model or API text cannot end the annotation and start another command.
+const commandData = text => String(text).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+
 async function main() {
   const {values: v} = parseArgs({options: {input: {type: 'string'}, out: {type: 'string'}}, strict: true});
   if (!v.input || !v.out) { console.error('usage: screenshot-review.mjs --input DIR --out DIR'); process.exit(2); }
@@ -204,8 +238,11 @@ async function main() {
   const table = results.length ? summaryTable(review) : '### Screenshot review\n\nNo screenshot manifest found; nothing to review.\n';
   console.log(table);
   if (!apiKey) console.log(`::notice::Screenshot review: ${SECRET_NAME} is not set, so the model review was skipped; the local blank-window check still ran.`);
-  for (const o of results) for (const s of o.states) if (s.reached && !s.ok) console.log(`::warning::Screenshot review flagged ${o.os}/${s.name}: ${s.issue}: ${s.detail}`);
+  for (const o of results) for (const s of o.states) if (s.reached && !s.ok) console.log(`::warning::${commandData(`Screenshot review flagged ${o.os}/${s.name}: ${s.issue}: ${s.detail}`)}`);
+  const failed = results.filter(o => o.model.error);
+  for (const o of failed) console.log(`::error::${commandData(`Screenshot review: the model call for ${o.os} failed: ${o.model.error}`)}`);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n`);
+  if (failed.length) process.exitCode = 1;
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();

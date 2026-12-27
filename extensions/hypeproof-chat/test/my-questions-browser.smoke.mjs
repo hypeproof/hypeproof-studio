@@ -64,6 +64,15 @@ try {
     assert.equal(await browser.evaluate(`document.querySelectorAll('.hps-myq-toggle').length`), 0, `${tag}: three prompts draw no 내 질문 button`);
 
     await browser.evaluate(`mount(${JSON.stringify(config)},${JSON.stringify(conversation(14))},${JSON.stringify(frame)})`); await delay(150);
+    if (seat === 'personal' && width < 900) {
+      // The compact (<900px) header keeps only title, status dot and ⋯: the 내 질문 button is not drawn there.
+      const compact = await browser.evaluate(`(()=>{const t=document.querySelector('.hps-myq-toggle'),h=document.querySelector('.tw-heading');return {drawn:!!t&&t.getBoundingClientRect().width>0,text:h.innerText}})()`);
+      assert.equal(compact.drawn, false, `${tag}: the compact header does not draw the 내 질문 button`);
+      assert.ok(!compact.text.includes('내 질문'), `${tag}: no 내 질문 text in the compact header`);
+      // Widened to 900px the same conversation shows the full header; its button and list checks follow unchanged.
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1400, deviceScaleFactor: 1, mobile: false }); await delay(400);
+      assert.equal(await browser.evaluate(`[innerWidth,document.querySelector('.tw-workspace').dataset.compactHeader].join()`), '900,false', `${tag}: the widened window leaves the compact header`);
+    }
     const b = await browser.evaluate(`(()=>{const t=document.querySelector('.hps-myq-toggle');if(!t)return null;const r=t.getBoundingClientRect();return {text:t.textContent,w:r.width,h:r.height,font:parseFloat(getComputedStyle(t).fontSize),header:!!t.closest(${JSON.stringify(seat === 'personal' ? '.tw-heading' : 'header.hps-header')}),inView:r.left>=0&&r.right<=innerWidth,expanded:t.getAttribute('aria-expanded')}})()`);
     assert.ok(b, `${tag}: the button exists from 4 prompts`);
     assert.equal(b.text, '내 질문'); assert.equal(b.expanded, 'false');
@@ -156,6 +165,9 @@ try {
     await browser.load(`<html lang="ko"><style>${css}</style><style>html,body,#root{height:100%}</style><body class="vscode-dark" style="margin:0"><div id="root"></div><script>window.acquireVsCodeApi=()=>({postMessage:()=>{},getState:()=>({}),setState:()=>{}});</script><script>${js}</script></body></html>`, { width, height });
     await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await browser.evaluate(`mount(${JSON.stringify(config)},${JSON.stringify(conversation(14))},${JSON.stringify(frame)})`); await delay();
+    // A personal seat below 900px has the compact header without this button: the short-window popover is checked at 900px.
+    const shown = seat === 'personal' ? Math.max(width, 900) : width;
+    if (shown !== width) { await browser.send('Emulation.setDeviceMetricsOverride', { width: shown, height, deviceScaleFactor: 1, mobile: false }); await delay(400); }
     await click('.hps-myq-toggle');
     const s = await browser.evaluate(`(()=>{const pr=document.querySelector('.hps-myq-panel').getBoundingClientRect(),list=document.querySelector('.hps-myq-list'),rows=[...list.querySelectorAll('.hps-myq-item')];
       return {bottom:pr.bottom,innerHeight,visible:list.clientHeight,rowH:rows[0].getBoundingClientRect().height,scrolls:list.scrollHeight>list.clientHeight}})()`);
@@ -165,7 +177,7 @@ try {
     if (height === 720) assert.ok(Math.abs(s.visible - 440) <= 1, `${seat}: 10 rows when the window has room (${s.visible})`);
     if (height === 480) {
       // Growing the window while the list is open gives the rows back, up to 10.
-      await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false }); await delay(150);
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: shown, height: 1000, deviceScaleFactor: 1, mobile: false }); await delay(150);
       const grown = await browser.evaluate(`document.querySelector('.hps-myq-list').clientHeight`);
       assert.ok(Math.abs(grown - 440) <= 1, `${seat}: a taller window shows 10 rows again (${grown})`);
     }

@@ -294,20 +294,21 @@ else
   ok "CDP port: --cdp-port gated on HPS_REVIEW_CDP_PORT (absent env → not passed)"
 fi
 
-# 33. cleanup: osascript quit by bundle ID, 15 s wait loop, no SIGKILL (#1487).
-# New pattern: osascript "quit app id" → SIGTERM to launcher PID → 15 s wait on dev_app_pids (state path) → warn if surviving.
+# 33. cleanup: quit request by the path of the copy, 15 s wait loop, no SIGKILL (#1487).
+# Pattern: request_dev_app_quit <copy path> → SIGTERM to launcher PID → 15 s wait on dev_app_pids (state path) → warn if surviving.
 # SIGKILL (kill -9) is forbidden and must be absent.
 CLEANUP_BODY="$(awk '/^cleanup\(\)/{found=1} found{print} found && /^\}/{exit}' "$SCRIPT")"
-if echo "$CLEANUP_BODY" | grep -qE 'osascript.*quit app id' && \
+if echo "$CLEANUP_BODY" | grep -qF 'request_dev_app_quit "$STATE_DIR_REAL/HypeProof Studio Dev.app"' && \
+   ! echo "$CLEANUP_BODY" | grep -qE 'app id|ai\.hypeproof' && \
    echo "$CLEANUP_BODY" | grep -q 'sleep 1' && \
    echo "$CLEANUP_BODY" | grep -qE 'dev_app_pids.*STATE_DIR_REAL'; then
   if echo "$CLEANUP_BODY" | grep -q 'kill -9'; then
     fail "cleanup: SIGKILL (kill -9) present — forbidden (SIGKILL 금지)"
   else
-    ok "cleanup: osascript quit by bundle ID + 15 s wait + no SIGKILL"
+    ok "cleanup: quit request by copy path + 15 s wait + no SIGKILL"
   fi
 else
-  fail "cleanup: osascript quit / pgrep wait pattern missing"
+  fail "cleanup: quit by copy path / wait pattern missing, or a bundle identifier is used"
 fi
 
 # 34. studio-dev.py _clear_stale_ipc_socket: function defined and called.
@@ -827,6 +828,18 @@ if [[ ! -e "$PS_BASE" && -f "$PS_SIB/owner.json" ]]; then ok "69: sibling folder
 # 70. An empty path matches nothing (it would otherwise match every process).
 PS_EMPTY_OUT="$( ( source "$CLEAN_LIB"; dev_app_pids "" ) )"
 if [[ -z "$PS_EMPTY_OUT" ]]; then ok "70: empty state path matches no process"; else fail "70: empty path matched processes"; fi
+
+# 70b. The quit request names the exact copy, also with spaces in the path; an empty path asks nobody.
+QR_BIN="$PS_TMP/quit-bin"; mkdir -p "$QR_BIN"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >> "$QR_LOG"\ncat >> "$QR_LOG"\n' > "$QR_BIN/osascript"; chmod +x "$QR_BIN/osascript"
+QR_APP="$PS_DEV/d4d4d4d4d4d4/HypeProof Studio Dev.app"
+( export QR_LOG="$PS_TMP/quit.log" PATH="$QR_BIN:$PATH"; source "$CLEAN_LIB"; request_dev_app_quit "$QR_APP" )
+( export QR_LOG="$PS_TMP/quit-empty.log" PATH="$QR_BIN:$PATH"; source "$CLEAN_LIB"; request_dev_app_quit "" )
+if grep -qxF "$QR_APP" "$PS_TMP/quit.log" && ! grep -q 'ai\.hypeproof' "$PS_TMP/quit.log" && [[ ! -e "$PS_TMP/quit-empty.log" ]]; then
+  ok "70b: the quit request names the copy by its path; an empty path sends none"
+else
+  fail "70b: quit request does not name the copy by its path, or an empty path sent one"
+fi
 
 # 71. review-pr.sh no longer looks for the applicationName; both places use dev_app_pids.
 if ! grep -q 'pgrep -f "hypeproof-studio-dev-' "$SCRIPT" && [[ "$(grep -c 'dev_app_pids' "$SCRIPT")" -ge 3 ]]; then

@@ -39,11 +39,13 @@ PUSH = 'HPStudioUITests/StudioJourneyTests/testSystemApprovalPushOpensMatchingRe
 BROWSER = 'HPStudioUITests/StudioSignInBoundaryTests/testSystemBrowserOpensLiveSignInPageAndCancelReturnsToApp'
 # The D2 gate set (core-set.md), minus the system browser sign-in case (chalk-po, 11-24).
 KNOWN_GATE = {
+    'HPStudioUITests/StudioJourneyTests/testVoiceV1SessionLifecycleAndCorrection',
     'HPStudioUITests/StudioShellTests/testContextStorageGuidanceUsesDeviceNeutralCopy',
     'HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending',
     'HPStudioUITests/StudioJourneyTests/testDictationFailureGuidanceAndRecovery',
     'HPStudioUITests/StudioShellTests/testSavedNotebookDateIsKoreanAfterRelaunch',
     'HPStudioUITests/StudioShellTests/testMyRecordsSearchFindsSavedThoughtsAndEarlierIntent',
+    'HPStudioUITests/StudioShellTests/testLibrarySearchNoteReturnAndRelaunchRestoresNote',
     'HPStudioUITests/StudioJourneyTests/testEditLastMessageReplacesTurnBeforeNewReplyArrives',
     'HPStudioUITests/StudioShellTests/testFirstInstallExplainsAccountStorageWithoutASeparateForm',
     'HPStudioUITests/StudioJourneyTests/testFirstInstallSignInToFirstAnswerWithoutDesktop',
@@ -103,6 +105,7 @@ def planned(doc):
 
 
 class KnownAnswer(unittest.TestCase):
+    # TC-0970
     def test_gate_is_the_known_cases_and_nightly_is_every_other_declared_case(self):
         gate, nightly = real_plan('gate'), real_plan('nightly')
         check_durations_match_declared()
@@ -252,7 +255,9 @@ class KnownAnswer(unittest.TestCase):
 
 class JourneyNames(unittest.TestCase):
     """Studio names UI journeys in camelCase and binds a case with a `// TC-NNNN` line directly above the func."""
-    MARKED = {'TC-0750': 'testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync',
+    MARKED = {'TC-0834': 'testVoiceV1SessionLifecycleAndCorrection',
+              'TC-0777': 'testOverlongDraftShowsLengthNoticeBlocksSendAndClearsWhenShortened',
+              'TC-0750': 'testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync',
               'TC-0726': 'testContextStorageGuidanceUsesDeviceNeutralCopy',
               'TC-0704': 'testEmptyStartClassChipsFillDraftWithoutSending',
               'TC-0678': 'testDictationFailureGuidanceAndRecovery',
@@ -262,13 +267,15 @@ class JourneyNames(unittest.TestCase):
               'TC-0527': 'testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID',
               'TC-0528': 'testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch',
               'TC-0571': 'testInlineQuestionCardInConversation',
+              'TC-0790': 'testQuestionOpenInAnotherConversationOpensTheSheetFromThisOne',
               'TC-0106': 'testEightyMessageWindowFollowsNewTailWithoutInterruptingReading',
               'TC-0107': 'testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable',
               'TC-0108': 'testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace',
               'TC-0109': 'testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch',
               'TC-0275': 'testLongPressedCoachReplyShowsCopyInItsMenu',
               'TC-0276': 'testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard',
-              'TC-0653': 'testMyRecordsSearchFindsSavedThoughtsAndEarlierIntent'}
+              'TC-0653': 'testMyRecordsSearchFindsSavedThoughtsAndEarlierIntent',
+              'TC-1033': 'testLibrarySearchNoteReturnAndRelaunchRestoresNote'}
 
     def test_every_journey_is_camel_case_and_each_case_marker_sits_directly_above_its_func(self):
         lines = [line for source in sorted((NATIVE / 'ios/UITests').glob('*.swift'))
@@ -286,6 +293,37 @@ class JourneyNames(unittest.TestCase):
                 self.assertEqual(markers.count(f'// {case}'), 1)
                 self.assertEqual(sum(line.strip() == f'// {case}' for line in lines), 1)
                 self.assertTrue(any(c.endswith('/' + name) for c in declared()))
+
+
+class TraceReaderHelper(unittest.TestCase):
+    """TeamEntryUITests carries the boolean-count helper, existing cases run it and the cancel case does not."""
+    SOURCE = NATIVE / 'ios/UITests/TeamEntryUITests.swift'
+    CALLERS = ('testExplicitStartingChoiceRendersRealCardAndAnswerWithoutSharingConsent',
+               'testIntakeExplicitPreviewUnknownRecoveryPreservesPublishedIssue',
+               'testTextHistoryLatestQuestionUnknownRecoveryAndConflictChoice',
+               'testInternalGitHubUnknownReopenKeepsOneAssociation')
+    CANCEL = 'testInternalGitHubCancelSaveAndHistory'
+
+    @staticmethod
+    def bodies(text):
+        starts = [(m.start(), m.group(1)) for m in re.finditer(r'func\s+(test[A-Za-z0-9]+)\(', text)]
+        return {name: text[start:(starts[i + 1][0] if i + 1 < len(starts) else len(text))]
+                for i, (start, name) in enumerate(starts)}
+
+    def test_team_entry_tests_declare_the_boolean_count_helper_and_existing_cases_call_it(self):
+        text = self.SOURCE.read_text(encoding='utf-8')
+        self.assertEqual(len(re.findall(r'func\s+assertTraceReadersRejectBooleanCounts\(', text)), 1)
+        bodies = self.bodies(text)
+        for name in self.CALLERS:
+            with self.subTest(case=name):
+                self.assertIn(name, bodies)
+                self.assertIn('assertTraceReadersRejectBooleanCounts()', bodies[name])
+        self.assertIn(self.CANCEL, bodies)
+        self.assertNotIn('assertTraceReadersRejectBooleanCounts', bodies[self.CANCEL])
+        # Negative control: the same check refuses a source whose helper is gone.
+        stripped = text.replace('assertTraceReadersRejectBooleanCounts', 'removedHelper')
+        self.assertEqual(re.findall(r'func\s+assertTraceReadersRejectBooleanCounts\(', stripped), [])
+        self.assertNotIn('assertTraceReadersRejectBooleanCounts()', self.bodies(stripped)[self.CALLERS[0]])
 
 
 class ContextStorageGuidanceReport(unittest.TestCase):

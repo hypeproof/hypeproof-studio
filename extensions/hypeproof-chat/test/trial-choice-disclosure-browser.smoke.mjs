@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { writeFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { findChromium, launch } from './lib/headless-chromium.mjs';
 import { THEMES } from './lib/vscode-default-themes.mjs';
@@ -37,15 +38,18 @@ function pageHtml() {
   return `<!doctype html><html data-surface="start" style="${vars}"><style>${css}</style><body class="vscode-dark"><div id="root"></div><script>window.__toHost=[];window.acquireVsCodeApi=()=>({postMessage(m){window.__toHost.push(m)},getState(){},setState(){}});</script><script>${js}</script></body></html>`;
 }
 
-// `answer` is what GET /trial/offer does: { body }, { status }, { thrown: true }, and optionally { held: promise }.
-async function openStartPage(answer, { width = 800 } = {}) {
+// `answer` is what GET /trial/offer does: { body }, { status }, { thrown: true }, { html: true }, and optionally { held: promise }.
+const CLASS = { activity_kind: 'classroom', profile_id: 'synthetic', display_name: 'Synthetic class', ux: { coach: { naming_mode: 'fixed', fallback_name: 'Coach' } }, welcome: {}, series_index: 1, series_total: 1 };
+async function openStartPage(answer, { width = 800, height = 900 } = {}) {
   const reads = [], failures = [];
   const service = async (url, init = {}) => {
     const u = new URL(url);
+    if (u.pathname === '/v1/profile' && answer.profile) return new Response(JSON.stringify(answer.profile), { status: 200 });
     if (u.pathname !== '/v1/trial/offer') return new Response('{}', { status: 404 });
     reads.push({ authorization: new Headers(init.headers).get('authorization') });
     if (answer.held) await answer.held;
     if (answer.thrown) throw new Error('service unreachable');
+    if (answer.html) return new Response('<html>Wi-Fi</html>', { status: 200 });
     return answer.body ? new Response(JSON.stringify(answer.body), { status: 200 }) : new Response('{}', { status: answer.status ?? 404 });
   };
   const ctx = { workspaceState: { keys: () => [], get: (_k, d) => d, update: async () => {} }, secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} }, extension: { packageJSON: { version: 'test' } }, subscriptions: [] };
@@ -57,7 +61,7 @@ async function openStartPage(answer, { width = 800 } = {}) {
   const host = new module.exports.StartPage(ctx, chat, async () => false);
   let live = true;
   host.panel = { webview: { postMessage: async msg => { if (live) await browser.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(msg)}}))`); return true; } } };
-  await browser.load(pageHtml(), { width, height: 900, dark: true, appReady: 'start' });
+  await browser.load(pageHtml(), { width, height, dark: true, appReady: 'start' });
   const pump = (async () => {
     while (live) {
       for (const msg of await browser.evaluate('window.__toHost.splice(0)')) Promise.resolve(host.handle(msg)).catch(e => failures.push(e));
@@ -137,8 +141,11 @@ test('test_tc_0069_late_offer_note_is_visible_before_click_and_after_returning',
   const held = new Promise(r => { release = r; });
   const page = await openStartPage({ held, body: { entry: 'code', duration_hours: 48, request_limit: 50 } });
   try {
-    // The host stops waiting after 1.5 s and paints: the code line is readable while the offer is still out.
-    await expectNoteBeforeChoice([CODE_LINE], 'before the late offer');
+    // Nothing about a trial while the offer is out (#4287), before the host's first paint and after it (1.5 s).
+    const words = new Set();
+    for (const end = Date.now() + 2500; Date.now() < end; await sleep(25)) words.add((await browser.evaluate(CARD))?.text ?? '');
+    for (const text of words) { assert.doesNotMatch(text, /체험/, 'no trial before the answer'); assert.ok(!text.includes('연결이 되지 않아요'), 'and no claim that the connection failed'); }
+    assert.equal((await cardWhen(c => c.label !== null, 'before the late offer')).label, '참여 코드');
     await sleep(100);
     assert.equal(page.reads.length, 1, 'a slow Service is read once');
     release();
@@ -153,7 +160,80 @@ test('test_tc_0069_late_offer_note_is_visible_before_click_and_after_returning',
   } finally { release(); await page.close(); }
 });
 
-test('test_tc_0070_failed_read_shows_code_line_only_without_authorization', browserTest, async () => {
-  await expectAnswerShows({ status: 500 }, [CODE_LINE], 'HTTP 500');
-  await expectAnswerShows({ thrown: true }, [CODE_LINE], 'unreachable Service');
+// #4287 — no usable answer: nothing about a trial, the ordinary code field, and one sentence that says what to do.
+const OFFLINE_LINE = '지금 연결이 되지 않아요. 인터넷을 확인한 뒤 받은 참여 코드를 입력해 주세요.';
+const CARD = `(()=>{const c=document.querySelector('.studio-connect');if(!c)return null;return {text:c.innerText,label:document.querySelector('label[for=course-code]')?.textContent??null,
+  focused:document.activeElement?.id??null,typed:document.getElementById('course-code')?.value??null,submit:[...c.querySelectorAll('button[type=submit]')].some(b=>!b.disabled)}})()`;
+async function cardWhen(done, label) {
+  let seen;
+  for (const end = Date.now() + 8000; Date.now() < end; await sleep(25)) { seen = await browser.evaluate(CARD); if (seen && done(seen)) return seen; }
+  assert.fail(`${label}: ${JSON.stringify(seen)}`);
+}
+async function expectOfflineCard(label) {
+  const seen = await cardWhen(c => c.text.includes(OFFLINE_LINE), `${label}: says what is wrong and what to do`);
+  assert.equal(seen.label, '참여 코드', label);
+  assert.doesNotMatch(seen.text, /체험/, `${label}: no trial`);
+}
+
+test('test_tc_0070_unreadable_offer_shows_the_code_field_and_no_trial', browserTest, async () => {
+  for (const [answer, label] of [[{ status: 500 }, 'HTTP 500'], [{ thrown: true }, 'no connection'], [{ html: true }, 'sign-in page of a network']]) {
+    const page = await openStartPage(answer);
+    try {
+      await expectOfflineCard(label);
+      assert.equal(page.reads.length, 1, `${label}: one read`);
+      assert.equal(page.reads[0].authorization, null, `${label}: no credential`);
+    } finally { await page.close(); }
+  }
+});
+
+test('a class code typed after the connection is back works in the same window', browserTest, async () => {
+  const answer = { thrown: true };
+  const page = await openStartPage(answer, { width: 1280, height: 800 });
+  try {
+    await expectOfflineCard('offline');
+    if (process.env.START_PAGE_SHOT) writeFileSync(process.env.START_PAGE_SHOT, Buffer.from((await browser.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    await browser.evaluate(`document.getElementById('course-code').focus()`);
+    await browser.send('Input.insertText', { text: 'synthetic-class-' });
+    // Back online while the learner types: the free offer is read again, but the field and its text stay.
+    Object.assign(answer, { thrown: false, body: { entry: 'open', claim: '/v1/free/claim', available: true }, profile: CLASS });
+    await browser.evaluate(`window.dispatchEvent(new Event('online'))`);
+    await cardWhen(c => !c.text.includes(OFFLINE_LINE), 'the sentence goes away');
+    await browser.send('Input.insertText', { text: 'code' });
+    const typed = await browser.evaluate(CARD);
+    assert.deepEqual([typed.typed, typed.focused, typed.submit], ['synthetic-class-code', 'course-code', true]);
+    assert.equal(page.reads.length, 2, 'read once more, not in a loop');
+    await pressButton('코드 확인하기');
+    await cardWhen(c => c.text.includes('이 활동으로 시작할까요?') && c.text.includes(CLASS.display_name), 'the class is found');
+  } finally { await page.close(); }
+});
+
+test('without typing, the free start appears by itself once the connection is back', browserTest, async () => {
+  const answer = { thrown: true };
+  const page = await openStartPage(answer);
+  try {
+    await expectOfflineCard('offline');
+    Object.assign(answer, { thrown: false, body: { entry: 'open', claim: '/v1/free/claim', available: true } });
+    await browser.evaluate(`window.dispatchEvent(new Event('online'))`);
+    await cardWhen(c => c.label === null && !c.text.includes(OFFLINE_LINE) && c.text.includes('14세'), 'the free card');
+  } finally { await page.close(); }
+});
+
+test('a code being typed stays when the slow answer brings the free start', browserTest, async () => {
+  let release;
+  const held = new Promise(r => { release = r; });
+  const page = await openStartPage({ held, body: { entry: 'open', claim: '/v1/free/claim', available: true }, profile: CLASS });
+  try {
+    await cardWhen(c => c.label === '참여 코드', 'before the answer');
+    // The field opens for typing with the host's first paint.
+    for (const end = Date.now() + 5000; Date.now() < end && await browser.evaluate(`document.getElementById('course-code').disabled`); await sleep(20));
+    await browser.evaluate(`document.getElementById('course-code').focus()`);
+    await browser.send('Input.insertText', { text: 'synthetic-class-' });
+    release();
+    await cardWhen(c => c.text.includes('돌아가기'), 'the answer has arrived');
+    await browser.send('Input.insertText', { text: 'code' });
+    const typed = await browser.evaluate(CARD);
+    assert.deepEqual([typed.typed, typed.focused], ['synthetic-class-code', 'course-code']);
+    await pressButton('코드 확인하기');
+    await cardWhen(c => c.text.includes(CLASS.display_name), 'the class is found');
+  } finally { release(); await page.close(); }
 });

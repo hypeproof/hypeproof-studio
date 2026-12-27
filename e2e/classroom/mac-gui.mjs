@@ -166,9 +166,9 @@ try {
   // 6b — the instructor stops a turn that is really running in the SDK (the provider never answers)
   const commandDone = async (id, ms = 90000) => wait(async () => { const v = (await local.request(local.base + '/commands/' + id)).json; const t = (v.targets ?? [])[0]; return t && !['queued', 'leased', 'accepted', 'running'].includes(t.state) ? t : null; }, 'command receipt', ms);
   provider = 'stall'; const stalledAt = providerCalls.length; await say(chat, '이 요청은 응답이 오지 않는 동안 강사가 멈춥니다'); await wait(() => providerCalls.length > stalledAt, 'the turn reached the provider', 60000);
-  assert.ok(await chat.evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Stop')"), 'the learner sees a running turn'); await shot('06b-running');
+  assert.ok(await chat.evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='멈추기')"), 'the learner sees a running turn'); await shot('06b-running');
   const stopCmd = await local.command('cancel_current_run', ['A1']); assert.ok([201, 202].includes(stopCmd.status), stopCmd.raw); const stopped = await commandDone(stopCmd.json.command_id ?? stopCmd.json.command?.id);
-  assert.deepEqual([stopped.state, stopped.result_code], ['succeeded', 'run_stopped'], JSON.stringify(stopped)); await wait(() => chat.evaluate("![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Stop')"), 'the running turn ended on screen'); await shot('06c-stopped');
+  assert.deepEqual([stopped.state, stopped.result_code], ['succeeded', 'run_stopped'], JSON.stringify(stopped)); await wait(() => chat.evaluate("![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='멈추기')"), 'the running turn ended on screen'); await shot('06c-stopped');
   const stopNotice = (await toasts()).find((t) => t.includes('조치를 요청해')); provider = 'ok';
   // A deliberate stop is not a fault: the panel names the instructor's stop and shows no connection-error banner for it.
   const panelAfterStop = await chat.evaluate("document.body.innerText"); assert.ok(panelAfterStop.includes('강사가 지금 실행 중이던 작업을 멈췄어요'), 'the learner is told who stopped the run'); assert.ok(!panelAfterStop.includes('연결이 끊겼어요') && !panelAfterStop.includes('문제가 생겼어요'), 'a deliberate stop is not shown as a connection error');

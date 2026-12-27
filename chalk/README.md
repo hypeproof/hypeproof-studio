@@ -37,10 +37,14 @@ The Service retains the dedicated `HPS_LOGS_OPERATOR_SECRET` gate and rechecks
 `analytics.upload_session_logs` on every raw read. Chalk forwards only the existing
 `x-hps-operator-secret` for the log routes, never for instructor writes.
 
-That secret is the only operator credential. Where it is not configured, raw retrieval
-is refused.
-
-The `c*` train deploys only Chalk and observes the Service version before and after.
+Raw log retrieval uses `HPS_LOGS_OPERATOR_SECRET` (sent as `x-hps-operator-secret`)
+and nothing else. A request without that header is refused, even with a Cloudflare
+Access email or an instructor token; Chalk never forwards the Access email or any
+operator-identity or service-secret header. No secrets or production
+bindings are changed by this source transition; operational setup remains separately
+tracked. Deploy the Service read endpoints before activating the corresponding
+Chalk artifact. The `c*` train still deploys only Chalk and observes the Service
+version before and after.
 
 ## Lab login connection
 
@@ -85,6 +89,8 @@ Lab holds the same value. Tests seal synthetic issuers into the same session
 
 For the workshop identified by Lab's public routing metadata, console issuance must publish the
 same student credentials on Lab's `/live/boa` participant board (BOA-DIST-01).
+After issuing, the console shows the class code and the class link (`/live/boa#code=…`) for the pupils.
+The list of the Lab's sign-in codes shows both again, so they are there after a reload.
 Chalk discovers eligible cohort/profile pairs with `GET /workshop/boa-tokens`,
 without forwarding issuer credentials on that public metadata read. It forwards
 `POST /workshop/boa-tokens` server-side to the fixed Lab

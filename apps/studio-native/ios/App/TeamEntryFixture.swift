@@ -81,6 +81,21 @@ private final class TeamEntryState: @unchecked Sendable {
     private var textKeys: [String] = []
     private var githubObservationReads = 0
     private var githubEvents: [[String: Any]] = [], githubPosts = 0
+    /// The synthetic Service keeps its GitHub associations across an app restart of the same journey, as a real
+    /// Service would, so a relaunch proves the app did not resend and an explicit retry is deduplicated.
+    private let githubKey = "team-entry-github-" + (ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY_ID"] ?? "")
+    init() {
+        if let data = UserDefaults.standard.data(forKey: githubKey), let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            githubEvents = saved["events"] as? [[String: Any]] ?? []; githubPosts = saved["posts"] as? Int ?? 0
+        }
+    }
+    private func saveGitHub() {
+        if let data = try? JSONSerialization.data(withJSONObject: ["events": githubEvents, "posts": githubPosts] as [String: Any]) { UserDefaults.standard.set(data, forKey: githubKey) }
+    }
+    /// `HP_TEAM_ACCOUNT_SWITCH=1` signs the second synthetic account in with its own token (NativeJourneyFixture).
+    private func journeyAccount(_ request: URLRequest) -> String {
+        request.value(forHTTPHeaderField: "Authorization") == "Bearer journey-access-2" ? "journey-account-2" : "journey-account"
+    }
     private var outcomeEvents: [[String: Any]] = [], outcomePosts = 0
     private var workflowEvents: [[String: Any]] = []
     private var subscriptionRows: [[String:Any]] = [], subscriptionReceipts: [String:[String:Any]] = [:]
@@ -89,15 +104,17 @@ private final class TeamEntryState: @unchecked Sendable {
     private var acceptedCapabilities: [String] = []
     private var memoryEnabled = true, memoryFailed = false
     private var memoryItems: [(String, String, String)] = [("mem-a", "저는 발표 전에 자주 떨려요", "발표 불안을 다루는 방법에 관심이 있어 보여요"), ("mem-b", "팀 프로젝트에서 일정을 맡고 있어요", "일정 관리를 맡은 역할로 이해했어요")]
-    private var tendencyPatches: [String] = [], tendencyDeletes = 0, tendencyLearning = "on", tendencyCleared = false
+    private var tendencyPatches: [String] = [], tendencyDeletes = 0, tendencyReads = 0, tendencyLearning = "on", tendencyCleared = false
     private var tendencyLength = "short", tendencyTone = "casual"
     func trace() -> String {
         lock.lock(); defer { lock.unlock() }
-        return String(data: (try? JSONSerialization.data(withJSONObject: ["triggers": triggers, "reads": reads, "shown": shown, "answers": answers, "events": events, "granted": granted, "tendencyPatches": tendencyPatches, "tendencyDeletes": tendencyDeletes, "textPosts":textPosts,"textKeys":textKeys,"requestPosts": requestPosts, "commentPosts": commentPosts, "relationPosts":relationPosts,"relationEvents":relationEvents.count,"githubPosts": githubPosts, "githubEvents": githubEvents.count, "outcomePosts": outcomePosts, "outcomeEvents": outcomeEvents.count, "subscriptionPosts":subscriptionPosts, "inboxReads":inboxReads, "readAcks":readAcks, "pushOpens":pushOpens, "capabilities":acceptedCapabilities], options: [.sortedKeys])) ?? Data(), encoding: .utf8) ?? "{}"
+        return String(data: (try? JSONSerialization.data(withJSONObject: ["triggers": triggers, "reads": reads, "shown": shown, "answers": answers, "events": events, "granted": granted, "tendencyPatches": tendencyPatches, "tendencyDeletes": tendencyDeletes, "tendencyReads": tendencyReads, "textPosts":textPosts,"textKeys":textKeys,"requestPosts": requestPosts, "commentPosts": commentPosts, "relationPosts":relationPosts,"relationEvents":relationEvents.count,"githubPosts": githubPosts, "githubEvents": githubEvents.count, "outcomePosts": outcomePosts, "outcomeEvents": outcomeEvents.count, "subscriptionPosts":subscriptionPosts, "inboxReads":inboxReads, "readAcks":readAcks, "pushOpens":pushOpens, "capabilities":acceptedCapabilities], options: [.sortedKeys])) ?? Data(), encoding: .utf8) ?? "{}"
     }
     func response(_ request: URLRequest, _ body: [String: Any]) throws -> (Int, [String: Any]) {
         lock.lock(); defer { lock.unlock() }
         guard request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer ") == true, request.value(forHTTPHeaderField: "Origin") == nil else { return (401, ["error": "unauthorized"]) }
+        // The seeded request is each signed-in synthetic account's own (its draft is seeded per account).
+        if teamRequest?["client_request_id"] as? String == TeamEntryFixture.seededRequestKey { teamRequest?["account_id"] = journeyAccount(request) }
         // Synthetic person memory (QE1-S05). `HP_MEMORY=fail-once` makes the first single-item delete fail.
         if let mode = ProcessInfo.processInfo.environment["HP_MEMORY"], let path = request.url?.path, path.hasPrefix("/v1/me/memory") {
             if path == "/v1/me/memory", request.httpMethod == "GET" {
@@ -244,16 +261,23 @@ private final class TeamEntryState: @unchecked Sendable {
                 if githubObservationReads >= 3 { return (503,["error":"synthetic_observation_unavailable"]) }
                 let now = Date().timeIntervalSince1970 * 1000, stale = githubObservationReads == 2
                 let observed = now - (stale ? 2_000_000 : 1000), a=String(repeating:"a",count:40), b=String(repeating:"b",count:40)
-                let metadata:[String:Any] = ["schema":"hps-team-github-observation/1","repo":"hypeproof/hypeproof-studio","issue":["number":42,"state":"open"],
-                    "historical":["source_sha":a,"run_id":99,"attempt":1],"pull":["number":43,"state":"open","merged":false,"head_sha":b,"merge_sha":NSNull(),"source_matches_historical":false],
-                    "ci":["run_id":99,"attempt":2,"source_sha":a,"status":"completed","conclusion":"success","source_matches_historical":true,"source_matches_current_pull":false],"testflight":"not_observed","reporter_confirmation":"not_observed"]
+                // head b / run a: the run differs from the PR head. head a / run a: the run SHA equals the head of
+                // that observation, which is only the latest PR check while that observation is current.
+                func metadata(head: String) -> [String:Any] {
+                    ["schema":"hps-team-github-observation/1","repo":"hypeproof/hypeproof-studio","issue":["number":42,"state":"open"],
+                     "historical":["source_sha":a,"run_id":99,"attempt":1],"pull":["number":43,"state":"open","merged":false,"head_sha":head,"merge_sha":NSNull(),"source_matches_historical":head == a],
+                     "ci":["run_id":99,"attempt":2,"source_sha":a,"status":"completed","conclusion":"success","source_matches_historical":true,"source_matches_current_pull":head == a],"testflight":"not_observed","reporter_confirmation":"not_observed"]
+                }
+                // The fresh read carries one history row whose head matched its run at that time; the stale read's
+                // expired current record also has head == run.
+                let events:[[String:Any]] = stale ? [] : [["revision":1,"observed_at":observed - 60_000,"metadata":metadata(head: a)]]
                 return (200,["schema":"hps-team-github-observations/1","request_id":id,"association_id":"tgl_"+String(repeating:"b",count:32),"association_revision":1,
-                    "current":metadata,"observed_at":observed,"valid_until":observed+1_800_000,"fresh":!stale,"last_checked_at":now,"last_error":stale ? "provider_timeout":NSNull(),"events":[],"next_cursor":NSNull()])
+                    "current":metadata(head: stale ? a : b),"observed_at":observed,"valid_until":observed+1_800_000,"fresh":!stale,"last_checked_at":now,"last_error":stale ? "provider_timeout":NSNull(),"events":events,"next_cursor":NSNull()])
             }
             if path == "/v1/me/team-requests/" + id + "/github" {
                 let canManage = ProcessInfo.processInfo.environment["HP_TEAM_GITHUB_READONLY"] != "1"
                 if request.httpMethod == "POST" {
-                    githubPosts += 1
+                    githubPosts += 1; defer { saveGitHub() }
                     if ProcessInfo.processInfo.environment["HP_TEAM_INTAKE_ASSOCIATION_FAIL"] == "1" { return (503,["error":"provider_unavailable"]) }
                     guard canManage else { return (403, ["error": "team_workflow_denied"]) }
                     if let old = githubEvents.first(where: { $0["client_mutation_id"] as? String == body["client_mutation_id"] as? String }) { return (200, ["event": old, "already": true]) }
@@ -266,7 +290,7 @@ private final class TeamEntryState: @unchecked Sendable {
                         proof["source_sha"] = sha; proof["ci"] = ["run_id":run,"attempt":attempt,"url":"https://github.com/\(repo)/actions/runs/\(run)","conclusion":"success"]
                         proof["testflight"] = "not_observed"; proof["reporter_confirmation"] = "not_observed"
                     }
-                    let event: [String: Any] = ["id":"tgl_" + String(repeating:"d",count:32),"request_id":id,"actor_account_id":"journey-account","client_mutation_id":body["client_mutation_id"] ?? "", "revision":githubEvents.count+1,"repo":repo,"issue_number":number,"reason":body["reason"] ?? "", "verified_at":3000,"redacted_at":NSNull(),"evidence":proof,"association":"operator_asserted","testflight":"not_observed","reporter_confirmation":"not_observed"]
+                    let event: [String: Any] = ["id":"tgl_" + String(repeating:"d",count:32),"request_id":id,"actor_account_id":journeyAccount(request),"client_mutation_id":body["client_mutation_id"] ?? "", "revision":githubEvents.count+1,"repo":repo,"issue_number":number,"reason":body["reason"] ?? "", "verified_at":3000,"redacted_at":NSNull(),"evidence":proof,"association":"operator_asserted","testflight":"not_observed","reporter_confirmation":"not_observed"]
                     githubEvents.append(event)
                     if ProcessInfo.processInfo.environment["HP_TEAM_GITHUB_UNKNOWN"] == "1" { throw URLError(.timedOut) }
                     return (200,["event":event,"already":false])
@@ -289,7 +313,7 @@ private final class TeamEntryState: @unchecked Sendable {
             }
             switch (request.httpMethod ?? "GET", path) {
             case ("GET", "/v1/me/team-requests/access"):
-                return (200, ["schema": "hps-team-request-access/1", "account_id": "journey-account", "notice_version": "synthetic/1", "products": ["studio", "lab"], "supported_text_revision_schemas":ProcessInfo.processInfo.environment["HP_TEAM_TEXT"] == "1" ? ["hps-team-text-change/1"] : [], "supported_comment_schemas":ProcessInfo.processInfo.environment["HP_TEAM_DISCUSSION"] == "1" ? ["hps-team-comment/1","hps-team-comment/2"] : ["hps-team-comment/1"], "supported_push_capabilities":ProcessInfo.processInfo.environment["HP_TEAM_INBOX"] == "1" ? ["team_request/1","team_discussion/1"] : []])
+                return (200, ["schema": "hps-team-request-access/1", "account_id": journeyAccount(request), "notice_version": "synthetic/1", "products": ["studio", "lab"], "supported_text_revision_schemas":ProcessInfo.processInfo.environment["HP_TEAM_TEXT"] == "1" ? ["hps-team-text-change/1"] : [], "supported_comment_schemas":ProcessInfo.processInfo.environment["HP_TEAM_DISCUSSION"] == "1" ? ["hps-team-comment/1","hps-team-comment/2"] : ["hps-team-comment/1"], "supported_push_capabilities":ProcessInfo.processInfo.environment["HP_TEAM_INBOX"] == "1" ? ["team_request/1","team_discussion/1"] : []])
             case ("POST", "/v1/me/team-requests"):
                 requestPosts += 1
                 guard body["schema"] as? String == "hps-team-request/1", body["notice_version"] as? String == "synthetic/1", let key = body["client_request_id"] as? String, let words = body["body"] as? String else { return (400, ["error": "invalid_team_request"]) }
@@ -365,6 +389,7 @@ private final class TeamEntryState: @unchecked Sendable {
             let mode = ProcessInfo.processInfo.environment["HP_TENDENCIES"] ?? "seeded"
             switch request.httpMethod ?? "GET" {
             case "GET":
+                tendencyReads += 1
                 if mode == "not_ready" || (tendencyCleared && mode != "delete_fail_second") { return (503, ["error": "tendencies_not_ready"]) }
                 return (200, ["schema": "hps-tendencies/1", "learning": tendencyLearning,
                               "tendencies": ["length": tendencyLength, "tone": tendencyTone, "question_ratio": 0.3, "mystery_axis": "unknown_code"]])

@@ -116,7 +116,7 @@ async function openPage(seat, pageConfig = config(seat), width = 1420) {
     await b.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'config', config: ${JSON.stringify(pageConfig)} } }))`);
     for (let i = 0; i < 50 && !(await b.evaluate(`!!document.querySelector('.tw-task-menu-toggle')`)); i++) await pause(100);
   } finally { await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }); }
-  if (width <= 700) await clickControl('.tw-rail-toggle');
+  if (width < 900) await clickControl('.tw-rail-toggle');
   await b.evaluate(`document.querySelector('.tw-task-menu-toggle').focus()`);
 }
 

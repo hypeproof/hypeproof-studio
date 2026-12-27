@@ -2,7 +2,8 @@ import { StoreClient } from "./skillStore";
 import * as vscode from "vscode";
 import { AccountError, accountProductionEnabled, ACCOUNT_DELETE_COPY, ACCOUNTS_ENABLED_DEFAULT, type AccountSession, type AccountPassBinding } from "./accountSession";
 import { ChatPanelProvider } from "./chatPanelProvider";
-import { ActivityConnectionError, FOLDER_TAKEN_MESSAGE, activityConnections, passTakesOver } from "./activityConnections";
+import { CLEAR_COMPUTER_COMMAND, clearComputerOffered } from "./clearComputerHost";
+import { ActivityConnectionError, FOLDER_TAKEN_MESSAGE, activityConnections, folderLostMessage, folderMovedOnMessage, freeFolderCandidates, passTakesOver } from "./activityConnections";
 import { carryoverAdvertised, carryoverOfferKey, carryoverSourceOf, newOffer, validOffer } from "./trialCarryoverHelpers";
 import { fetchProfileResult, verifyActivity, ProxyTransportError } from "./proxyClient";
 import { mustStayLocal } from "./rehearsalRoute";
@@ -14,7 +15,7 @@ import type { StartRequest, StartState } from "./startPageProtocol";
 import { PENDING_PURCHASE_KEY, PURCHASE_COPY, POLL_INTERVAL_MS, claimWithRecovery, pollOrder, restorePendingOrder, waitDecision, type PendingOrder, type PurchaseView } from "./passPurchase";
 import { isPurchaseReturnOrderId } from "./purchaseReturnHelpers";
 import type { ClassReposOutcome } from "./publish/publishHost";
-import { fetchTrialOffer, freeStartAdvertised, type TrialOffer } from "./trialOffer";
+import { freeStartAdvertised, readTrialOffer, type TrialOffer } from "./trialOffer";
 import { AGE_KEY, FREE_CLAIM_REFUSALS, FREE_START_COPY, freeSeatEnding, freeSeatRefill, INSTALL_ID_KEY, masClaimRefusal, belowFloor, claimFreeStart, guardianUrl, isAgeAnswer, isInstallId, type AgeAnswer, type FreeClaimRefusal, type FreeClaimResult } from "./freeStart";
 import type { FreeStartView } from "./startPageProtocol";
 import { emptyFolderIdentity } from "./folderConsent";
@@ -78,13 +79,15 @@ const isLegacyHistoryKey = (key: string): boolean =>
  * `replacesFree` (CONV-PURCHASE-R-005): the free seat's binding id this paid pass replaces in place.
  * `picked` (REQ-STUDIO-MAS-FREE-START): the empty folder just chosen in the open panel, for one entry.
  */
-type Candidate = { token: string; profile: ResolvedProfile; proxyUrl: string; previousConnected: boolean; workspace?: string; accountPass?: AccountPassBinding; replacesFree?: string; picked?: string };
+type Candidate = { token: string; profile: ResolvedProfile; proxyUrl: string; previousConnected: boolean; workspace?: string; /** Studio chose the folder (not the person, not the open activity). */ numbered?: true; accountPass?: AccountPassBinding; replacesFree?: string; picked?: string; /** Chosen from the saved activities. */ savedRef?: string };
 /** What a candidate's GitHub holds. Bound to one candidate: another code or a cancel retires it. */
 type GithubLook = { candidate: Candidate; classRoot: string; state: NonNullable<StartState["github"]>; login?: string; repos?: ClassRepo[] };
 type ReflectionEntry = { accountId?: string; sessionId?: string; activity?: string; workspace?: string; service: string; opening: boolean; waiting?: boolean; task?: string };
 
 /** App entry surface; authentication and cohort authority remain in Service. */
 export class StartPage {
+  /** What starts an activity or opens a folder; held while the folder of a left class seat is still open. */
+  private static readonly ENTRY = new Set(['connectCourse', 'selectActivity', 'beginCourse', 'openLocalFolder']);
   /** #117 — set by extension.ts: the same action as the "강사 모드 열기" command. */
   instructorModeOpener?: () => Promise<void>;
   private panel?: vscode.WebviewPanel;
@@ -107,6 +110,8 @@ export class StartPage {
   // TUX-SP-12 — what the Service advertises about the trial before entry. `null`: not advertised (or unreadable).
   private trialOffer?: TrialOffer | null;
   private trialOfferRead?: Promise<void>;
+  /** #4287 — the last read got no usable answer: the page then says so, and the next chance reads again. */
+  private offerUnreadable = false;
   private order?: PendingOrder;
   private purchaseStage?: PurchaseView["stage"];
   private purchaseMessage?: string;
@@ -545,6 +550,19 @@ export class StartPage {
     } catch(error) { this.chat.focusDiagnostic('command_failed'); throw error; }
   }
 
+  /** REQ-STUDIO-COACH-WAY-BACK: the start page is a tab of this window. */
+  get isOpen(): boolean { return !!this.panel; }
+
+  /** REQ-STUDIO-COACH-WAY-BACK: the person asked for the conversation. Without a valid seat the start page says what to do. */
+  async openCoach(makeRoom: () => PromiseLike<unknown>): Promise<void> {
+    if (this.chat.focusEditor()) return;
+    const profile = await this.chat.ensureProfile();
+    // Asked right before the tab opens: the person may have moved a page while the profile was on its way.
+    if (!this.panel) await makeRoom();
+    await this.show();
+    if (profile) await this.openChat();
+  }
+
   async openChat(): Promise<void> {
     const entry = this.panel;
     if (!entry) return;
@@ -583,7 +601,11 @@ export class StartPage {
     // #747 — the naming step happens in the chat panel; this tab is retained
     // (retainContextWhenHidden), so re-read the identity whenever it comes back
     // to the front instead of showing the name from before the rename.
-    panel.onDidChangeViewState(e => { if (e.webviewPanel.active) void this.refresh(); });
+    panel.onDidChangeViewState(e => {
+      if (!e.webviewPanel.active) return;
+      void this.refresh();
+      if (this.offerUnreadable) void this.loadTrialOffer(true).then(() => this.refresh());
+    });
     panel.onDidDispose(() => { if (this.panel === panel) { this.panel = undefined; this.memberApprovals?.dismiss(); if (!this.reflectionEntry?.opening) this.reflectionEntry = undefined; this.useGrantAfterSignIn = false; this.candidate = undefined; this.stopPurchaseWait();
       this.accounts?.cancel(false); } });
     this.context.subscriptions.push(panel);
@@ -616,10 +638,14 @@ export class StartPage {
     };
   }
   /** TUX-SP-12 — one credential-free read per window; never `/v1/profile`, which would start a trial clock. */
-  private loadTrialOffer(): Promise<void> {
-    if (this.trialOffer !== undefined) return Promise.resolve();
+  private loadTrialOffer(again = false): Promise<void> {
+    if (this.trialOffer !== undefined && !(again && this.offerUnreadable)) return Promise.resolve();
     // A Service slower than the first-paint wait is still read once: later callers join this read.
-    return this.trialOfferRead ??= (async () => { this.trialOffer = await fetchTrialOffer(this.settings().proxyUrl); })()
+    return this.trialOfferRead ??= (async () => {
+      const read = await readTrialOffer(this.settings().proxyUrl);
+      this.offerUnreadable = read === "unreadable";
+      this.trialOffer = read === "unreadable" ? null : read;
+    })()
       .finally(() => { this.trialOfferRead = undefined; });
   }
 
@@ -996,6 +1022,7 @@ export class StartPage {
       legacyConnection:await activityConnections(this.context)?.hasLegacyConnection(),
       legacyHistory,
       activities,
+      ...(!this.candidate && await activityConnections(this.context)?.leftFolderOpen() ? { leaving: true as const } : {}),
       checking: this.busy,
       personalReflectionPending: !!this.reflectionEntry,
       started: !this.candidate && this.started && !!p,
@@ -1014,6 +1041,7 @@ export class StartPage {
       ...(this.accounts ? {account:this.accounts.view()} : {}),
       ...(this.memberApprovals ? {memberApprovals:this.memberApprovals.view()} : {}),
       ...(this.trialOffer ? { trialOffer: this.trialOffer } : {}),
+      ...(this.offerUnreadable ? { offerUnreadable: true as const } : this.trialOffer === undefined ? { offerPending: true as const } : {}),
       ...(freeStart ? { freeStart } : {}),
       ...(this.look() && !mas ? { github: this.look()!.state } : {}),
       ...(this.joinLink ? { joinLink: { ...this.joinLink } } : {}),
@@ -1056,7 +1084,12 @@ export class StartPage {
       tips: this.chat.lessonTipsState?.(),
       profileMinor: p ? isMinorProfile(p) : null,
       age: this.context.globalState?.get<unknown>(AGE_KEY),
+      clearComputer: await this.clearComputerOffered(),
     });
+  }
+  private async clearComputerOffered(): Promise<boolean> {
+    const connections = activityConnections(this.context);
+    try { return !!connections && await clearComputerOffered(this.context, connections.heldSecrets()); } catch { return false; }
   }
 
   private async openUnboundFolder(folder: vscode.Uri): Promise<void> {
@@ -1149,6 +1182,7 @@ export class StartPage {
     if (msg.type === "openLocalReview") { await vscode.commands.executeCommand("hypeproof-chat.localReview"); return; }
     if (msg.type === "startReady") {
       void this.accounts?.refreshView();
+      const again = !!this.offerWaited; // a later ready (the network is back) reads an unreadable offer once more
       // Free start — a newcomer should land on the free card, not see the code choices flash first.
       // The first paint waits for the offer at most 1.5 s; a slow or absent Service paints as today.
       if (!this.offerWaited) {
@@ -1157,7 +1191,7 @@ export class StartPage {
         const bound = typeof setTimeout === "function" ? new Promise(r => setTimeout(r, 1500)) : Promise.resolve();
         await Promise.race([this.loadTrialOffer(), bound]);
       }
-      await this.refresh(); void Promise.all([this.loadTrialOffer(), this.loadStore()]).then(() => this.refresh()); return; }
+      await this.refresh(); void Promise.all([this.loadTrialOffer(again), this.loadStore()]).then(() => this.refresh()); return; }
     if (msg.type === "startUpdateInstall") { await vscode.commands.executeCommand("hypeproof-chat.installUpdate"); return; }
     if (msg.type === "startUpdateDismiss") { if (typeof msg.version === "string" && msg.version) await vscode.commands.executeCommand("hypeproof-chat.dismissUpdate", msg.version); return; }
     if (msg.type === "freeStartAge") { if (isAgeAnswer(msg.answer)) await this.freeStartAge(msg.answer); return; }
@@ -1180,6 +1214,7 @@ export class StartPage {
     // CGP-SHELL-R-014 — the sheet's 내 작업 내보내기 row runs the shipped export (CGP-SHELL-R-028) through the same host
     // function as the chat settings entry, so the same guards apply (work folder, no running turn, one at a time).
     if (msg.type === "startExportMyWork") { await this.chat.exportMyWork?.(); return; }
+    if (msg.type === "startClearComputer") { await vscode.commands.executeCommand(CLEAR_COMPUTER_COMMAND); return; }
     if (msg.type === "startSetting") {
       const write = parseStartSettingWrite(msg);
       if (!write) return;
@@ -1217,6 +1252,13 @@ export class StartPage {
       const turnRunning = "진행 중인 작업을 마치거나 중지한 후 활동을 변경하세요.";
       if (msg.type === "connectCourse") this.refuseCode(turnRunning); else this.error = turnRunning;
       await this.refresh(); return;
+    }
+    // REQ-STUDIO-CLASS-SHARED-COMPUTER — `busy` spans the look, so a second press cannot slip in beside it.
+    if (StartPage.ENTRY.has(msg.type) && connections) {
+      this.busy = true;
+      let held: boolean;
+      try { held = await connections.leftFolderOpen(); } finally { this.busy = false; }
+      if (held) { this.candidate = undefined; this.error = undefined; await this.refresh(); return; }
     }
     if (msg.type === "openLocalFolder") {
       if (this.choosingFolder) return;
@@ -1257,7 +1299,7 @@ export class StartPage {
         if (!record) throw new ActivityConnectionError('저장된 활동을 찾지 못했습니다.');
         const result = await fetchProfileResult({proxyUrl:record.service,token:record.token});
         if (!result.ok) {this.error=result.failure.friendly; return;}
-        this.candidate = {token:record.token,proxyUrl:record.service,profile:result.profile,workspace:record.workspace,previousConnected:!!connections?.current,...(record.accountPass?{accountPass:record.accountPass}:{})};
+        this.candidate = {token:record.token,proxyUrl:record.service,profile:result.profile,workspace:record.workspace,savedRef:record.ref,previousConnected:!!connections?.current,...(record.accountPass?{accountPass:record.accountPass}:{})};
         this.error = undefined;
       } catch (error) { this.error = entryError(error); }
       finally { this.busy=false; await this.refresh(); }
@@ -1265,7 +1307,7 @@ export class StartPage {
     }
     if (msg.type === 'chooseActivityFolder' && this.candidate) {
       const choice = await vscode.window.showOpenDialog({canSelectFiles:false,canSelectFolders:true,canSelectMany:false,openLabel:'이 활동의 작업 폴더 선택'});
-      if (choice?.[0]) this.candidate.workspace=choice[0].fsPath;
+      if (choice?.[0]) { this.candidate.workspace=choice[0].fsPath; this.candidate.numbered=undefined; this.error=undefined; }
       await this.refresh(); return;
     }
     if (msg.type === "cancelCandidate") {
@@ -1275,10 +1317,19 @@ export class StartPage {
       this.busy = true;
       try {
         await this.chat.setConnectionChanging(true);
+        const left = connections?.current;
+        const classSeat = left ? left.kind === 'classroom' && !left.pass : await connections?.leftFolderOpen();
         await this.context.secrets.delete(TOKEN_KEY);
         this.candidate = undefined; this.chat.invalidateProfile(); this.error = undefined; this.started = false;
         this.chat.refreshConfig();
-      } catch (error) { this.error=entryError(error); } finally {
+        // REQ-STUDIO-CLASS-SHARED-COMPUTER — the files and open tabs of the learner who left are not the next one's to see,
+        // and "recently opened" does not lead back to them. Nothing is deleted. When one of the two steps fails, or closing is
+        // cancelled for unsaved work, the folder is still open: the card says so and offers the same button (`leaving`).
+        if (classSeat) {
+          for (const folder of vscode.workspace.workspaceFolders ?? []) await vscode.commands.executeCommand('vscode.removeFromRecentlyOpened', folder.uri);
+          if (vscode.workspace.workspaceFolders?.length) await vscode.commands.executeCommand('workbench.action.closeFolder');
+        }
+      } catch (error) { this.error = await connections?.leftFolderOpen() ? undefined : entryError(error); } finally {
         this.busy = false; await this.chat.setConnectionChanging(false); await this.refresh();
       }
       return;
@@ -1290,6 +1341,11 @@ export class StartPage {
       let committed = false;
       let rollback: (() => Promise<void>) | undefined;
       let forgetPicked: (() => Promise<void>) | undefined;
+      let leftElsewhere = false;
+      const refuseIfLeft = async () => {
+        if (!candidate?.savedRef) return;
+        try { await connections?.refuseIfLeft(candidate.savedRef); } catch (error) { leftElsewhere = true; throw error; }
+      };
       // A pick counts for this one entry: a retry, or another folder chosen after a failure, asks.
       const picked = candidate?.picked;
       if (candidate) candidate.picked = undefined;
@@ -1306,6 +1362,7 @@ export class StartPage {
         }
         await this.chat.setConnectionChanging(true);
         await this.refresh();
+        await refuseIfLeft();
         // A connected card is not proof that the session is still live.
         if (candidate) {
           const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
@@ -1339,6 +1396,7 @@ export class StartPage {
             if (!root) throw new Error('작업 폴더를 선택해 주세요.');
             // REQ-L12 ⑫ — read who held this folder before the pass takes it over (carry-over offer).
             const previousHolder = carryoverAdvertised(profile) ? await connections.forWorkspace(root).catch(() => undefined) : undefined;
+            await refuseIfLeft();
             rollback = await connections.commit(candidate.token,profile!,root,candidate.accountPass,candidate.replacesFree ? { replacesFree: candidate.replacesFree } : undefined);
             if (reflection && this.reflectionEntry === reflection) { reflection.activity = connections.current?.id; reflection.workspace = connections.current?.workspace; }
             await this.recordCarryoverOffer(profile!, root, previousHolder, !!candidate.replacesFree && previousHolder?.id === candidate.replacesFree);
@@ -1359,6 +1417,8 @@ export class StartPage {
         const selectedWorkspace = candidate?.workspace ?? (connections?.matchesService && connections.current?.serverId === profile.activity_id ? connections.current?.workspace : undefined);
         // REQ-STUDIO-MAS-FREE-START — never the served `~/` folder, which is inside the app's container.
         if (masDistribution() && !selectedWorkspace) throw new ActivityConnectionError('작업 폴더를 선택해 주세요.');
+        const enters = selectedWorkspace ?? freeFolderCandidates(profile)[0];
+        if (enters && connections?.folderLost(profile, enters)) throw new ActivityConnectionError(folderLostMessage(enters));
         if (reflection) await this.assertReflectionEntry(reflection);
         if (await this.begin(profile, commit, selectedWorkspace, reflection?.accountId && reflection.sessionId ? { accountId: reflection.accountId, sessionId: reflection.sessionId } : undefined, reflection ? () => this.assertReflectionEntry(reflection) : undefined)) {
           // The validated activity-resume marker now owns this one explicit navigation.
@@ -1390,11 +1450,16 @@ export class StartPage {
           await forgetPicked?.();
           this.chat.invalidateProfile();
         }
-        this.candidate = !restoreFailed && this.panel ? candidate : undefined;
+        this.candidate = !restoreFailed && !leftElsewhere && this.panel ? candidate : undefined;
         this.started = !restoreFailed && wasStarted;
         this.error = restoreFailed
           ? '활동 연결 복구를 완료하지 못했습니다. 파일은 삭제하지 않았습니다. 앱을 다시 열어 현재 활동을 확인해 주세요.'
           : entryError(error);
+        // REQ-STUDIO-CLASS-SHARED-COMPUTER — two windows showed the same number: the card names the next folder.
+        if (this.candidate?.numbered && profile && (error as { folderInUse?: unknown } | null)?.folderInUse === true) {
+          const next = await connections?.classWorkspace(profile).catch(() => undefined);
+          if (next && next !== this.candidate.workspace) { this.candidate.workspace = next; this.error = folderMovedOnMessage(next); }
+        }
       } finally {
         if (reflection && this.reflectionEntry === reflection) this.reflectionEntry = undefined;
         this.busy = false; await this.chat.setConnectionChanging(false);
@@ -1424,7 +1489,7 @@ export class StartPage {
       await this.refresh();
       const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
       const result = await fetchProfileResult({ proxyUrl, token });
-      if (!result.ok) { this.refuseCode(result.failure.friendly); return; }
+      if (!result.ok) { this.refuseCode(result.failure.atCode ?? result.failure.friendly); return; }
       const p = result.profile;
       if (!p?.profile_id || !p.display_name || !p.ux?.coach || !p.welcome) {
         this.refuseCode("수업 정보 응답을 읽지 못했습니다. 잠시 후 다시 연결하세요."); return;
@@ -1432,9 +1497,12 @@ export class StartPage {
       if (!entryPanel || this.panel!==entryPanel) return;
       // Preview only. Existing runtime and credential stay bound until workspace preparation succeeds.
       const running = await this.chat.ensureProfile(), connections = activityConnections(this.context);
-      const workspace = reentryWorkspace({ candidateActivity: p.activity_id, record: connections?.current ?? null, recordServiceMatches: !!connections?.matchesService, openFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, runningActivity: running?.activity_id });
+      const open = reentryWorkspace({ candidateActivity: p.activity_id, record: connections?.current ?? null, recordServiceMatches: !!connections?.matchesService, openFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, runningActivity: running?.activity_id });
+      // REQ-STUDIO-CLASS-SHARED-COMPUTER — another learner's activity holds the class folder: the next numbered one.
+      const workspace = open ?? await connections?.classWorkspace(p).catch(() => undefined);
+      if (this.panel !== entryPanel) return;
       if (continuation && !continuation()) return;
-      this.candidate = { token, profile: p, proxyUrl, previousConnected: !!running, ...(workspace ? { workspace } : {}) };
+      this.candidate = { token, profile: p, proxyUrl, previousConnected: !!running, ...(workspace ? { workspace } : {}), ...(open ? {} : { numbered: true as const }) };
       this.joinLink = undefined; // the code is confirmed; the preview card takes over
       // GitHub first (user requirement 2026-10-13): the served profile names the class folder.
       const classRoot = this.githubSource?.allowed(p) ? this.githubSource.classRoot(p) : null;

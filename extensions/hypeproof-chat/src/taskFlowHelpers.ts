@@ -96,7 +96,7 @@ const nonEmpty = (v: unknown, max: number): v is string => typeof v === "string"
 /**
  * The lesson this seat runs the task flow on, or null when it runs none.
  *
- * SX-01 negative: when the design file has no mission, the header says "미션이 정해지지
+ * SX-01 negative: when the design file has neither mission nor title, the header says "미션이 정해지지
  * 않았습니다" and the task flow (SX-55) does NOT start. So no mission, no Task record. The
  * other checks are what `updateCurriculum` would refuse anyway (a module it cannot name, a
  * week below one, no step to stand on); refusing them here keeps a malformed lesson from

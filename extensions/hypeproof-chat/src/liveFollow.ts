@@ -380,5 +380,9 @@ export function followSnippet(endpoint: string, state: FollowState, token = ""):
   const cfg = { keys: FOLLOW_KEYS, scrollMs: FOLLOW_SCROLL_MS, flashMs: FOLLOW_FLASH_MS, max: FOLLOW_MAX_ELEMENTS };
   const args = [endpoint, FOLLOW_CHOICE_PATH, token, { coach: !!state.coach, automation: !!state.automation, on: state.on !== false }, cfg].map((a) => JSON.stringify(a)).join(",");
   // `<` is escaped so no argument can close the script element.
-  return `<script>(${followClient.toString()})(${args.replace(/</g, "\\u003c")});</script>`;
+  // Defensive, not a live fix: the shipped extension build (`build:extension`, no keep-names) has no `__name(` calls in
+  // dist/extension.js. If a build ever keeps names, the serialized client gets `__name(fn, "fn")` calls; the identity
+  // wrapper binds that helper so the page runs the same source (same as chalk's instruction-diff.ts). A failure here would
+  // be silent: the client's catch blocks hide it.
+  return `<script>((__name)=>(${followClient.toString()}))((f)=>f)(${args.replace(/</g, "\\u003c")});</script>`;
 }

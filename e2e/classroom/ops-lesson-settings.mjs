@@ -130,7 +130,7 @@ try {
   await in2.fill('첫 질문'); await in2.press('Enter'); await app2.waitForFunction(() => window.sent.some((m) => m.type === 'sendMessage')); const turn1 = (await sends2())[0];
   await host2({ type: 'streamStart', streamId: turn1.streamId ?? 'stream-1', messageId: 'm-1' });
   // Enter parks a message only while the screen itself shows a running turn; pressing it before the state landed SENT it (a race of this test, seen 1 run in 3).
-  await app2.getByRole('button', { name: 'Stop' }).waitFor(); await in2.fill('예약한 입력'); await in2.press('Enter');
+  await app2.getByRole('button', { name: '멈추기', exact: true }).waitFor(); await in2.fill('예약한 입력'); await in2.press('Enter');
   const parked = app2.locator('.hps-queued-text'); await parked.waitFor(); assert.equal(await parked.innerText(), '예약한 입력');
   await in2.fill('내가 쓰던 초안'); const PNG1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
   for (const name of ['one.png', 'two.png']) await app2.evaluate(([b64, name]) => { const e = document.querySelector('textarea'), bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0) + 0), dt = new DataTransfer(); dt.items.add(new File([bytes, name], name, { type: 'image/png' })); e.focus(); e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }, [PNG1, name]);

@@ -7,6 +7,7 @@
   "HPStudioUITests/StudioShellTests/testContextStorageGuidanceUsesDeviceNeutralCopy",
   "HPStudioUITests/StudioShellTests/testSavedNotebookDateIsKoreanAfterRelaunch",
   "HPStudioUITests/StudioShellTests/testMyRecordsSearchFindsSavedThoughtsAndEarlierIntent",
+  "HPStudioUITests/StudioShellTests/testLibrarySearchNoteReturnAndRelaunchRestoresNote",
   "HPStudioUITests/StudioShellTests/testFirstInstallExplainsAccountStorageWithoutASeparateForm",
   "HPStudioUITests/StudioJourneyTests/testFirstInstallSignInToFirstAnswerWithoutDesktop",
   "HPStudioUITests/StudioJourneyTests/testFirstUseLargeTextDarkAndKeyboardKeepComposerReachable",
@@ -23,6 +24,7 @@
   "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyShowsCopyInItsMenu",
   "HPStudioUITests/StudioJourneyTests/testEditLastMessageReplacesTurnBeforeNewReplyArrives",
   "HPStudioUITests/StudioJourneyTests/testDictationFailureGuidanceAndRecovery",
-  "HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending"
+  "HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending",
+  "HPStudioUITests/StudioJourneyTests/testVoiceV1SessionLifecycleAndCorrection"
  ]
 }

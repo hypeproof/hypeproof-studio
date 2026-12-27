@@ -217,6 +217,8 @@ export interface ChatConfig {
   taskWorkspace?: import('./taskWorkspaceContract').TaskWorkspaceView;
   /** MPER-05: display-only identity of the active account reflection; the host rechecks every making request. */
   personalMaking?: { scope: string; taskId: string };
+  /** The host treats the active task as the question conversation: edit, attach and image paste are hidden there. */
+  questionConversation?: boolean;
   /** CGP-KNOW-R-029 — whether this seat may open a "기록 없이 묻기" task (adult personal seats only; fail closed). */
   temporaryTask?: { allowed: boolean };
   /** CGP-KNOW-R-009 — what the task menu may offer for moving; absent where there is no task list. */
@@ -261,15 +263,6 @@ export interface ChatConfig {
    * the webview, so the button and the host gate cannot drift apart.
    */
   sitePublish?: boolean;
-  // #1298 — true when the active token verified as an issuer via GET /admin/chalk/whoami.
-  // Drives rendering of InstructorChatPanel (header band + unrestricted model select).
-  isInstructor?: boolean;
-  // #1298 — versioned instructor system prompt text from GET /admin/chalk/instructor-brief.
-  // Injected as system prompt for instructor-mode chat turns. Absent = use no extra system prompt.
-  instructorBrief?: string;
-  // #1298 — human-readable connection label shown in the instructor band.
-  // "내 Claude 구독" | "내 Codex 구독" (local runtime) or "서버" (proxy/worker path).
-  instructorConnection?: string;
   // #4934 — the seat this band is in. Shown only in the instructor seat. Copy is proposed for chalk-po review.
   instructorSeatLabel?: string;
   // #4936 — the 학생 모드로 돌아가기 control on the instructor seat's band (the band is drawn only with this flag).
@@ -278,9 +271,6 @@ export interface ChatConfig {
   accountSignedIn?: boolean;
   // #4936 — the learner-mode header label; set only for a learner seat the instructor flow used here.
   learnerSeatLabel?: string;
-  // #1298 — model choices for the instructor band dropdown. Set from localModelSelection
-  // when instructor mode is active; profile is null so cannot use profile.model_selection.
-  instructorModelChoices?: Array<{ id: string; alias: string; label: string }>;
 }
 
 /**
@@ -841,7 +831,6 @@ export type WebviewMessage = (
   | { type: "reviewDecision"; projectId: string; week: number; revision: number; form: import("./reviewView").DirectorDecisionForm }
   | { type: "selectModel"; alias: string }
   // #1298 — instructor-only: free-form model id that bypasses the profile's choices list.
-  | { type: "selectModelDirect"; modelId: string }
   | { type: "selectEffort"; value: CourseEffort }
   | { type: "refreshEffort" }
   | { type: "sendMessage"; activityId?:string; text: string; history: ChatMessage[]; images?: string[]; /** #751 U3 — instructor prompts imported into the draft this message was sent from (bodiless). */ imports?: Array<{ object_id: string; revision: number; hash16: string }>;
@@ -859,7 +848,9 @@ export type WebviewMessage = (
   | { type: "discardStagedImage"; stageId: string }
   | { type: "selectAnswerAttempt"; activityId?: string; taskId?: string; rootId: string; attemptId: string; choose: boolean }
   /** UX W4 — `text` carries the same prompt as `prompt`, so a retry reads like the sendMessage it repeats. */
-  | { type: "retryMessage"; activityId?:string; prompt: string; text?: string; history: ChatMessage[]; images?: string[]; toolMode?: import('./turnTools').TurnToolMode; sourceMessageId?: string; userMessageId?: string }
+  | { type: "retryMessage"; activityId?:string; prompt: string; text?: string; history: ChatMessage[]; images?: string[]; toolMode?: import('./turnTools').TurnToolMode; sourceMessageId?: string; userMessageId?: string;
+    /** #5030 — the error banner's 다시 보내기: send the failed request itself again (not 다시 받기's request for another question). */
+    resend?: boolean }
   | { type: "cancelStream"; streamId: string }
   | { type: "stopDelegations"; streamId: string }
   /** CGP-SHELL-R-023 — local first-result education; no verdict or telemetry. */
@@ -921,6 +912,8 @@ export type WebviewMessage = (
   | { type: "problemReportOfferAnswer"; reason: import("./problemReport").OfferReason; accept: boolean }
   /** REQ-STUDIO-DOCTOR — the quiet doctor line's answer (`fix` = its fix button) and the error card's 「진단하기」. */
   | { type: "doctorNoticeAnswer"; id: string; fix: boolean }
+  /** At least half of the quiet doctor line is on the screen. */
+  | { type: "doctorNoticeSeen"; id: string }
   | { type: "runDoctor" }
   | { type: "problemReportAutoSetting"; enabled: boolean }
   /** CONV-FUNNEL-R-003 — the person pressed the end card's escape (오늘은 여기까지); the webview closes the card. */
@@ -1010,6 +1003,8 @@ export type WebviewMessage = (
   | { type: "activityTrashRequest" }
   | { type: "activityTrashAction"; requestId: string; scope: string; action: import("./activityTrashView").ActivityTrashAction; target: string }
   | { type: "activityMemoryRequest" }
+  // Account memory changes carry only the opaque load binding and an item id.
+  | import("./memoryClient").MemoryCommand
   // REQ-0647 — response tendencies: codes only. `patch` carries length, tone, sharing or learning, never words.
   | { type: "tendencies"; requestId: string; action: import("./tendenciesClient").TendenciesAction; patch?: { length?: string; tone?: string; sharing?: boolean; learning?: "on" | "off" } }
   | { type: "memoryWriteUndo"; id: string }
@@ -1031,6 +1026,9 @@ export type WebviewMessage = (
   | { type: "pageCardsRequest" }
   | { type: "pageCardOpen"; turnId: string; path: string }
   | { type: "pageCardReveal"; turnId: string; path: string }
+  // REQ-STUDIO-PAGE-FILE — save that page as one file on this computer, and a press on the line that answered.
+  | { type: "pageFileSave"; turnId: string; path: string }
+  | { type: "pageFilePress"; id: string; action: import("./pageFileView").PageFileAction }
   // CGP-ART-R-023 — 폴더에서 보기 on the deck PDF's saved notice; the host knows which file, the webview sends no path.
   | { type: "deckPdfReveal" }
   // CGP-KNOW-D-021 — 열기 / 폴더에서 보기 on a stored "다운로드 완료" line of the open task; the host re-checks the file.
@@ -1167,11 +1165,17 @@ export type HostMessage = (
   | { type: "serviceStatus"; busy: boolean; /** Closed by the learner for this busy episode (kept by the host). */ dismissed?: boolean }
   /** CGP-AGENT-D-026 (REQ-STUDIO-PERF-TRACE) — a 느려요 기록 is running (red 기록 중 · 멈추기 pill above the composer) or not; `id` names the recording. */
   | { type: "perfTraceState"; recording: boolean; id: string | null }
+  /** One line and one ready sentence for the message field (REQ-STUDIO-PIECE-KEEPS-PAGE, REQ-STUDIO-PAGE-ERROR); null takes it away. */
+  | { type: "pageAsk"; ask: import("./pageAsk").PageAsk | null }
+  /** REQ-STUDIO-PAGE-FILE — the answer to "내가 만든 화면 파일로 저장"; `saving` while the computer's save window is open. */
+  | { type: "pageFileState"; view: import("./pageFileView").PageFileView | null; saving: boolean }
   /** REQ-STUDIO-PREVIEW-RECOVERY — the learner's preview tab as measured (server state, HTTP status); null = no preview tab. `result` answers a press. */
   | { type: "previewRecovery"; signals: import("./previewFailure").PreviewSignals | null; result?: import("./previewFailure").PreviewRecoveryResult }
   /** REQ-STUDIO-ARTIFACT-PROVENANCE — one label per work-folder file, from recorded events only; null when there is no folder. */
   /** CGP-KNOW-D-013 — the current activity's trash; null when unavailable. `requestId`/`result` answer one press. */
   | { type: "activityTrashState"; view: import("./activityTrashView").ActivityTrashView | null; requestId?: string; result?: import("./activityTrashView").ActivityTrashResult }
+  | import("./memoryClient").MemoryReset
+  | { type: "memoryRecallState"; requestId: string; action: import("./memoryClient").MemoryAction; reply: import("./memoryClient").MemoryReply }
   | { type: "tendenciesState"; requestId: string; action: import("./tendenciesClient").TendenciesAction; reply: import("./tendenciesClient").TendenciesReply }
   | { type: "activityMemoryState"; view: import("./activityMemoryView").ActivityMemoryView | null; requestId?: string; result?: import("./activityMemoryView").ActivityMemoryResult }
   /** REQ-STUDIO-MEMORY-NOTICE (CGP-KNOW-R-031) — the activity whose one-time memory notice is due; null shows none. */
@@ -1316,6 +1320,7 @@ export type HostMessage = (
     }
   /** `retry: false` — resending cannot help (REQ-M45 missing SDK binary); the panel hides "다시 보내기". `retryable: false` (#1819) — the answer could not be saved; same effect. */
   | { type: "streamRefusal"; streamId: string }
+  | { type: "downloadQuestion"; pending: boolean }
   | { type: "streamError"; streamId: string; error: string; activityUnavailable?: import("./activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryable?: boolean; trialEndCard?: TrialEndCardView | AllowanceEndCardView; safetyNotice?: import("./safetyNotice").SafetyNoticeView }
   | { type: "actionResult"; requestId: string; approved: boolean }
   /** TUX-COND-08 — the answer to notifyOptinSubmit / notifyOptinWithdraw. Never carries the address. */

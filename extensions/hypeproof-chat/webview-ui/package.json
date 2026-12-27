@@ -11,7 +11,7 @@
   "dependencies": {
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
-    "hast-util-from-html": "2.0.3",
+    "hast-util-from-html": "2.1.0",
     "hast-util-to-jsx-runtime": "2.3.6",
     "katex": "0.19.1",
     "react-markdown": "10.1.0",

@@ -470,6 +470,30 @@ await t("syncInstructorSession passes the wanted cohorts into activation, and om
   assert.equal(seen[1].cohorts, undefined);
 });
 
+// #5198 — Chalk replaces its course list on every activate, so a changed list re-activates a steady session once,
+// without a deactivate. An empty list and no list are the same list.
+await t("a steady session is re-activated once when only the cohorts differ", async () => {
+  const seen = [];
+  let deactivations = 0;
+  const host = {
+    active: true,
+    activate: async (input) => { seen.push(input); return { ok: true }; },
+    deactivate: async () => { deactivations++; },
+  };
+  const base = { isInstructor: true, panelMode: "instructor", issuerToken: "tok", url: "https://api.example/v1", connection: "server" };
+  let view = { token: "tok", url: "https://api.example/v1", connection: "server" };
+  view = await syncInstructorSession(host, view, { ...base, cohorts: [] });
+  assert.equal(seen.length, 0, "no list and an empty list are the same list");
+  view = await syncInstructorSession(host, view, { ...base, cohorts: ["cohort-a"] });
+  assert.equal(seen.length, 1, "a new list activates once");
+  assert.deepEqual(seen[0].cohorts, ["cohort-a"]);
+  assert.equal(seen[0].issuerToken, "tok");
+  assert.deepEqual(view.cohorts, ["cohort-a"]);
+  view = await syncInstructorSession(host, view, { ...base, cohorts: ["cohort-a"] });
+  assert.equal(seen.length, 1, "the same list does not activate again");
+  assert.equal(deactivations, 0, "a list change does not end the session");
+});
+
 const DEACT = "hypeproof.chalk.deactivateInstructor";
 console.log("=== deactivation after the session ends (C-5: no runtime switch; trigger issuerRemoved) ===");
 const wantFor = () => ({ isInstructor: true, panelMode: "instructor", issuerToken: "tok", url: "https://api.example/v1", connection: "server" });

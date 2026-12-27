@@ -139,6 +139,12 @@ export function promptIdFor(messages: readonly ChatMessage[], messageId: string)
   return undefined;
 }
 
+/** Trailing decoration that is not part of the sentence: whitespace, emoji, markdown, quotes, closing brackets. */
+const TRAILING_DECORATION = /[\s*_~`#>|"'“”‘’«»」』》〉】〕）)\]}］｝\u200d\ufe0e\ufe0f\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u{e0020}-\u{e007f}]+$/u;
+
+/** A Studio message that asks something (its last meaningful character is ? or ？, skipping trailing decoration). */
+export const endsWithQuestion = (text: string): boolean => /[?？]$/.test(text.replace(TRAILING_DECORATION, ""));
+
 /**
  * The assistant lines that offer a verdict: the LAST answer bubble of each finished turn (a turn
  * with tool lines splits its answer into several bubbles; the learner judges the answer once), with

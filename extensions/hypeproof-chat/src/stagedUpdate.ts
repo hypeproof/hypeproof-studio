@@ -103,6 +103,13 @@ export class StagedUpdate {
     } catch { return null; }
   }
 
+  /** Forget a waiting update, whatever it is: the next check offers it again. Returns its script, to remove the download. */
+  drop(): string | null {
+    const script = this.stagedScript();
+    fs.rmSync(this.pending, { force: true });
+    return script;
+  }
+
   clear(id: string): void {
     const claimed = this.pending + '.' + crypto.randomUUID() + '.claimed';
     try { fs.renameSync(this.pending, claimed); } catch (error) {

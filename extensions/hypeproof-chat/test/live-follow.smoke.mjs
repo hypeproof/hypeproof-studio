@@ -102,7 +102,7 @@ try {
   await send("Emulation.setDeviceMetricsOverride", { width: 1420, height: 800, deviceScaleFactor: 1, mobile: false });
   await media();
   const waitReady = async () => {
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 400; i++) { // 20 s: a busy runner may need long for the first page
       const ok = await evaluate("document.readyState === 'complete' && !window.__hpMark").catch(() => false);
       if (ok) return;
       await sleep(50);

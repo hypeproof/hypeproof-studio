@@ -71,15 +71,12 @@ try{
  assert.equal(await browser.evaluate(`document.querySelector('.hps-input textarea').value`),'내 글\n'+first.hint.trim(),'draft kept, tip appended');
  // Personal seat: no lesson, no tip.
  await open(theme0,800,'personal',null);assert.equal((await tips()).length,0,'personal seat has no tip');
- // Seat and lock paths (verify 2026-10-25): the instructor console never shows a tip; a seat that
+ // Seat and lock paths (verify 2026-10-25): a seat that
  // cannot type (unavailable) keeps the row but its action is inert; a rehearsal shows the
  // tip exactly as a learner seat does.
  const openWith=async(cfg)=>{await browser.send('Page.navigate',{url:'about:blank'});await browser.load(page(theme0,null),{width:800,height:900,dark:true,appReady:true});await send({type:'config',config:cfg});};
  const useState=()=>browser.evaluate(`(()=>{const b=document.querySelector('.hps-lesson-tip-use'),d=document.querySelector('.hps-lesson-tip-dismiss');return {use:b?b.disabled:null,dismiss:d?d.disabled:null};})()`);
  const pressUse=async()=>{await browser.evaluate(`document.querySelector('.hps-lesson-tip-use').click()`);await new Promise(r=>setTimeout(r,80));return browser.evaluate(`document.querySelector('.hps-input textarea')?.value??''`);};
- await openWith({...configFor('classroom',lesson),isInstructor:true});
- assert.ok(await browser.evaluate(`!!document.querySelector('.hps-instructor-band')`),'instructor console rendered');
- assert.equal((await tips()).length,0,'instructor console has no tip');
  const unverified=configFor('classroom',lesson);unverified.activity={...unverified.activity,verified:false};
  await openWith(unverified);
  assert.equal((await tips()).length,1,'unavailable seat keeps the row');

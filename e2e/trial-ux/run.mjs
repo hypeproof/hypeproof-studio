@@ -241,7 +241,8 @@ try {
     const fit = () => line.evaluate(el => ({ text: el.innerText, clipped: el.scrollWidth > el.clientWidth + 1 }));
     assert.deepEqual(await fit(), { text: 'AI 요청 3번 남음', clipped: false }, 'the remaining count is whole at 390px');
     await p.setViewportSize({ width: 1280, height: 900 });
-    assert.match((await fit()).text, /^AI 요청 3번 남음 · .+까지$/, 'positive control: a wide header shows the end time too');
+    // The page can still have the narrow layout right after the call above: wait for the wide one.
+    await expect.poll(async () => (await fit()).text, 'positive control: a wide header shows the end time too').toMatch(/^AI 요청 3번 남음 · .+까지$/);
     await p.setViewportSize({ width: 390, height: 900 });
     await host(p, { type: 'config', config: config(native, { taskWorkspace, activity: trialActivity(fresh) }) });
     await expect(line).toHaveText(/^AI 요청 40번 남음 · /);
@@ -268,7 +269,7 @@ try {
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'fits 390px');
     await p.screenshot({ path: path.join(out, 'US-05-personal-390.png') });
     await p.setViewportSize({ width: 1280, height: 900 });
-    assert.equal(await now.evaluate(el => el.innerText), 'AI 체험 · 합성 체험', 'a wide header shows the name too');
+    await expect.poll(() => now.evaluate(el => el.innerText), 'a wide header shows the name too').toBe('AI 체험 · 합성 체험');
     assert.equal(await clipped(now), false, 'the activity line is whole at 1280px');
     const tops = await Promise.all([heading.locator('h1'), now, heading.locator('.hps-trial-left')].map(async l => { const b = await l.boundingBox(); return Math.round(b.y + b.height / 2); }));
     assert.ok(Math.max(...tops) - Math.min(...tops) <= 4, `one header row: ${tops}`);
@@ -346,10 +347,10 @@ try {
   });
   await test('TUX-CHAT-04', 'Stop routes actual stream ID and preserves queued plus current draft', async p => {
     await host(p, { type: 'streamStart', streamId: 'synthetic-stream', messageId: 'a1' });
-    await draft(p).fill('예약 문장'); await draft(p).press('Enter'); await draft(p).fill('추가 문장'); await btn(p, 'Stop').click();
+    await draft(p).fill('예약 문장'); await draft(p).press('Enter'); await draft(p).fill('추가 문장'); await btn(p, '멈추기').click();
     await request(p, { type: 'cancelStream', streamId: 'synthetic-stream' });
     await expect(draft(p)).toHaveValue(/예약 문장/); await expect(draft(p)).toHaveValue(/추가 문장/);
-    await host(p, { type: 'streamStopped' }); await expect(btn(p, 'Stop')).toHaveCount(0); await expect(p.getByText('답변 생성이 중지되었습니다. 다시 채팅을 입력해주세요.', { exact: false })).toBeVisible();
+    await host(p, { type: 'streamStopped' }); await expect(btn(p, '멈추기')).toHaveCount(0); await expect(p.getByText('답변 생성이 중지되었습니다. 다시 채팅을 입력해주세요.', { exact: false })).toBeVisible();
     assert.equal(emitted(await requests(p), 'sendMessage').length, 0);
   });
   await test('TUX-CHAT-05', 'Queue cancel restores draft; normal completion flushes exactly once', async p => {

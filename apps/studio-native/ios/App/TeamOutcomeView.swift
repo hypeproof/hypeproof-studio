@@ -32,6 +32,7 @@ struct TeamOutcomeView: View, Equatable {
 #endif
             if !model.state.message.isEmpty { Text(model.state.message).accessibilityIdentifier("teamOutcomeMessage") }
             if let page = model.state.page {
+                Text("작성자가 직접 보고한 결과예요. 기기에 설치됐는지, 테스터 자격이 있는지는 확인한 내용이 아니에요.").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("teamOutcomeReportBoundary")
                 if let current = page.current { Section(model.state.historyNeedsRefresh ? "이전에 불러온 결과 · 새로고침 필요" : "최근 확인 결과") { event(current) } }
                 if !page.can_respond { Text("이 요청을 작성한 멤버만 해결 여부를 남길 수 있어요.").accessibilityIdentifier("teamOutcomeReadOnly") }
                 if let draft = model.state.draft, page.can_respond {
