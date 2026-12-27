@@ -15,6 +15,9 @@ import SwiftUI
         else if error == Self.pendingMessage { error = nil }
     }
     private static let pendingMessage = "작성 중인 글을 임시로 보관하지 못했어요. 앱을 닫기 전에 저장하거나 내보내 주세요."
+    // When the save fails and the edit could not be kept for a restart either, the edit is lost on quit:
+    // that warning wins over the save error, which it already covers ("저장하거나 내보내 주세요").
+    private func saveFailed(_ message: String) { error = store.pendingWriteFailed ? Self.pendingMessage : message }
     private static let unsavedMessage = "아직 저장하지 못했어요. 작성한 글을 지키기 위해 기록 화면에 머물러요. 다시 저장하거나 내보내 주세요."
     var hasUnsavedEdits: Bool { !editing.isEmpty }
     var draftText: String { editing[(active ?? "") + ":draft"] ?? project?.draft ?? "" }
@@ -63,6 +66,14 @@ import SwiftUI
                 let seed = try Notebook.decode(Data(json.utf8))
                 try seed.encode().write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             }
+            // Disposable storage only: a directory at the pending-edit path makes the real pending writer fail.
+            if notebookFixtureEnabled, ProcessInfo.processInfo.environment["HP_NOTEBOOK_FIXTURE_BLOCK_PENDING"] == "1" {
+                let pending = directory.appendingPathComponent("studio-notebook-pending-v1.json")
+                if !FileManager.default.fileExists(atPath: pending.path) {
+                    try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: false)
+                    try Data("fixture".utf8).write(to: pending.appendingPathComponent("write-blocker"))
+                }
+            }
 #endif
         } catch { self.error = "기록을 읽지 못했어요. 원본을 보존하기 위해 저장을 멈췄어요." }
         // Opened after the disposable fixture is seeded; opening never writes the v1 file.
@@ -79,12 +90,12 @@ import SwiftUI
     @discardableResult func savePendingEdits() -> Bool {
         guard hasUnsavedEdits else { return true }
         do { try persist(visibleNotebook); return true }
-        catch { self.error = Self.unsavedMessage; return false }
+        catch { saveFailed(Self.unsavedMessage); return false }
     }
     @discardableResult func update(_ edit: (inout Project) throws -> Void) -> Bool {
         guard let active else { return false }
         do { try persist(store.notebook.updating(active, visibleEdits: store.editing, edit: edit)); return true }
-        catch { self.error = error.localizedDescription; return false }
+        catch { saveFailed(error.localizedDescription); return false }
     }
     func newProject() {
         guard notebook.projects.count < 100 else { error = "기록이 100개예요. 내보낸 뒤 필요 없는 기록을 정리해 주세요."; return }

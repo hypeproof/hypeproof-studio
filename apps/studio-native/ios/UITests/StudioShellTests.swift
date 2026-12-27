@@ -458,6 +458,38 @@ final class StudioShellTests: XCTestCase {
         findEarlierThoughtAndOpenReflection(searching: false)
         XCTAssertEqual(editable("reflection-observation", in: app).value as? String, note)
     }
+    // TC-1042
+    @MainActor func testUnkeptNotebookEditShowsWarningWhileWritesFail() throws {
+        continueAfterFailure = false
+        let app = studioApp()
+        app.launchEnvironment["HP_NOTEBOOK_FIXTURE_ID"] = UUID().uuidString
+        // A directory sits at the pending-edit path, so the real pending writer cannot keep an edit.
+        app.launchEnvironment["HP_NOTEBOOK_FIXTURE_BLOCK_PENDING"] = "1"
+        let seed: [String: Any] = ["version": 1, "projects": [[
+            "id": "bike-record", "title": "자전거 보관대가 부족하다",
+            "messages": [["id": "bike-record-message", "role": "user", "content": "자전거 보관대가 부족하다"]],
+            "revisions": [], "draft": "", "intentDraft": "", "updatedAt": 1_800_000_000_000]]]
+        app.launchEnvironment["HP_NOTEBOOK_FIXTURE_JSON"] = String(
+            decoding: try JSONSerialization.data(withJSONObject: seed), as: UTF8.self)
+        app.launch()
+        XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10))
+        openNotebook(app)
+        XCTAssertTrue(app.staticTexts["projectTitle"].waitForExistence(timeout: 10))
+        let warning = "작성 중인 글을 임시로 보관하지 못했어요. 앱을 닫기 전에 저장하거나 내보내 주세요."
+        let status = app.staticTexts["statusError"]
+        XCTAssertFalse(status.exists, "Opening must not warn before anything was typed.")
+        // The record save fails too, so only the screen's warning tells the student the edit is at risk.
+        app.buttons["localNotebookMenu"].tap(); app.buttons["blockNotebookWrites"].tap()
+        let field = editable("thoughtInput", in: app)
+        field.tap(); field.typeText("보관대 위치 메모")
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertEqual(status.label, warning)
+        // Typing on while both writes fail keeps the warning.
+        field.typeText(" 추가")
+        XCTAssertEqual(status.label, warning)
+        XCTAssertEqual(field.value as? String, "보관대 위치 메모 추가", "The typed words stay on screen.")
+        // Clearing after a later successful write is proven on the real ReflectionStore (TC-1040).
+    }
     // TC-0361
     // TC-0362
     // TC-0363
