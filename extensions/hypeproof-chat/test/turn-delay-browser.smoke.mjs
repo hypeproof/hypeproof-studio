@@ -4,6 +4,7 @@
 // quiet-turn hint used to be in the page and below its edge.
 // - the waiting line is above the message box, whole, 14px or more, readable, with nothing over it;
 // - the quiet-turn hint of a normal turn comes into view at 20 s, and stays away from a reader who scrolled up;
+// - on a lesson seat one button is Lime: region A's Primary, or 다시 보내기 while it can be pressed;
 // - after 90 s the button is in view; with a wait the Service named it is locked and still readable.
 // Run: node --experimental-strip-types test/turn-delay-browser.smoke.mjs   (TURN_DELAY_EVIDENCE=<folder> keeps pictures)
 import assert from 'node:assert/strict';
@@ -39,6 +40,9 @@ const colours = (sel) => browser.evaluate(`(()=>{const e=document.querySelector(
   let c=[255,255,255];for(const [r,g,b,a] of layers.reverse())c=[r,g,b].map((v,i)=>v*a+c[i]*(1-a));return [getComputedStyle(e).color,'rgb('+c.join(',')+')']})()`);
 
 const base = chatConfig(3);
+// A lesson with region A's Primary, under the App's own Lime button colour (SX-04 is about that colour).
+const LESSON = structuredClone(base);
+const LIME = ';--vscode-button-background:#B5F20F;--vscode-button-foreground:#0F0F10';
 // The class templates' shape (class-chat-visible-layout.smoke.mjs): steps without a work block, no mission of their own.
 for (const step of base.profile.lesson.content.steps) delete step.ui;
 delete base.profile.lesson.content.learning;
@@ -48,8 +52,8 @@ const history = Array.from({ length: 8 }, (_, i) => [
   { id: `u${i}`, role: 'user', content: `질문 ${i + 1}: 꽃 가게 페이지에 사진을 넣어 주세요`, createdAt: 2 * i + 1 },
   { id: `a${i}`, role: 'assistant', content: '사진 자리를 만들었어요. 어떤 꽃을 먼저 보여 주고 싶은가요? '.repeat(5), createdAt: 2 * i + 2 },
 ]).flat();
-const open = async (config, width, height, dark) => {
-  const vars = Object.entries(THEMES[dark ? 'Dark+' : 'Light+']).filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';');
+const open = async (config, width, height, dark, over = '') => {
+  const vars = Object.entries(THEMES[dark ? 'Dark+' : 'Light+']).filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';') + over;
   // A window of its own for each case: load() writes into the same window, where the App of the case before still listens.
   await browser.leaveBlank();
   await browser.load(`<html style="${vars}"><style>${css}</style><body class="${dark ? 'vscode-dark' : 'vscode-light'}" style="margin:0"><div id="root"></div><script>let ids=0;crypto.randomUUID??=()=>'id-'+(++ids);window.posted=[];const real=Date.now.bind(Date);window.skip=0;Date.now=()=>real()+window.skip;window.acquireVsCodeApi=()=>({postMessage:m=>posted.push(m),getState:()=>({}),setState:()=>{}});</script><script>${js.replaceAll('</script', '<\\/script')}</script></body></html>`, { width, height, dark });
@@ -99,6 +103,24 @@ try {
     await browser.evaluate(`(()=>{const b=document.querySelector('.hps-error-banner-retry');b.click();b.click()})()`);
     assert.ok(await until(`posted.some(m=>m.type==='retryMessage')`)); await wait();
     assert.equal(await browser.evaluate(`posted.filter(m=>m.type==='retryMessage').length`), 1, `${label}: one request per press`);
+    cases++;
+  }
+  // One Lime button on a lesson seat: region A's Primary, until 다시 보내기 can be pressed.
+  for (const dark of [false, true]) for (const [width, height] of [[304, 740], [1280, 800]]) {
+    const label = `lesson/${dark ? 'dark' : 'light'}/${width}`, step = '.hp-mission .hp-cta-primary', retry = '.hps-error-banner .hps-error-banner-retry';
+    const lime = () => browser.evaluate(`[...document.querySelectorAll('.hps-shell *')].filter(e=>getComputedStyle(e).backgroundColor==='rgb(181, 242, 15)'&&e.getClientRects().length).map(e=>e.matches(${JSON.stringify(step)})?'step':e.matches(${JSON.stringify(retry)})?'retry':e.className||e.tagName)`);
+    const only = async (want, when) => { let l; for (const end = Date.now() + 3000; ;) { l = await lime(); if (l.join() === want || Date.now() > end) break; await wait(40); } assert.deepEqual(l, [want], `${label}: one Lime button ${when}`); };
+    const place = () => browser.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(step)}),r=e.getBoundingClientRect();return [e.textContent,r.left,r.top,r.width,r.height].join()})()`);
+    await open(LESSON, width, height, dark, LIME); await only('step', 'while the turn runs'); const at = await place();
+    await host({ type: 'streamError', streamId: 's1', error: TURN_DELAY_END_TEXT, activityUnavailable: { cause: 'outage', audience: 'classroom' }, retry: true, retryAfterSeconds: 40 });
+    assert.ok(await until(`document.querySelector(${JSON.stringify(retry)})?.disabled`), `${label}: locked`); await only('step', 'while 다시 보내기 is locked');
+    await browser.evaluate('void(window.skip+=41000)'); await only('retry', 'when 다시 보내기 can be pressed');
+    for (const sel of [retry, step]) { const c = await colours(sel); assert.ok(contrast(c) >= 4.5, `${label}: ${sel} is readable ${c}`); }
+    assert.equal(await place(), at, `${label}: the step button keeps its name, place and size`);
+    for (const word of ['문제 보내기', '닫기']) assert.ok(await browser.evaluate(`[...document.querySelectorAll('.hps-error-banner button')].some(e=>e.textContent.includes('${word}'))`), `${label}: ${word}`);
+    await inView(retry, `${label}: button`); await shot(`lesson-${dark ? 'dark' : 'light'}-${width}-90s`);
+    await browser.evaluate(`[...document.querySelectorAll('.hps-error-banner button')].find(e=>e.textContent.includes('닫기')).click()`);
+    assert.ok(await until(`!document.querySelector('.hps-error-banner')`)); await only('step', 'after the notice is closed');
     cases++;
   }
   // 멈추기 while refused: the notice and its button are in view.

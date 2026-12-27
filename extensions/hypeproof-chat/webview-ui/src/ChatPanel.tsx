@@ -16,7 +16,7 @@ import { MemoryNotice } from "./MemoryNotice";
 import { SteerDelivery, type SteerDeliverySnapshot } from './SteerDelivery';
 import { AccuracyEducation, useAccuracyEducation } from "./AccuracyEducation";
 import './answerAttempts.css';
-import { visibleAttempts, ATTEMPT_HISTORY_NOTE } from '../../src/answerAttempts';
+import { visibleAttempts, offersVersions, ATTEMPT_HISTORY_NOTE } from '../../src/answerAttempts';
 import { AttemptPager } from './AttemptPager';
 import { AnnotationTray } from "./AnnotationTray";
 import { StyleTweakPanel } from "./StyleTweakPanel";
@@ -2626,7 +2626,7 @@ export function ChatPanel(props: Props) {
               focus={reviewFocus?.turnId === turnResults.get(m.id)!.turnId ? reviewFocus : null} />
           </PanelBoundary>}
         {(() => {
-            const group = attempts.groups.find(group => group.attempts.length > 1 && (group.attempts[group.index].lines.at(-1)?.id ?? group.root.id) === m.id);
+            const group = attempts.groups.find(group => offersVersions(group) && (group.attempts[group.index].lines.at(-1)?.id ?? group.root.id) === m.id);
             if (!group || !props.onSelectAttempt) return null;
             const locked = streaming || !!props.sendPending || !!props.sendLocked || unavailable;
             const selected = group.attempts[group.index].user.id;
