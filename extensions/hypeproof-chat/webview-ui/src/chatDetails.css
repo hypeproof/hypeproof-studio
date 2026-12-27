@@ -1191,6 +1191,10 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
   .hps-shell.hps-shell[data-class-chat="work"] > .hp-mission .hp-mission-action { min-width: 0; max-width: 100%; }
   .hps-shell.hps-shell[data-class-chat="work"] > .hp-mission .hp-mission-action > :is(button, a) { min-width: 0; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
   .hps-shell.hps-shell[data-class-chat="work"]:has(> .hp-mission .hp-mission-sentence) > .hp-mission:has(~ .hp-step-work, ~ * .hp-step-work) { position: static; max-height: none; overflow-y: visible; }
+  /* The panel scrolls as a whole, so the conversation does not scroll in a box of its own inside it: a scroll in a scroll left a
+   * control of an earlier answer that got the focus above the conversation's own edge, under the work block (472x533, 30 answers).
+   * It keeps its floor and grows with its messages; the composer stays at the lower edge and stickyEdges.ts keeps a focus above it. */
+  .hps-shell.hps-shell.hps-shell[data-class-chat="work"] > .hps-messages.hps-messages { flex: 1 0 auto; min-height: var(--ds-c-studio-chatdetails-size-27); overflow-y: visible; }
 }
 /* A class without a lesson ("rows"): nothing folds, so asking for help stays one press away. Each closed panel of the rail
  * (help request, result approval, AI abilities, materials) is one row instead of a box, and an opened one scrolls in itself. */
