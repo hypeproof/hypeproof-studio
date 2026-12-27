@@ -10429,7 +10429,7 @@ Electron app and a deployed Service; both are NOT RUN in this slice.
 transcript was 24px high and 650px below the window's edge; one of two learners never saw an answer, the other read them one
 line at a time). On a learner's
 class seat that serves a lesson, and in an instructor's rehearsal of it (`data-class-chat` on the shell; not an
-automation seat, and not a lesson with a work block, a step's `ui`: that block is the learner's work and stays open):
+automation seat; a lesson with a work block, a step's `ui`, and a class without a lesson have rules of their own below):
 
 - The lesson rail (own goal, step guidance, step work, "이 단계를 마쳤어요", AI abilities, materials, help request, result
   approval, evidence, observation) is one closed row, "수업 안내 · 도움". Opened, it scrolls inside itself.
@@ -10446,6 +10446,15 @@ automation seat, and not a lesson with a work block, a step's `ui`: that block i
 - Beside a page in a 1440x900 window (720px wide) at least 440px of the transcript stays (260 to 310px before 2026-12-25, when
   the narrow rules ended at 699px).
 - A lesson with a work block keeps its open rail for that lesson only; the next lesson in the same panel is folded again.
+- That open rail (2026-12-27; the released app kept 24px of conversation there at 1280x800, and the composer lay over the
+  answer): in a window from 900px width and above 640px height it scrolls in a box of its own that starts at the current step
+  (its guidance row, then the block), and the conversation keeps at least 200px (300px from 800px height). "대화 설정 · 이용권" is one closed row, help
+  request, result approval, own goal and step guidance are one row each; the lesson tip stays above the message box. In a narrow
+  or low window the panel scrolls as a whole, and an own message brings the newest answer into sight. A rehearsal is the same,
+  with its band as one row.
+- A class without a lesson (`data-class-chat="rows"`; also 24px before) has nothing to fold: help request and result approval
+  are one row each, so help opens with one press, and "대화 설정 · 이용권" is one closed row. The conversation keeps at least
+  220px, and an opened row scrolls in itself (`test/class-seats-without-fold-browser.smoke.mjs`).
 - At 1280x800 at least 240px of the transcript (not counting what the composer covers) and the whole composer are on screen,
   also with a notice line above the chat (150px then). On a lower window the shell scrolls.
 - A notice line above the chat (something missing on the computer, the offer to report a problem) takes its height from the
@@ -10467,8 +10476,8 @@ automation seat, and not a lesson with a work block, a step's `ui`: that block i
 - The learner's own goal, opened above the composer, scrolls in its own box (at most 18% of the window,
   from 700px width; narrower, its status buttons stay directly visible).
 
-Works with or without `ux.coach_layout: 'compact'`. Code: `ChatPanel.tsx` `classChat`, `chatDetails.css` (closing block).
-Test: `test/class-chat-visible-layout.smoke.mjs`.
+Works with or without `ux.coach_layout: 'compact'`. Code: `ChatPanel.tsx` `classSeat`, `chatDetails.css` (closing block).
+Tests: `test/class-chat-visible-layout.smoke.mjs`, `test/class-seats-without-fold-browser.smoke.mjs`.
 
 ## Clearing the chat says what stays (REQ-STUDIO-CLEAR-CHAT-WORDS)
 

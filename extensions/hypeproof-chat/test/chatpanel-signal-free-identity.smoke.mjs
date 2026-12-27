@@ -20,7 +20,9 @@ process.env.TZ = "UTC";
 // Re-recorded for REQ-STUDIO-CLASS-CHAT-VISIBLE: useId values shift again; with ids normalized the render is byte-identical.
 // Re-recorded for SX-03 (#5216): the lesson header lost the button 나의 변화 기록, the only change against main 4d46a2092.
 // Re-recorded for the removed instructor view (#5155): useId values shift; with ids normalized the render is byte-identical.
-const EXPECTED = "572c21f7b7d24dfba0cbb5225e770e8f7526fec3e946570f1f8df03211942a44";
+// Re-recorded for REQ-STUDIO-CLASS-CHAT-VISIBLE (2026-12-27): a step with a work block gets data-class-chat="work", the box around its
+// rail (hps-class-work) and the closed "대화 설정" row, the only changes against main 270b5415f (the same screen as ChatPanel/kids in orchestrator-panel).
+const EXPECTED = "664eda03767dc5acbe8e2c24012aad223323e66908013b751ad34102f77550b5";
 
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const webviewDir = new URL("../webview-ui/", import.meta.url);

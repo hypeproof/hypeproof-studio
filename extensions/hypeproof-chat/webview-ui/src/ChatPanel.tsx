@@ -392,7 +392,14 @@ function useSmallPanel(beforeChange: () => void): boolean {
   }, []);
   return small;
 }
-function ConversationSupport({ compact, rehearsal, children }: { compact: boolean; rehearsal: boolean; children: ReactNode }) {
+function ConversationSupport({ compact, work, stepId, rehearsal, children }: { compact: boolean; /** The rail holds the learner's work block: open, in its own scrolling box. */ work: boolean; stepId: string | null; rehearsal: boolean; children: ReactNode }) {
+  // The box starts at the current step: its guidance row, then the block. What stands above (the goal) is a scroll away.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const step = work ? box.current?.querySelector(".hp-step-work")?.previousElementSibling : null;
+    if (step && box.current) box.current.scrollTop += step.getBoundingClientRect().top - box.current.getBoundingClientRect().top;
+  }, [work, stepId]);
+  if (work) return <div ref={box} className="hps-class-work">{children}</div>;
   return compact ? <details className="hps-conversation-support"><summary>{rehearsal ? "수업 안내 · 도움 · 리허설 결과 보내기" : "수업 안내 · 도움"}</summary>{children}</details> : <>{children}</>;
 }
 
@@ -1165,7 +1172,8 @@ export function ChatPanel(props: Props) {
   const automationCompact = config?.profile?.automations?.enabled === true;
   // REQ-STUDIO-CLASS-CHAT-VISIBLE — a learner's class seat with a lesson: the lesson rail and the conversation settings
   // fold to one row each, so the conversation keeps the screen. A rehearsal seat folds too: the instructor tries what the learner will see. A
-  // lesson with a work block (a step's `ui`) keeps the open rail: that block is the learner's work, not guidance. Once this
+  // lesson with a work block (a step's `ui`) keeps the open rail in a scrolling box of its own: that block is the learner's work, not
+  // guidance. A class without a lesson has nothing to fold: help and approval stay one press away, as one row each. Once this
   // panel has shown such a block it stays open for that course, whatever version follows: folding would re-mount the rail and
   // lose which cards are open.
   const railLesson = config?.profile?.lesson;
@@ -1173,7 +1181,10 @@ export function ChatPanel(props: Props) {
   const workBlocks = useRef<{ lesson: string | null; seen: boolean }>({ lesson: null, seen: false });
   if (railLessonId && workBlocks.current.lesson !== railLessonId) workBlocks.current = { lesson: railLessonId, seen: false };
   if (railLesson?.content.steps.some(s => stepMaterial(railLesson, s.id))) workBlocks.current.seen = true;
-  const classChat = !personalWorkspace && !automationCompact && !!railLesson && !workBlocks.current.seen;
+  const classWithoutLesson = !!config?.profile && !railLesson && (config.activity?.kind === "classroom" || config.profile.activity_kind === "classroom" || !!config.profile.invite_track);
+  const classSeat: "folded" | "work" | "rows" | null = personalWorkspace || automationCompact ? null
+    : railLesson ? (workBlocks.current.seen ? "work" : "folded") : classWithoutLesson ? "rows" : null;
+  const classChat = classSeat !== null;
   // Beside an open page, or in a low window, the tip would take the conversation's room: it moves into the folded guidance with all its buttons.
   // Moving it re-mounts it, so a button of the tip that holds the focus gets it back (in the fold, which then opens).
   const tipFocus = useRef<number>(-1);
@@ -1181,7 +1192,7 @@ export function ChatPanel(props: Props) {
     const row = document.activeElement?.closest(TIP_ROW);
     tipFocus.current = row ? [...row.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement) : -1;
   });
-  const tipFolded = smallPanel && classChat;
+  const tipFolded = smallPanel && classSeat === "folded";
   const stickyEdges = useStickyEdges();
   useLayoutEffect(() => {
     const index = tipFocus.current;
@@ -2196,7 +2207,7 @@ export function ChatPanel(props: Props) {
       className={`hps-shell${automationCompact ? " hps-shell-automation" : ""}${dragActive ? " hps-shell-drag" : ""}${props.questionPanel ? " hps-shell-question" : ""}${config?.rehearsalSeat ? " hps-shell-rehearsal" : ""}`}
       data-chat-detail={personalWorkspace ? 'personal' : undefined}
       data-coach-layout={compactLayout ? 'compact' : undefined}
-      data-class-chat={classChat ? '' : undefined}
+      data-class-chat={classSeat === "folded" ? "" : classSeat ?? undefined}
       data-text-size={normalizeTextSize(config?.textSize) === 'base' ? undefined : normalizeTextSize(config?.textSize)}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -2366,7 +2377,7 @@ export function ChatPanel(props: Props) {
       {updateBanner}
 
       {classChat && instructorInbox}
-      <ConversationSupport compact={automationCompact || classChat} rehearsal={config?.rehearsalSeat === true}>
+      <ConversationSupport compact={automationCompact || classSeat === "folded"} work={classSeat === "work"} stepId={currentStepId} rehearsal={config?.rehearsalSeat === true}>
         {tipFolded && lessonTipRow}
       {/* AE-01 (#554) — "내 목표": the learner's own goal and completion criteria, in the rail right under region A.
           Region A keeps drawing the lesson's own criteria from the design file; this block never touches them.

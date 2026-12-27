@@ -284,7 +284,7 @@ t("compact: a malformed block stays prose and the static chips stay", async () =
 t("flag absent: the footer keeps the visible managed-model reason and the 이용권 · 사용량 panel", () => {
   const footer = footerOf(renderToStaticMarkup(<ChatPanel {...(PROPS as never)} messages={CONVERSATION as never} config={managed()} instructor={false} />));
   ok(footer.includes('<small id=') && footer.includes('class="hps-managed-reason"') && !footer.includes("hps-managed-reason hps-sr-only"), "reason drawn as before");
-  ok(footer.includes('<details class="hps-access"'), "usage panel in the footer");
+  ok(footer.includes('<details class="hps-conversation-settings">') && footer.includes('<section class="hps-access hps-access-embedded"'), "usage panel in the footer, in the closed settings row of a class seat");
 });
 // A class seat whose ledger is confirmed: the header chip (AccessHeader) is drawn and says what is left.
 const CONFIRMED = { status: "ready", selected: "f1", view: { configured: true, required: false, as_of: "2026-11-12T00:00:00Z", choices: [
@@ -319,7 +319,7 @@ t("flag absent: the automation seat keeps the panel and the \"대화 설정 · �
 t("compact: a usage panel the learner must act on (이용권 not chosen yet) stays in the footer", () => {
   const required = { status: "ready", selected: null, view: { configured: true, required: true, choices: [], as_of: "2026-11-12T00:00:00Z" } };
   const footer = footerOf(renderToStaticMarkup(<ChatPanel {...(PROPS as never)} messages={CONVERSATION as never} config={managed("compact", required)} instructor={false} />));
-  ok(footer.includes('<details class="hps-access"'), "still drawn, as the funding choice blocks sending");
+  ok(footer.includes('<details class="hps-conversation-settings" open="">') && footer.includes('<section class="hps-access hps-access-embedded"'), "still drawn, and the settings row is open, as the funding choice blocks sending");
 });
 t("compact: a stopped turn makes no chips and keeps its (possibly cut-off) last line in the bubble", async () => {
   const cut = `설명\n${H}\n→ 제목을 더 크`;
