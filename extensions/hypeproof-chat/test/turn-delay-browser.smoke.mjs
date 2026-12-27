@@ -110,13 +110,16 @@ try {
     const label = `lesson/${dark ? 'dark' : 'light'}/${width}`, step = '.hp-mission .hp-cta-primary', retry = '.hps-error-banner .hps-error-banner-retry';
     const lime = () => browser.evaluate(`[...document.querySelectorAll('.hps-shell *')].filter(e=>getComputedStyle(e).backgroundColor==='rgb(181, 242, 15)'&&e.getClientRects().length).map(e=>e.matches(${JSON.stringify(step)})?'step':e.matches(${JSON.stringify(retry)})?'retry':e.className||e.tagName)`);
     const only = async (want, when) => { let l; for (const end = Date.now() + 3000; ;) { l = await lime(); if (l.join() === want || Date.now() > end) break; await wait(40); } assert.deepEqual(l, [want], `${label}: one Lime button ${when}`); };
-    const place = () => browser.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(step)}),r=e.getBoundingClientRect();return [e.textContent,r.left,r.top,r.width,r.height].join()})()`);
+    const place = () => browser.evaluate(`[...document.querySelectorAll('.hp-mission, .hp-mission *')].map(e=>{const r=e.getBoundingClientRect();return [e.tagName,e.textContent.slice(0,20),e.getAttribute('aria-current'),r.left,r.top,r.width,r.height].join()}).join(' | ')`);
+    const look = (sel) => browser.evaluate(`(()=>{const c=getComputedStyle(document.querySelector(${JSON.stringify(sel)}));return {ring:c.boxShadow,weight:+c.fontWeight}})()`);
     await open(LESSON, width, height, dark, LIME); await only('step', 'while the turn runs'); const at = await place();
     await host({ type: 'streamError', streamId: 's1', error: TURN_DELAY_END_TEXT, activityUnavailable: { cause: 'outage', audience: 'classroom' }, retry: true, retryAfterSeconds: 40 });
     assert.ok(await until(`document.querySelector(${JSON.stringify(retry)})?.disabled`), `${label}: locked`); await only('step', 'while 다시 보내기 is locked');
     await browser.evaluate('void(window.skip+=41000)'); await only('retry', 'when 다시 보내기 can be pressed');
     for (const sel of [retry, step]) { const c = await colours(sel); assert.ok(contrast(c) >= 4.5, `${label}: ${sel} is readable ${c}`); }
-    assert.equal(await place(), at, `${label}: the step button keeps its name, place and size`);
+    assert.equal(await place(), at, `${label}: the lesson header does not move by a pixel`);
+    const now = await look(step), next = await look('.hp-mission-action:not(.hp-mission-action-now) button');
+    assert.ok(/inset/.test(now.ring) && next.ring === 'none' && now.weight > next.weight, `${label}: the current step stands out from the next ${JSON.stringify([now, next])}`);
     for (const word of ['문제 보내기', '닫기']) assert.ok(await browser.evaluate(`[...document.querySelectorAll('.hps-error-banner button')].some(e=>e.textContent.includes('${word}'))`), `${label}: ${word}`);
     await inView(retry, `${label}: button`); await shot(`lesson-${dark ? 'dark' : 'light'}-${width}-90s`);
     await browser.evaluate(`[...document.querySelectorAll('.hps-error-banner button')].find(e=>e.textContent.includes('닫기')).click()`);
@@ -127,6 +130,7 @@ try {
   await open(SEATS.class, 304, 740, true);
   await host({ type: 'turnDelay', streamId: 's1', state: 'waiting' }); await host({ type: 'streamStopped', streamId: 's1' }); await wait(700);
   await inView('[data-testid=stop-resend]', 'stop notice button'); await shot('class-dark-304-stopped');
+  assert.match(await browser.evaluate(`document.querySelector('.hps-stop-notice').textContent`), /^답변을 멈췄어요\. 다시 보내거나 새로 적어 주세요\.다시 보내기$/);
   // A reader who scrolled up is not pulled down by the hint.
   await open(SEATS.class, 1280, 800, false);
   await browser.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 300, y: 300, deltaX: 0, deltaY: -600 }); await wait(500);

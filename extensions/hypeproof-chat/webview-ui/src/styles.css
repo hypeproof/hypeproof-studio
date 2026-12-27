@@ -1836,7 +1836,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 .hps-shell:has(.hp-mission .hp-cta-primary) .hps-edit-actions .hps-edit-save:active:not(:disabled) { background: var(--hp-bg-control-pressed); }
 /* REQ-STUDIO-TRIAL-BUSY — a failed turn has one thing to do. While its 다시 보내기 can be pressed, that
    button is the one Lime button of the screen (SX-04) and region A's Primary is drawn quiet: same place,
-   same name, Lime again when the notice goes. A locked button (the Service named a time) stays outlined. */
+   same name, Lime again when the notice goes. An inner ring and its weight keep it apart from the steps after it. A locked button (the Service named a time) stays outlined. */
 .hps-shell:has(.hp-mission .hp-cta-primary):has(.hps-error-banner .hps-error-banner-retry:enabled) .hps-error-banner .hps-error-banner-retry:enabled {
   color: var(--hp-text-inverse-default); background: var(--hp-bg-accent-default); border-color: var(--hp-border-accent-default);
 }
@@ -1844,6 +1844,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 .hps-shell:has(.hp-mission .hp-cta-primary):has(.hps-error-banner .hps-error-banner-retry:enabled) .hps-error-banner .hps-error-banner-retry:enabled:active { background-image: linear-gradient(var(--hp-bg-layer-pressed), var(--hp-bg-layer-pressed)); }
 .hps-shell:has(.hp-mission .hp-cta-primary):has(.hps-error-banner .hps-error-banner-retry:enabled) .hp-mission .hp-cta-primary {
   color: var(--hp-text-primary-default); background: transparent; border-color: var(--hp-border-control-default);
+  box-shadow: inset 0 0 0 var(--ds-c-focus-width) currentColor;
 }
 .hps-shell:has(.hp-mission .hp-cta-primary):has(.hps-error-banner .hps-error-banner-retry:enabled) .hp-mission .hp-cta-primary:hover:not(:disabled) { background: var(--hp-bg-control-hover); }
 .hps-shell:has(.hp-mission .hp-cta-primary):has(.hps-error-banner .hps-error-banner-retry:enabled) .hp-mission .hp-cta-primary:active:not(:disabled) { background: var(--hp-bg-control-pressed); }

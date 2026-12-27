@@ -192,6 +192,9 @@ import {
   type RunnerFace,
 } from "./runner";
 
+/** #5316 — the stop notice when 다시 보내기 stands beside it. */
+const STOP_RESEND_NOTICE = "답변을 멈췄어요. 다시 보내거나 새로 적어 주세요.";
+
 /** One disclosure per answer, shared by page artifacts and the host's change review. */
 function TurnResult({ turnId, card, review, focus, compact, previewPath }: {
   turnId: string;
@@ -2721,7 +2724,7 @@ export function ChatPanel(props: Props) {
         {props.stopNotice && (
           <div className="hps-stop-notice">
             <span className="hps-stop-notice-icon"><ChatIcon kind="stop" size={16} /></span>
-            {props.stopNotice}
+            {props.stopResend ? STOP_RESEND_NOTICE : props.stopNotice}
             {props.stopResend && <button type="button" className="hps-error-banner-retry" data-testid="stop-resend" onClick={resendLast}>다시 보내기</button>}
           </div>
         )}
