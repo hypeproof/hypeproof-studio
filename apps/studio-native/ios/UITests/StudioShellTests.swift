@@ -1200,6 +1200,31 @@ final class StudioJourneyTests: XCTestCase {
         enabled(questions); questions.tap()
         XCTAssertTrue(app.navigationBars["도착한 질문"].waitForExistence(timeout: 10))
     }
+    // TC-1069
+    @MainActor func testQuizTaskChangeRequestShowsStatusWordsUnreachableReasonAndThreeObservationLines() throws {
+        let app = launch("quiz-change-offline")
+        let signIn = app.buttons["linkDesktop"]
+        enabled(signIn); signIn.tap()
+        let entry = app.buttons["quizTaskEntry"]
+        enabled(entry); entry.tap()
+        XCTAssertTrue(app.navigationBars["퀴즈 과제"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["quizRequestStatus"].exists)
+        let button = app.buttons["quizChangeRequestButton"]
+        enabled(button); button.tap()
+        // The fake host rejects with the reason offline: the screen says so and keeps v1 on Q1.
+        let status = app.staticTexts["quizRequestStatus"]
+        let failed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == '실패: offline'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [failed], timeout: 10), .completed, "The rejection reason must be shown.")
+        XCTAssertEqual(app.staticTexts["quizRequestTrail"].label, "저장됨 → 확인 중 → 실패: offline")
+        XCTAssertEqual(app.staticTexts["quizUnreachableReason"].label, "도달 불가 이유: offline")
+        XCTAssertEqual(app.staticTexts["quizObservationSource"].label, "소스: 통과")
+        XCTAssertEqual(app.staticTexts["quizObservationIntegration"].label, "로컬 Service-host 통합: 관찰 없음")
+        XCTAssertEqual(app.staticTexts["quizObservationInstalledHost"].label, "설치 호스트/모바일: 관찰 없음")
+        XCTAssertEqual(app.staticTexts["quizTaskID"].label, "Q1")
+        XCTAssertEqual(app.staticTexts["quizShownVersion"].label, "v1")
+        app.buttons["quizTaskClose"].tap()
+        enabled(app.buttons["accountQuestionsEntry"])
+    }
     // TC-0790
     @MainActor func testQuestionOpenInAnotherConversationOpensTheSheetFromThisOne() throws {
         let app = launch("inline-question")
