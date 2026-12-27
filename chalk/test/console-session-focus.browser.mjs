@@ -96,6 +96,7 @@ window.fetch = async (url, opts = {}) => {
   if (path === '/workshop/boa-tokens') return json({ targets: [] });
   if (path.endsWith('/roster/append')) return json({ ok: true });
   if (path === '/admin/tokens/issue') return json({ token: 'synthetic-result-' + JSON.parse(opts.body).u });
+  if (path.endsWith('/lab-tokens') && window.__labTokens === 'nonjson') return new Response('<html>ok</html>', { status: 200 });
   const cohort = decodeURIComponent(path.split('/')[3] || '');
   if (path.endsWith('/state')) {
     if (window.__holdReads) await new Promise(resolve => { window.__pending[cohort] = resolve; });
@@ -655,7 +656,92 @@ async function test_disconnect_retires_earlier_load_whatever_the_status_read_doe
   }
 }
 
+const panelState = "document.querySelector('[data-chalk-connect]').dataset.state";
+const panelButtons = "[...document.querySelectorAll('[data-chalk-connect] button')].map(b => b.textContent)";
+
+// TC-0315
+async function test_tc_0315_disconnected_status_redraws_connection_panel() {
+  const b = await setup();
+  try {
+    assert.equal(await b.evaluate(panelState), 'connected');
+    assert.ok((await b.evaluate(panelButtons)).includes('연결 해제'));
+    await b.evaluate("window.__connectMode = 'disconnected'; 0");
+    await enter(b, "document.querySelector('#load')");
+    await until(b, `${panelState} === 'disconnected'`);
+    const buttons = await b.evaluate(panelButtons);
+    assert.ok(buttons.includes('Lab 로그인으로 연결'));
+    assert.equal(buttons.includes('연결 해제'), false);
+    assert.match(await b.evaluate("document.querySelector('#tokenBanner').textContent"), /Lab 로그인으로 연결/);
+  } finally { await b.close(); }
+}
+
+// TC-0316
+async function test_tc_0316_expired_status_guides_reconnect_in_error_and_panel() {
+  const b = await setup();
+  try {
+    await armOpen(b, { connect: { body: { connected: false, expired: true, configured: true } } });
+    await assertError(b, /만료.*다시 연결/);
+    await until(b, `${panelState} === 'expired'`);
+    assert.ok((await b.evaluate(panelButtons)).includes('다시 연결'));
+    assert.equal((await b.evaluate(panelButtons)).includes('연결 해제'), false);
+    await assertError(b, /만료.*다시 연결/);
+  } finally { await b.close(); }
+}
+
+// TC-0317
+async function test_tc_0317_late_non_target_state_still_renders_after_deadline() {
+  const b = await setup();
+  try {
+    await holdReads(b);
+    await armOpen(b, { state: { hold: true, drop: true } });
+    await until(b, '!!window.__held.state && !!window.__pending["' + cohorts[0] + '"]');
+    await b.evaluate('window.__tick(200); window.__held.state(); 0');
+    await assertError(b, /네트워크|담당 수업 불러오기/);
+    await b.evaluate('window.__tick(800); 0');
+    await b.evaluate('window.__tick(500); 0');
+    await release(b, cohorts[0], '.track');
+    await b.send('Runtime.evaluate', { expression: 'window.__drain()', awaitPromise: true });
+    assert.equal(await b.evaluate(`${card(cohorts[0])}.querySelectorAll('.track').length`), 2);
+    await assertError(b, /네트워크|담당 수업 불러오기/);
+  } finally { await b.close(); }
+}
+
+// TC-0318
+async function test_tc_0318_never_answering_non_target_shows_reload_guidance() {
+  const b = await setup();
+  try {
+    await holdReads(b);
+    await armOpen(b, {});
+    await until(b, 'Object.keys(window.__pending).length === 2');
+    await release(b, target, '.track');
+    await b.evaluate('window.__tick(999); 0');
+    assert.match(await b.evaluate(`${card(cohorts[0])}.textContent`), /불러오는 중/);
+    await b.evaluate('window.__tick(101); 0');
+    const text = await b.evaluate(`${card(cohorts[0])}.textContent`);
+    assert.doesNotMatch(text, /불러오는 중/);
+    assert.match(text, /담당 수업 불러오기.*다시/);
+    assert.equal(await b.evaluate(`document.activeElement === ${button('close')}`), true);
+  } finally { await b.close(); }
+}
+
+// TC-0319
+async function test_tc_0319_lab_tokens_non_json_200_shows_network_message_and_keeps_input() {
+  const b = await setup();
+  try {
+    await b.evaluate(`document.querySelector('#mu-${target}').value = 'a1,b2'; document.querySelector('#ri-${target}-text').value = ${JSON.stringify(CSV)}; window.__labTokens = 'nonjson'; 0`);
+    await enter(b, `document.querySelector('[data-lab-tokens="${target}"] [data-load-lab-tokens]')`);
+    await until(b, `/네트워크나 서버 문제/.test(document.querySelector('[data-lab-tokens="${target}"] [data-lab-token-results]').textContent)`);
+    assert.equal(await b.evaluate(`document.querySelector('#mu-${target}').value`), 'a1,b2');
+    assert.equal(await b.evaluate(`document.querySelector('#ri-${target}-text').value`), CSV);
+  } finally { await b.close(); }
+}
+
 for (const test of [
+  test_tc_0315_disconnected_status_redraws_connection_panel,
+  test_tc_0316_expired_status_guides_reconnect_in_error_and_panel,
+  test_tc_0317_late_non_target_state_still_renders_after_deadline,
+  test_tc_0318_never_answering_non_target_shows_reload_guidance,
+  test_tc_0319_lab_tokens_non_json_200_shows_network_message_and_keeps_input,
   test_tc_0261_expired_connection_focuses_initiating_cohort,
   test_expired_cookie_focuses_initiating_cohort,
   test_tc_0262_disconnected_status_variants_clear_work_and_focus,
