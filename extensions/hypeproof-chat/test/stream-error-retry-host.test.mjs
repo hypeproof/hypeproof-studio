@@ -55,6 +55,17 @@ test('test_tc_0494_host_sends_529_timeout_and_stalled_as_retry_true_and_account_
     const named = transport(f, status); named.retryAfterSeconds = 30;
     assert.equal((await fail(f, named)).retryAfterSeconds, 30, "the Service's own wait reaches the screen");
   }
+  // In a class the AI provider's own 429 reads the same; a limit of the Service (it has a code) and other seats do not.
+  const classroom = {activity_kind: 'classroom'};
+  const limited = (code) => { const e = transport(f, 429, code); e.evidence.type = 'rate_limit_error'; return e; };
+  for (const err of [new f.internals.TurnDelayError(429), limited()]) {
+    const shown = await fail(f, err, classroom);
+    assert.deepEqual([shown.retry, shown.error, shown.activityUnavailable.cause], [true, TURN_DELAY_END_TEXT, 'outage']);
+  }
+  for (const [err, profile] of [[limited('model_usage_limit'), classroom], [limited('trial_busy'), {activity_kind: 'trial'}], [limited(), {activity_kind: 'trial'}]]) {
+    const shown = await fail(f, err, profile);
+    assert.equal(shown.retry, false); assert.notEqual(shown.error, TURN_DELAY_END_TEXT);
+  }
   assert.equal((await fail(f, transport(f, 500))).retry, false, 'a 500 is a fault, not a "not now"');
   const blocked = transport(f, 403, 'cohort_paused'); blocked.retryAfterSeconds = 30;
   assert.equal('retryAfterSeconds' in (await fail(f, blocked)), false, 'no countdown without the button');

@@ -5,8 +5,25 @@
 // The clock never ends a request the Service has taken: a refusal comes back quickly, so a request that has been
 // out for TURN_DELAY_QUIET_MS without one counts as taken, and the stall watchdog covers it from there.
 
-/** HTTP answers that mean "not now", whatever the cause. 429 is not one: it can be a limit that waiting does not lift. */
+/**
+ * HTTP answers that mean "not now", whatever the cause. 429 is not one: it can be a limit that waiting does not lift,
+ * or another request of the same trial. In a class seat it is one too (`classRateLimit`).
+ */
 export const TURN_DELAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504, 529]);
+/**
+ * Is a 429 on this seat the AI provider's own rate limit, met when a whole class sends at once? The SDK's `api_retry`
+ * event looks the same for every 429, so the seat has to say it. The Service (hypeproof-service 45e958c6) answers 429
+ * on /v1/messages in three cases: `trial_busy` and the trial limits, only on a seat it serves as "trial";
+ * `budget_admission_denied`, only on a seat with an allowance (a chosen one, or a class that requires one); and the
+ * provider's own 429, passed on. A class seat without an allowance can only get the last.
+ */
+export function classRateLimit(seat: { activityKind?: string | null; allowance: boolean }): boolean {
+  return seat.activityKind === "classroom" && !seat.allowance;
+}
+/** The provider's 429 as the Service passes it on over the proxy path. The Service's own limits carry a `code` as well. */
+export function isProviderRateLimit(e: { status?: number; type?: string; code?: string }): boolean {
+  return e.status === 429 && e.type === "rate_limit_error" && e.code === undefined;
+}
 /** The refusals have lasted this long before the learner reads about them. */
 export const TURN_DELAY_SHOW_MS = 5_000;
 /** The turn stops trying after this long. */
@@ -23,6 +40,8 @@ export const TURN_DELAY_END_TEXT =
 export type TurnDelayState = "refused" | "waiting" | "clear";
 
 export interface TurnDelayPolicy {
+  /** `classRateLimit`: a 429 counts as a refusal like the others. */
+  rateLimit?: boolean;
   onState?: (state: TurnDelayState) => void;
   showMs?: number;
   maxMs?: number;
@@ -53,6 +72,10 @@ export class TurnDelayClock {
   private tell(state: TurnDelayState): void {
     // A screen that cannot be told must not end the turn.
     try { this.policy.onState?.(state); } catch { /* the turn goes on */ }
+  }
+  /** Does this answer mean "not now" on this seat? */
+  counts(status: number | undefined): status is number {
+    return status !== undefined && (TURN_DELAY_STATUSES.has(status) || (status === 429 && this.policy.rateLimit === true));
   }
   /** A refusal; the CLI sends the next request after `delayMs`. */
   refused(status: number, delayMs: unknown, now: number): void {

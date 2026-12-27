@@ -62,7 +62,7 @@ import { destructiveStaysInFolder } from "./shellFolderScope.ts";
 import { readOutward } from "./shellOutward.ts";
 import { denialFor, denialToolText, toolFeatureName, type DenialCause, type DenialSource } from "./denialSource.ts";
 import { masDistribution } from "./distribution.ts";
-import { TURN_DELAY_STATUSES, TurnDelayClock, type TurnDelayPolicy } from "./turnDelay.ts";
+import { TurnDelayClock, TurnDelayError, type TurnDelayPolicy } from "./turnDelay.ts";
 
 /**
  * The only permission mode a coach session runs in. It must be passed
@@ -1649,7 +1649,7 @@ export const SDK_CLI_STREAM_IDLE_MS = 300_000;
 // turn posts one non-blocking notice, and the turn ends with its own Korean
 // line after SDK_BUSY_MAX_RETRIES busy retries or SDK_BUSY_MAX_WAIT_MS of busy
 // waiting, whichever comes first. 502, 503, 504 and 529 belong to turnDelay.ts,
-// in every seat. A first-byte-timeout retry (0.3.299 `no_response`,
+// in every seat, and so does a class seat's 429 (classRateLimit). A first-byte-timeout retry (0.3.299 `no_response`,
 // `error_status: null`) and a 500 are neither: they do not notify or count,
 // and the stall watchdog still covers them.
 
@@ -2218,7 +2218,7 @@ export interface SdkStreamHandlers {
    * before. Attach it with sdkBusyPolicyFor (orchestrator seats only).
    */
   busy?: SdkBusyPolicy;
-  /** #5316 — 502, 503, 504 and 529 in any seat: tells the screen and ends the turn after 90 s. Absent: silent retries, as for a 500. */
+  /** #5316 — 502, 503, 504 and 529 in any seat, and a 429 with `rateLimit`: tells the screen and ends the turn after 90 s. Absent: silent retries, as for a 500. */
   delay?: TurnDelayPolicy;
   /**
    * Email-automation turns: an unmanaged 429 or CLI API failure ends the turn at once instead of
@@ -2377,6 +2377,9 @@ export async function consumeSdkStream(
   let cliError: string | undefined;
   /** The refusal as the real SDK throws it, so passSpentNotice / bindingRefusalCode / the spool read the same. */
   const cliRefusal = (text: string, status: number | undefined): Error => {
+    // The CLI gave up by itself on a class seat's 429 (it does at once when the provider names a long wait). A sentence
+    // from the Service means a limit of its own and is shown as it is.
+    if (status === 429 && h.delay?.rateLimit && !sdkServiceSentence(text)) return new TurnDelayError(status);
     const err = new Error(`Claude Code returned an error result: ${text}`);
     if (status !== undefined) {
       Object.defineProperty(err, "status", { value: status, enumerable: false });
@@ -2407,7 +2410,7 @@ export async function consumeSdkStream(
   let busyStatus: number | undefined;
   /** The notice is once per turn, across episodes. */
   let busyNoticed = false;
-  /** #5316 — 502, 503, 504 and 529: the line above the message box and the 90 s end (turnDelay.ts). */
+  /** #5316 — the refusals that mean "not now": the line above the message box and the 90 s end (turnDelay.ts). */
   const delay = h.delay ? new TurnDelayClock(h.delay) : undefined;
   const busyAbort = (): Error => {
     // Nobody awaits an in-flight next() after this throw, and abortQuery() rejects it.
@@ -2487,7 +2490,7 @@ export async function consumeSdkStream(
       const msg = (step.value ?? {}) as Record<string, unknown>;
       if (isSdkRetryEvent(msg)) {
         lastRetryStatus = typeof msg.error_status === "number" ? msg.error_status : undefined;
-        if (delay && lastRetryStatus !== undefined && TURN_DELAY_STATUSES.has(lastRetryStatus)) delay.refused(lastRetryStatus, msg.retry_delay_ms, Date.now());
+        if (delay?.counts(lastRetryStatus)) delay.refused(lastRetryStatus, msg.retry_delay_ms, Date.now());
         // A2 — a busy retry: one notice per turn, and the episode's count and clock.
         if (busy && lastRetryStatus !== undefined && SDK_BUSY_STATUSES.has(lastRetryStatus)) {
           busyRetries += 1;

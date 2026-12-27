@@ -1,4 +1,5 @@
-// REQ-STUDIO-TRIAL-BUSY (#5316) — the Service answers 502, 503, 504 or 529 and the CLI retries by itself. In the
+// REQ-STUDIO-TRIAL-BUSY (#5316) — the Service answers 502, 503, 504 or 529 (in a class also 429, the AI provider's own
+// limit) and the CLI retries by itself. In the
 // class seat, the children's seat and the trial seat alike:
 // - refusals that have lasted 5 s: the screen is told once; a shorter one is never shown;
 // - refusals for 90 s: the turn ends with TurnDelayError, in words that are true for every status;
@@ -131,7 +132,28 @@ for (const status of STATUSES) {
   assert.equal(r.err, undefined, "an answer that has begun is not cut"); assert.equal(r.aborted, 0);
   assert.equal(atSecond, "clear", "the line leaves with the first partial text, not with the finished message");
 }
-// 500 and a missing answer are not "not now"; 429 keeps its own rule.
+// A class seat's 429 is the AI provider's own limit: same line, same end. A sentence of the Service is a limit of its own.
+{
+  const delay = (states) => ({ ...FAST, rateLimit: true, onState: (s) => states.push(s) });
+  const cliLine = (text) => ({ type: "assistant", error: "rate_limit", message: { model: "<synthetic>", content: [{ type: "text", text }] } });
+  const failed = { type: "result", subtype: "success", is_error: true };
+  let states = [];
+  const r = await read(refusedFor(429, 5_000), { delay: delay(states) });
+  assert.ok(r.err instanceof D.TurnDelayError); assert.equal(r.err.status, 429); assert.equal(r.aborted, 1); assert.deepEqual(states, ["refused", "waiting"]);
+  states = [];
+  const back = await read(refusedFor(429, 200, [answer, { type: "result" }]), { delay: delay(states) });
+  assert.equal(back.err, undefined); assert.deepEqual(states, ["refused", "waiting", "clear"]); assert.deepEqual(back.deltas, ["여기 있어요"]);
+  // The CLI stops at once when the provider names a long wait: no retry event, only its own line.
+  const atOnce = (text, rateLimit) => read((async function* () { yield cliLine(text); yield failed; })(), { delay: { ...FAST, rateLimit } });
+  const long = await atOnce("API Error: Request rejected (429) · upstream error (status 429)", true);
+  assert.ok(long.err instanceof D.TurnDelayError, "the CLI's own end reads the same"); assert.deepEqual(long.deltas, []);
+  const own = await atOnce("API Error: Request rejected (429) · 사용 가능한 예산 또는 동시 실행 한도에 도달했거나 설정이 변경되었습니다.", true);
+  assert.equal(own.err instanceof D.TurnDelayError, false, "the Service's own limit keeps its sentence"); assert.equal(own.err.status, 429);
+  assert.equal((await atOnce("API Error: Request rejected (429) · upstream error (status 429)", false)).err instanceof D.TurnDelayError, false, "other seats: as before");
+}
+assert.equal(D.classRateLimit({ activityKind: "classroom", allowance: false }), true);
+for (const seat of [{ activityKind: "classroom", allowance: true }, { activityKind: "trial", allowance: false }, { activityKind: "personal", allowance: false }, { allowance: false }]) assert.equal(D.classRateLimit(seat), false, JSON.stringify(seat));
+// 500 and a missing answer are not "not now"; without `rateLimit` a 429 keeps its own rule.
 {
   const r = await read((async function* () { yield retry(500, 1); yield retry(null, 1); yield retry(429, 1); await sleep(120); yield answer; yield { type: "result" }; })());
   assert.equal(r.err, undefined); assert.deepEqual(r.states, []);
@@ -152,9 +174,10 @@ const SEATS = {
   children: { profile_id: "kids-class-s1", activity_kind: "classroom", audience: "child", game: { template_tier: "website" }, sdk_tools: { read: true, write: true } },
   trial: { profile_id: "studio-native-trial", activity_kind: "trial", game: { template_tier: "website" }, sdk_tools: { read: true, write: true }, orchestrator: { enabled: false, reason: "orchestrator_off" } },
 };
-for (const [seat, profile] of Object.entries(SEATS)) for (const status of [502, 503, 529]) {
+/** One turn whose first six requests are refused with `status`. */
+async function turn(profile, status, over = {}) {
   let queries = 0;
-  const states = [], notices = [], deltas = [];
+  const states = [], notices = [], deltas = []; let err;
   const sdk = {
     createSdkMcpServer: (o) => ({ name: o.name, tools: o.tools ?? [] }), tool: (name) => ({ name }),
     query() { queries++; return (async function* () {
@@ -168,13 +191,27 @@ for (const [seat, profile] of Object.entries(SEATS)) for (const status of [502, 
     gatewayUrl: "https://api.example.invalid/v1", token: "t", model: "claude-sonnet-5-5", turnId: "turn_delay", profile, systemPrompt: "", history: [], userText: "꽃 가게 페이지",
     signal: new AbortController().signal, cwd: path.join(scratch, "ws"), stallTimeoutMs: 0, binaryResolution: { available: true, source: "setting", path: "/opt/claude", reasons: [] }, sdk,
     onDelta: (d) => deltas.push(d), onCitations: () => {}, onAssetScore: () => {}, requestApproval: async () => ({ approved: true, actor: "policy" }),
-    onNotice: (n) => notices.push(n), onDelay: (s) => states.push(s),
-  });
+    onNotice: (n) => notices.push(n), onDelay: (s) => states.push(s), ...over,
+  }).catch((e) => { err = e; });
+  return { states, notices, deltas, queries, err };
+}
+for (const [seat, profile] of Object.entries(SEATS)) for (const status of seat === "trial" ? [502, 503, 529] : [429, 502, 503, 529]) {
+  const { states, notices, deltas, queries, err } = await turn(profile, status);
+  assert.equal(err, undefined);
   assert.deepEqual(states, ["refused", "clear"], `${seat} ${status}: the host hears of it`);
   assert.deepEqual(notices, [], `${seat} ${status}: no second line in the conversation`);
   assert.deepEqual(deltas, ["여기 있어요"], `${seat} ${status}: the answer arrives`); assert.equal(queries, 1, `${seat} ${status}: one turn`);
 }
-console.log("✓ seats: class, children and trial read the same for 502, 503 and 529");
+// A 429 that can be the seat's own limit keeps today's rule: the trial seat's notice and third-refusal end, a class with an allowance waits in silence.
+{
+  const trial = await turn(SEATS.trial, 429);
+  assert.deepEqual(trial.states, []); assert.equal(trial.notices.length, 1); assert.equal(trial.err?.name, "SdkBusyAbortError");
+  for (const over of [{ fundingSource: "contract_1" }, { allowanceRequired: true }]) {
+    const paid = await turn(SEATS.class, 429, over);
+    assert.deepEqual([paid.states, paid.notices, paid.err], [[], [], undefined], JSON.stringify(over));
+  }
+}
+console.log("✓ seats: class, children and trial read the same for 502, 503 and 529; a 429 only in a class without an allowance");
 
 assert.equal(namedRetrySeconds("30", 0), 30);
 assert.equal(namedRetrySeconds("Thu, 01 Jan 1970 00:01:00 GMT", 0), 60);
