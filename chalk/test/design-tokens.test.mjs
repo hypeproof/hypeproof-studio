@@ -132,6 +132,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       'test/class-cost.browser.mjs',
       'test/manage-materials-list.browser.mjs',
       'test/forced-colors.browser.mjs',
+      'test/budgets-focus.browser.mjs',
     ];
     const laterSuffix = laterFiles.map(file => ' && node --experimental-strip-types ' + file).join('');
     function verifyRegistration(candidate) {
