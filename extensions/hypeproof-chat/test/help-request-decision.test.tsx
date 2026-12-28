@@ -3,6 +3,7 @@
 //   W1  공유 철회 asks inside the card first; 취소 sends nothing, 확인 sends exactly one helpWithdraw for that share.
 //   D1  the decision form is drawn only where the Service offers it and the feedback may still be answered (controls both ways).
 //   D2  결정 남기기 shows what leaves and to whom before anything is posted; 취소 posts nothing; 확인하고 보내기 posts once.
+//   C1  a children's class: two sentences, no code, consent, field or button, no request; the same view in an adult seat is unchanged.
 //   A1  누가 열람했는지 확인 asks the host; the record is drawn for its own share only, and an empty one says so.
 
 import { click, mountPoint } from "./fixtures/mini-dom.mjs";
@@ -42,6 +43,25 @@ function mount(v: never) {
   const post = (m: Record<string, unknown>) => { if (m.type !== "helpRequest" && m.type !== "helpDraft") posts.push(m); };
   return { host, posts, render: (next: never = v) => act(async () => { root.render(<HelpRequest view={next} post={post} />); }), done: () => act(async () => { root.unmount(); }) };
 }
+
+t("C1 a children's class: raise your hand, whatever the host read; an adult seat keeps its card", async () => {
+  const SENTENCE = "여기에서는 선생님께 글을 보낼 수 없어요. 막히면 손을 들고 선생님이나 가까이 있는 어른을 불러 주세요.";
+  const views = { "not connected": view([], { draft_key: null, availability: { state: "unavailable", reason: "not_paired" }, refresh: { state: "never", at: null } }), refused: view([], { availability: { state: "unavailable", reason: "sharing_unavailable" } }), unknown: view([], { availability: { state: "unknown" } }), ready: view([card()]) };
+  for (const [name, v] of Object.entries(views)) {
+    const draw = (child: boolean) => renderToStaticMarkup(<HelpRequest view={v} post={() => {}} child={child} />), html = draw(true), text = html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+    ok(text === `|강사에게 도움 요청|${SENTENCE}|`, `${name}: a child reads the title and the sentence only: ${text}`);
+    ok(!/<(textarea|input|select|button)|코드|연결|동의/.test(html), `${name}: no field, button, code or consent`);
+    const adult = draw(false); ok(!adult.includes(SENTENCE) && adult === renderToStaticMarkup(<HelpRequest view={v} post={() => {}} />), `${name}: an adult seat does not get it`);
+  }
+  ok(renderToStaticMarkup(<HelpRequest view={views["not connected"]} post={() => {}} />).includes("‘수업 연결’ 코드로 연결하면"), "control: an adult who is not connected is still told about the code");
+  for (const child of [true, false]) {
+    const host = mountPoint() as unknown as El, root = createRoot(host as never), asked: unknown[] = [];
+    await act(async () => { root.render(<HelpRequest view={views["not connected"]} post={(m) => { asked.push(m); }} child={child} />); });
+    const d = host.findAll((e) => e.localName === "details")[0]; await act(async () => { (d as unknown as { open: boolean }).open = true; d.dispatchEvent({ type: "toggle", bubbles: false, cancelable: false, preventDefault() {}, stopPropagation() {} }); });
+    ok(child ? asked.length === 0 : asked.length > 0, `opened ${child ? "by a child: asks nothing" : "by an adult: reads again"}: ${JSON.stringify(asked)}`);
+    await act(async () => { root.unmount(); });
+  }
+});
 
 t("W1 공유 철회: asked inside the card first; 취소 sends nothing, 확인 sends one helpWithdraw for that share", async () => {
   const m = mount(view([card()], noForm)); await m.render();
