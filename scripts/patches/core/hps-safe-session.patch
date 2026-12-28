@@ -1,6 +1,6 @@
 Studio persist:hp-safe hardened integrated-browser session for minor cohorts (REQ-N11, ported from vscodium fork branch feat/306-hp-safe-session, #306).
 Off unless hypeproof.browser.hardenedSessionEnabled is true (default false until a real-device check); then a minor seat the chat extension marks
-with hypeproof.browser.safeSession gets a deny-all session (permissions, downloads, popups, devtools, external-browser exits) confined to hypeproof.browser.safeAllowlist, for every tab (CDP and pre-flip tabs too). For a minor or safe seat the chat extension's lock in its globalState decides; settings can only tighten. Studio #4209: on a minor seat (lock or setting, with or without the hardened session) every browser session cancels a ws/wss upgrade from a loopback page to a host neither loopback nor on the allowlist.
+with hypeproof.browser.safeSession gets a deny-all session (permissions, downloads, popups, devtools, external-browser exits) confined to hypeproof.browser.safeAllowlist, for every tab (CDP and pre-flip tabs too). For a minor or safe seat the chat extension's lock in its globalState decides; settings can only tighten. Studio #4209: on a minor seat (lock or setting, with or without the hardened session) every browser session cancels a ws/wss upgrade from a loopback page to a host neither loopback nor on the allowlist. Electron does not show that hook the sockets of shared and service workers, so loopback responses also carry the rule as a connect-src policy (sockets only).
 
 diff --git a/src/vs/platform/browserView/common/browserView.ts b/src/vs/platform/browserView/common/browserView.ts
 index ca9ad6d..cd59726 100644
@@ -64,7 +64,7 @@ index ca9ad6d..cd59726 100644
  	/**
  	 * Destroy a browser view instance
 diff --git a/src/vs/platform/browserView/electron-main/browserSession.ts b/src/vs/platform/browserView/electron-main/browserSession.ts
-index dc23d2e..870b36f 100644
+index dc23d2e..0a32e61 100644
 --- a/src/vs/platform/browserView/electron-main/browserSession.ts
 +++ b/src/vs/platform/browserView/electron-main/browserSession.ts
 @@ -7,7 +7,7 @@ import { session } from 'electron';
@@ -153,7 +153,7 @@ index dc23d2e..870b36f 100644
  		this._trust = new BrowserSessionTrust(this);
  		this.configure();
  		BrowserSession.knownSessions.add(electronSession);
-@@ -222,18 +262,58 @@ export class BrowserSession {
+@@ -222,11 +262,39 @@ export class BrowserSession {
  	 * Apply the permission policy and preload scripts to the session.
  	 */
  	private configure(): void {
@@ -162,7 +162,6 @@ index dc23d2e..870b36f 100644
 -		});
 -		this.electronSession.setPermissionCheckHandler((_webContents, permission, _origin) => {
 -			return allowedPermissions.has(permission);
--		});
 +		if (this.sessionKind === 'safe') {
 +			// HypeProof #306 — deny every permission (camera/mic/geolocation/
 +			// notifications/clipboard/…) and cancel any download. Popup, devtools
@@ -191,9 +190,15 @@ index dc23d2e..870b36f 100644
 +				callback({ cancel: hpsOutboundBlockedRequest(details, BrowserSession.hpOutbound) });
 +			});
 +		}
++		// Studio (#4209): Electron does not show `onBeforeRequest` the WebSocket of a shared or service worker,
++		// so the same rule also travels with this machine's own responses, and the worker's own policy holds it.
++		this.electronSession.webRequest.onHeadersReceived((details, callback) => {
++			const responseHeaders = hpsOutboundHeaders(details, BrowserSession.hpOutbound);
++			callback(responseHeaders ? { responseHeaders } : {});
+ 		});
  		this.electronSession.registerPreloadScript({
  			type: 'frame',
- 			filePath: FileAccess.asFileUri('vs/platform/browserView/electron-browser/preload-browserView.js').fsPath
+@@ -234,6 +302,24 @@ export class BrowserSession {
  		});
  	}
  
@@ -218,7 +223,7 @@ index dc23d2e..870b36f 100644
  	/**
  	 * Clear all session data including trust state and all browsing data.
  	 */
-@@ -244,3 +324,156 @@ export class BrowserSession {
+@@ -244,3 +330,218 @@ export class BrowserSession {
  
  	// #endregion
  }
@@ -374,6 +379,68 @@ index dc23d2e..870b36f 100644
 +		topUrl = '';
 +	}
 +	return hpsOutboundBlocked(details.resourceType, topUrl, details.url, policy);
++}
++
++/**
++ * Studio (#4209) — the outbound rule as a `connect-src` policy. It limits WebSockets only: `http:`, `https:`,
++ * `data:` and `blob:` stay open, so fetch, XHR and beacons are as before. A list entry with a scheme gives its
++ * origin and path prefix, a bare host gives that host and its subdomains on every port, and a malformed entry
++ * gives nothing ({@link hpsSafeUrlAllowed} has the same grammar).
++ */
++export function hpsOutboundCsp(policy: IBrowserOutboundPolicy): string {
++	const sources = ['\'self\'', 'http:', 'https:', 'data:', 'blob:'];
++	for (const host of ['localhost', '*.localhost', '127.0.0.1', '0.0.0.0']) {
++		sources.push(`ws://${host}:*`, `wss://${host}:*`);
++	}
++	for (const raw of policy.allowlist) {
++		const entry = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
++		if (entry.includes('://')) {
++			let allowed: URL;
++			try {
++				allowed = new URL(entry);
++			} catch {
++				continue;
++			}
++			if ((allowed.protocol !== 'http:' && allowed.protocol !== 'https:') || !/^[a-z0-9.-]+$/.test(allowed.hostname)) {
++				continue;
++			}
++			const origin = `${allowed.protocol === 'https:' ? 'wss:' : 'ws:'}//${allowed.host}`;
++			// `;` and `,` end a policy, so they are written as escapes.
++			const path = allowed.pathname.replace(/;/g, '%3B').replace(/,/g, '%2C');
++			sources.push(...(path === '/' ? [origin] : path.endsWith('/') ? [`${origin}${path}`] : [`${origin}${path}`, `${origin}${path}/`]));
++			continue;
++		}
++		const bare = entry.replace(/^\*?\./, '');
++		if (/^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(bare)) {
++			sources.push(`ws://${bare}:*`, `wss://${bare}:*`, `ws://*.${bare}:*`, `wss://*.${bare}:*`);
++		}
++	}
++	return `connect-src ${sources.join(' ')}`;
++}
++
++/**
++ * Studio (#4209) — on a minor seat, the response headers of a loopback answer with {@link hpsOutboundCsp} added
++ * as one more policy (policies only narrow each other, so the page's own stays in force). A worker made from a
++ * file takes the policy of its own response; one made from a blob or data URL takes the policy of the page that
++ * made it. `undefined` leaves the response as it is: an adult seat, or an answer from another site.
++ */
++export function hpsOutboundHeaders(details: { url: string; responseHeaders?: Record<string, string[]> }, policy: IBrowserOutboundPolicy | undefined): Record<string, string[]> | undefined {
++	if (!policy) {
++		return undefined;
++	}
++	let url: URL;
++	try {
++		url = new URL(details.url);
++	} catch {
++		return undefined;
++	}
++	if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !hpsLoopbackHost(url.hostname)) {
++		return undefined;
++	}
++	const headers: Record<string, string[]> = { ...details.responseHeaders };
++	const name = Object.keys(headers).find(key => key.toLowerCase() === 'content-security-policy') ?? 'Content-Security-Policy';
++	headers[name] = [...(headers[name] ?? []), hpsOutboundCsp(policy)];
++	return headers;
 +}
 diff --git a/src/vs/platform/browserView/electron-main/browserView.ts b/src/vs/platform/browserView/electron-main/browserView.ts
 index 23d840d..94c99bf 100644

@@ -82,7 +82,7 @@ try {
   assert.ok(fn.startsWith("export function hpsSafeUrlAllowed(url: string, allowlist: readonly string[]): boolean {"));
   const modFile = path.join(tmp, "matcher.ts");
   fs.writeFileSync(modFile, fn);
-  const { hpsSafeUrlAllowed, hpsOutboundBlocked, hpsOutboundBlockedRequest, hpsLoopbackHost } = await import(pathToFileURL(modFile).href);
+  const { hpsSafeUrlAllowed, hpsOutboundBlocked, hpsOutboundBlockedRequest, hpsLoopbackHost, hpsOutboundCsp, hpsOutboundHeaders } = await import(pathToFileURL(modFile).href);
   const list = ["example.org", "*.school.example", ".kids.example", "https://docs.example.net/guide", "https://hypeproof-ai.xyz/live/x/gallery", " HTTPS://Upper.Example/ ", "", "https://", "exa mple.org", "/example.org", 42];
   const URLS = [
     // admitted
@@ -136,6 +136,24 @@ try {
   assert.equal(hpsOutboundBlockedRequest({ resourceType: "webSocket", url: "wss://collect.example/", frame: null, webContents: { getURL: () => AI } }, pol), true, "webContents fallback");
   assert.equal(hpsOutboundBlockedRequest({ resourceType: "webSocket", url: "wss://collect.example/", frame: { top: { url: "https://news.example/" } } }, pol), false, "a non-loopback top");
   assert.equal(hpsOutboundBlockedRequest({ resourceType: "webSocket", url: "wss://collect.example/", webContents: { getURL: () => { throw new Error("gone"); } } }, pol), false, "no readable top");
+
+  // 4c. #4209: the same rule as a policy on this machine's own responses, for the workers whose sockets Electron does not
+  // show onBeforeRequest. safe-session-workers-browser.smoke.mjs runs it in a real browser.
+  assert.match(session, /webRequest\.onHeadersReceived\(\(details, callback\) => \{\n\t\t\tconst responseHeaders = hpsOutboundHeaders\(details, BrowserSession\.hpOutbound\);/, "every browser session adds the policy");
+  // Electron keeps one listener per session: VS Code 1.116 registers this event only on the default session and on the page
+  // reader's own partition, never on a browser session, and this file registers it once.
+  assert.equal(session.match(/onHeadersReceived\(/g).length, 1, "one listener for a browser session");
+  assert.doesNotMatch(session, /defaultSession/, "a browser session is never the default session");
+  const csp = hpsOutboundCsp({ allowlist: [...pol.allowlist, "http://old.example:8080/", "https://semi.example/a;b,c", "", "https://", "exa mple.org", "x;script-src", 42] }).split(" ");
+  assert.equal(csp[0], "connect-src");
+  for (const s of ["http:", "https:", "ws://localhost:*", "ws://127.0.0.1:*", "wss://hypeproof-ai.xyz/live/x/gallery", "wss://hypeproof-ai.xyz/live/x/gallery/", "wss://lesson.example:*", "wss://*.lesson.example:*", "ws://old.example:8080", "wss://semi.example/a%3Bb%2Cc"])
+    assert.ok(csp.includes(s), `policy source: ${s}`);
+  assert.doesNotMatch(csp.join(" "), /[;,]|mple\.org|script-src|wss:\/\/ |wss:( |$)|ws:( |$)/, "a malformed entry adds nothing and no socket scheme is open as a whole");
+  const page = { url: AI, responseHeaders: { "content-security-policy": ["img-src 'self'"], "x-a": ["1"] } };
+  assert.deepEqual(hpsOutboundHeaders(page, pol), { "content-security-policy": ["img-src 'self'", hpsOutboundCsp(pol)], "x-a": ["1"] }, "added next to the page's own policy");
+  assert.equal(page.responseHeaders["content-security-policy"].length, 1, "the given headers are not changed");
+  assert.equal(hpsOutboundHeaders(page, undefined), undefined, "adult seat (no policy): unchanged");
+  assert.equal(hpsOutboundHeaders({ url: "https://news.example/", responseHeaders: {} }, pol), undefined, "another site's answer: unchanged");
 
   // 5. Staging.
   const fake = path.join(tmp, "studio");
