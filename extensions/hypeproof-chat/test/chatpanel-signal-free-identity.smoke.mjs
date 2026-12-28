@@ -22,7 +22,9 @@ process.env.TZ = "UTC";
 // Re-recorded for the removed instructor view (#5155): useId values shift; with ids normalized the render is byte-identical.
 // Re-recorded for REQ-STUDIO-CLASS-CHAT-VISIBLE (2026-12-27): a step with a work block gets data-class-chat="work", the box around its
 // rail (hps-class-work) and the closed "대화 설정" row, the only changes against main 270b5415f (the same screen as ChatPanel/kids in orchestrator-panel).
-const EXPECTED = "664eda03767dc5acbe8e2c24012aad223323e66908013b751ad34102f77550b5";
+// Re-recorded for one press per step (#5335): the list of step names carries data-one-press and each of its items data-name. With exactly
+// those two attributes removed the render gives the digest from before (the same screen as ChatPanel/kids in orchestrator-panel).
+const EXPECTED = "edee56162de04700ca30b3aa2f2a3679037f617aa19f1cdc5bfc5b0e8d7cc461";
 
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const webviewDir = new URL("../webview-ui/", import.meta.url);
