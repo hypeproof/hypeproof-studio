@@ -138,6 +138,8 @@ export const PAID_PASS_EXPIRED_FRIENDLY =
   "이용권 기간이 끝났어요. 만든 파일과 대화는 그대로 있어요.";
 export const PROFILE_UNKNOWN_COHORT_FRIENDLY =
   "참여 코드에 연결된 수업을 찾을 수 없습니다. 코드 발급 담당자에게 수업 정보를 확인해 주세요.";
+/** #5295 — GET /v1/profile 409 `lesson_unavailable`, in the web learner page's words (chalk/src/ui/learn.html). */
+export const PROFILE_LESSON_UNAVAILABLE_FRIENDLY = "지정한 강의 버전을 열 수 없습니다. 강사에게 확인하세요.";
 export const PROFILE_SERVER_FRIENDLY =
   "서버가 응답하지 않습니다. 잠시 후 다시 시도하고, 문제가 계속되면 운영 담당자에게 문의해 주세요.";
 export const PROFILE_NETWORK_FRIENDLY =
@@ -233,6 +235,9 @@ export function classifyProfileFailure(status: number, bodyText: string, now?: n
   if (status === 400) {
     return { ...base, reason: "unknown_cohort", friendly: PROFILE_UNKNOWN_COHORT_FRIENDLY };
   }
+  // #5295 — the code names a lesson version the Service cannot open. Retrying does not help and the server is up, so it
+  // says what the web learner page said. The reason stays `server`: the code is kept and the next read asks again.
+  if (status === 409 && code === "lesson_unavailable") return { ...base, reason: "server", friendly: PROFILE_LESSON_UNAVAILABLE_FRIENDLY };
   return { ...base, reason: "server", friendly: PROFILE_SERVER_FRIENDLY };
 }
 
