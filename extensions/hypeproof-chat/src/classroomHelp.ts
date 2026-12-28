@@ -36,13 +36,23 @@ export interface HelpEnvelope {
   truncated: string[];
 }
 export interface HelpStore { drafts: Record<string, HelpDraft>; envelopes: Record<string, HelpEnvelope> }
-export interface ShareRecord { id: string; session_id: string; status: string; revision: number; recipient_id: string; created_at: number; expires_at: number; content: Record<string, string>; feedback: string; next_action: string }
-export interface HelpCard { id: string; status: string; label: string; revision: number; recipient_id: string; created_at: number; expires_at: number; content: Array<{ field: string; label: string; text: string }>; feedback: string; next_action: string; can_confirm: boolean }
+/** #1013 — the learner's own answer to a person's feedback, as the Service shows it on the share. */
+export interface LearnerDecision { decision: string; reason: string; created_at?: number; answers_current_feedback: boolean }
+/** `response` is present (null or an answer) only where the Service runs the feedback loop; absent means not offered. */
+export interface ShareRecord { id: string; session_id: string; status: string; revision: number; recipient_id: string; created_at: number; expires_at: number; content: Record<string, string>; feedback: string; next_action: string; response?: LearnerDecision | null }
+export interface HelpCard {
+  id: string; status: string; label: string; revision: number; recipient_id: string; created_at: number; expires_at: number; content: Array<{ field: string; label: string; text: string }>; feedback: string; next_action: string; can_confirm: boolean;
+  /** #5294 — the learner's decision on the feedback: offered by the Service, the answer already left, and whether a new one may be written. */
+  decision_offered: boolean; decision: LearnerDecision | null; can_decide: boolean;
+}
+/** #5294 — "누가 열람했는지 확인" for one share, drawn only for the learner-in-connection who asked. */
+export interface HelpAudit { id: string; entries: Array<{ actor_id: string; action: string; at: number }> }
 export interface HelpTurn { id: string; text: string; at: number }
 export interface HelpView {
   generation: number; draft_key: string | null; availability: Availability; seat: string | null;
   draft: HelpDraft; turns: HelpTurn[]; envelope: HelpEnvelope | null;
   current: HelpCard[]; history: HelpCard[]; refresh: { state: "ok" | "failed" | "never"; at: number | null }; note: string | null;
+  audit?: HelpAudit | null;
 }
 
 export const draftKey = (b: Pick<HelpBinding, "c" | "p" | "u" | "run">) => [b.c, b.p, b.u, b.run].join("|");
@@ -142,8 +152,53 @@ export function classifyPost(status: number, reason?: string): "stored" | "unkno
 
 export function cardOf(s: ShareRecord): HelpCard {
   const content = Object.keys(FIELD_LABEL).filter((k) => typeof s.content?.[k] === "string" && s.content[k].trim()).map((k) => ({ field: k, label: FIELD_LABEL[k], text: s.content[k] }));
-  return { id: s.id, status: s.status, label: STATUS_LABEL[s.status] ?? "상태 확인 불가", revision: s.revision, recipient_id: s.recipient_id, created_at: s.created_at, expires_at: s.expires_at, content, feedback: s.status === "answered" || s.status === "resolved" ? s.feedback : "", next_action: s.status === "answered" || s.status === "resolved" ? s.next_action : "", can_confirm: s.status === "answered" };
+  const offered = !!s && typeof s === "object" && "response" in s, decision = offered ? decisionOf(s.response) : null;
+  return {
+    id: s.id, status: s.status, label: STATUS_LABEL[s.status] ?? "상태 확인 불가", revision: s.revision, recipient_id: s.recipient_id, created_at: s.created_at, expires_at: s.expires_at, content, feedback: s.status === "answered" || s.status === "resolved" ? s.feedback : "", next_action: s.status === "answered" || s.status === "resolved" ? s.next_action : "", can_confirm: s.status === "answered",
+    decision_offered: offered, decision, can_decide: offered && canDecide(s) && !(decision?.answers_current_feedback),
+  };
 }
+
+// #5294 — the web sharing page's "피드백에 대한 내 결정" (#1013 AE-43), with its words. The Service accepts an answer only to a
+// person's feedback that is answered or resolved with text, once per feedback text; a decision on the previous text is shown as such.
+export const DECISIONS: Record<string, string> = { revise: "고치기", keep: "그대로 두기", hold: "보류" };
+export const DECISION_REASON_MAX = 2000;
+export const canDecide = (s: Pick<ShareRecord, "status" | "feedback">) => (s.status === "answered" || s.status === "resolved") && typeof s.feedback === "string" && s.feedback.trim() !== "";
+function decisionOf(r: unknown): LearnerDecision | null {
+  const x = r as Partial<LearnerDecision> | null | undefined;
+  if (!x || typeof x !== "object" || typeof x.decision !== "string" || typeof x.reason !== "string") return null;
+  return { decision: x.decision, reason: x.reason, ...(typeof x.created_at === "number" ? { created_at: x.created_at } : {}), answers_current_feedback: x.answers_current_feedback === true };
+}
+/** The body of POST shares/:id/response, or null when the learner has not picked a decision and written a reason. */
+export function decisionBody(raw: { revision?: unknown; decision?: unknown; reason?: unknown }): { expected_revision: number; decision: string; reason: string } | null {
+  if (!Number.isInteger(raw.revision) || typeof raw.decision !== "string" || !Object.prototype.hasOwnProperty.call(DECISIONS, raw.decision)) return null;
+  if (typeof raw.reason !== "string" || !raw.reason.trim() || raw.reason.length > DECISION_REASON_MAX) return null;
+  return { expected_revision: raw.revision as number, decision: raw.decision, reason: raw.reason };
+}
+/** The web page's refusal words, by the Service's reason, then by status. */
+export const DECISION_REASON_TEXT: Record<string, string> = {
+  no_human_feedback: "강사가 아직 답변을 마치지 않았습니다. 답변이 완료되면 결정을 남길 수 있습니다.",
+  already_answered: "이 피드백에는 이미 결정을 남겼습니다.",
+  invalid_reason: "이유를 2,000자 안에서 적어 주세요.",
+  invalid_decision: "고치기·그대로 두기·보류 중 하나를 고르세요.",
+  feedback_loop_unavailable: "이 서버에서는 아직 피드백에 대한 결정을 남길 수 없습니다.",
+};
+/** A failed call on the web sharing page, in its words: the Service's reason first, then the status (0 = never reached it). */
+export function shareFailureText(status: number, reason?: string): string {
+  if (reason && Object.prototype.hasOwnProperty.call(DECISION_REASON_TEXT, reason)) return DECISION_REASON_TEXT[reason];
+  return status === 0 ? "서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요." : status === 401 ? "토큰을 확인하세요." : status === 403 ? "현재 수업 또는 프로필에서 공유할 수 없습니다." : status === 409 ? "기록이 변경됐습니다. 새로고침 후 확인하세요." : "요청에 실패했습니다. 잠시 후 다시 시도해 주세요.";
+}
+export function decisionOutcome(status: number, reason?: string): { saved: boolean; text: string } {
+  if (status === 200 || status === 201) return { saved: true, text: "결정을 남겼습니다. 강사에게 보입니다." };
+  return { saved: false, text: shareFailureText(status, reason) + " 입력 내용은 유지됩니다." };
+}
+/** GET shares/:id/audit, as the learner reads it. null = the answer cannot be read (shown as a failure, never as "no views"). */
+export function auditOf(status: number, json: unknown): HelpAudit["entries"] | null {
+  const list = status === 200 ? (json as { audit?: unknown } | null)?.audit : undefined;
+  if (!Array.isArray(list)) return null;
+  return list.filter((a) => a && typeof a.actor_id === "string" && typeof a.at === "number").map((a) => ({ actor_id: a.actor_id, action: typeof a.action === "string" ? a.action : "", at: a.at }));
+}
+
 /** Current class vs. earlier classes, by the class each share was stored under — never by when it was read. */
 export function splitShares(all: ShareRecord[], run: string): { current: HelpCard[]; history: HelpCard[] } {
   return { current: all.filter((s) => s.session_id === run).map(cardOf), history: all.filter((s) => s.session_id !== run).map(cardOf) };
