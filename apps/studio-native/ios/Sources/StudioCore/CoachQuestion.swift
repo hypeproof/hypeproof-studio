@@ -40,7 +40,8 @@ public enum CoachQuestion {
 
     private static func isSymbol(_ character: Character) -> Bool {
         character.unicodeScalars.allSatisfy {
-            [.otherSymbol, .modifierSymbol].contains($0.properties.generalCategory) || $0.value == 0xFE0F || $0.value == 0x200D
+            // Skin tones are named one by one: the category they belong to also holds the backtick.
+            $0.properties.generalCategory == .otherSymbol || (0x1F3FB...0x1F3FF).contains($0.value) || $0.value == 0xFE0F || $0.value == 0x200D
         }
     }
 }

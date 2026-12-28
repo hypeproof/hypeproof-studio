@@ -51,7 +51,8 @@ final class StudioText {
     }
 
     private static boolean symbol(int c){
-        int type=Character.getType(c);return type==Character.OTHER_SYMBOL||type==Character.MODIFIER_SYMBOL||c==0xFE0F||c==0x200D;
+        // Skin tones are named one by one: the type they belong to also holds the backtick.
+        return Character.getType(c)==Character.OTHER_SYMBOL||(c>=0x1F3FB&&c<=0x1F3FF)||c==0xFE0F||c==0x200D;
     }
 
     /** Korean breaks between words, not inside them. */

@@ -122,7 +122,7 @@ public final class QuestionActivity extends Activity {
     }
     @Override protected void onStart(){super.onStart();visible=true;handler.removeCallbacks(poll);pollDueAt=SystemClock.uptimeMillis();handler.post(poll);}
     @Override protected void onResume(){super.onResume();foreground=true;if(model!=null)model.resumeLogin();if(voice!=null)voice.resumePermission();StudioMessagingService.attach(pushListener);resumePush();consumePush(getIntent());}
-    @Override protected void onPause(){foreground=false;if(model!=null)model.suspendQueuedSend();if(voice!=null&&voice.session.phase()!=VoiceSession.Phase.PERMISSION)stopVoice();super.onPause();}
+    @Override protected void onPause(){foreground=false;if(model!=null){model.suspendQueuedSend();model.withdrawPress();}if(voice!=null&&voice.session.phase()!=VoiceSession.Phase.PERMISSION)stopVoice();super.onPause();}
     @Override protected void onStop(){visible=false;StudioMessagingService.detach(pushListener);handler.removeCallbacks(poll);pollDueAt=0;stopVoice();if(teamDialog!=null)teamDialog.dismiss();if(experienceDialog!=null)experienceDialog.dismiss();if(tendenciesDialog!=null)tendenciesDialog.dismiss();if(memoryDialog!=null)memoryDialog.dismiss();super.onStop();}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(model!=null){out.putString("draftAccount",model.account());out.putString("draft",model.draft);out.putBoolean("deletionOpen",model.deletionOpen());Bundle drafts=new Bundle();for(var entry:model.unsavedDrafts.entrySet())drafts.putString(entry.getKey(),entry.getValue());out.putBundle("unsavedDrafts",drafts);}}
     @Override protected void onDestroy(){if(push!=null)push.invalidate();pushWorker.shutdown();reportWorker.shutdown();if(experience!=null)experience.invalidate();if(tendencies!=null)tendencies.invalidate();if(memory!=null)memory.invalidate();experienceWorker.shutdown();if(team!=null)team.invalidate();if(model!=null)model.close();if(voice!=null)voice.close();handler.removeCallbacks(poll);worker.shutdown();deadlines.shutdown();super.onDestroy();}
@@ -214,10 +214,10 @@ public final class QuestionActivity extends Activity {
     /** The conversation is read every few seconds. A press in such a read is not lost: it acts right after it. */
     private boolean canPress(){return !model.readOnly&&(!model.busy||model.refreshing);}
     private void regenerate(String reply){
-        stopVoice();withAIConsent(()->press(c->{
+        stopVoice();withAIConsent(()->model.pressWhileHere(c->{
             if(!reply.equals(lastMessage()))say("대화가 바뀌었어요. 마지막 답변을 확인한 뒤 다시 눌러 주세요.");
             else if(model.regenerate())timeline.showLatest();
-        }));
+        },this::say));
     }
     private String lastMessage(){
         try{JSONArray shown=model.state==null?new JSONArray():model.state.visibleMessages();return shown.length()==0?"":shown.getJSONObject(shown.length()-1).getString("id");}
@@ -263,7 +263,7 @@ public final class QuestionActivity extends Activity {
         boolean waiting=s!=null&&!model.stoppingResponse&&(s.status().equals("pending")||s.status().equals("running")||(s.status().equals("local")&&model.canStopResponse()));
         String words=shownStatus(!model.deletion.isEmpty()?model.deletion:!visibleError.isEmpty()?visibleError:model.signing?"브라우저에서 로그인을 완료해 주세요.":model.stoppingResponse?"답변 중지를 확인하고 있어요. 보낸 글은 남아 있어요.":waiting&&(model.busy||model.notice.equals(ReflectionModel.CHECKED))?ConversationStatus.WAITING:model.busy?"대화를 확인하고 있어요.":model.notice,!model.deletion.isEmpty()||!visibleError.isEmpty(),waiting);
         // The same words are not set again: TalkBack would read the line at every redraw.
-        if(!words.contentEquals(status.getText()))status.setText(words);status.setTextColor(muted);status.setVisibility(status.length()==0||(composer.hasFocus()&&visibleError.isEmpty()&&(!model.busy||model.refreshing))?View.GONE:View.VISIBLE);
+        if(!words.contentEquals(status.getText()))status.setText(words);status.setTextColor(muted);status.setVisibility(status.length()==0||(composer.hasFocus()&&visibleError.isEmpty()&&(!model.busy||model.refreshing)&&!waiting)?View.GONE:View.VISIBLE);
         actions.removeAllViews();
         if(s==null){
             if(model.brokenCredentials)actions.addView(button(StudioButtons.Rank.SECONDARY,"로그인 복구",()->new AlertDialog.Builder(this).setTitle("로그인 복구").setMessage("읽지 못한 로그인 정보는 이 기기에 보존하고 다시 로그인해요. 대화 파일은 그대로 남아요.").setNegativeButton("취소",null).setPositiveButton("보존 후 다시 로그인",(d,w)->{try{storage.preserveBrokenCredentials();model.brokenCredentials=false;model.error="";update();}catch(Exception e){model.error="연결 정보를 보존하지 못했어요.";update();}}).show()));

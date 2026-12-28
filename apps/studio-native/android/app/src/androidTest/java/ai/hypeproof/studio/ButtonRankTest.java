@@ -87,15 +87,38 @@ public class ButtonRankTest {
     }
     @Test public void theArrivalOfAnAnswerIsSaidOnce()throws Exception{
         open("running");await("waiting is shown",a->line(a).equals(ConversationStatus.WAITING));
-        status="completed";await("the arrival is said",a->line(a).equals(ReflectionModel.CHECKED));await("and goes by itself",a->line(a).isEmpty());
+        List<String> said=Collections.synchronizedList(new ArrayList<>());
+        app.onActivity(a->((android.widget.TextView)UiSync.field(a,"status")).addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int i,int c,int f){}public void onTextChanged(CharSequence s,int i,int b,int c){}
+            public void afterTextChanged(android.text.Editable e){said.add(e.toString());}
+        }));
+        status="completed";await("the arrival is said",a->line(a).equals(ReflectionModel.CHECKED));
+        // A read of the app's own falls into the four seconds.
+        app.onActivity(a->((ReflectionModel)UiSync.field(a,"model")).refresh());
+        await("and goes by itself",a->line(a).isEmpty());assertEquals(List.of(ReflectionModel.CHECKED,""),said);
     }
-    /** No size limit for the line that carries every error: at least the 13 sp it always had. */
+    @Test public void waitingIsShownWhileThePersonWrites()throws Exception{
+        open("running");await("waiting is shown",a->line(a).equals(ConversationStatus.WAITING));
+        app.onActivity(a->((View)UiSync.field(a,"composer")).requestFocus());
+        await("also with the message box in use",a->((View)UiSync.field(a,"composer")).hasFocus()&&line(a).equals(ConversationStatus.WAITING));
+    }
+    /** No size limit for the line that carries every error: at double text size it is at least the 13 sp it always had. */
     @Test public void anErrorGrowsWithTheTextSize()throws Exception{
-        open("completed");check("conversation","다시 답하기",1);
-        app.onActivity(a->{
-            float least=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,13,a.getResources().getDisplayMetrics());
-            assertTrue(((android.widget.TextView)UiSync.field(a,"status")).getTextSize()>=least);
-        });
+        String before=setting("get system font_scale");
+        try{
+            setting("put system font_scale 2.0");open("completed");
+            await("double text size",a->a.getResources().getConfiguration().fontScale==2f&&UiSync.field(a,"status")!=null);
+            app.onActivity(a->{
+                float least=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,13,a.getResources().getDisplayMetrics());
+                assertTrue(least>21*a.getResources().getDisplayMetrics().density);
+                assertTrue(((android.widget.TextView)UiSync.field(a,"status")).getTextSize()>=least);
+            });
+        }finally{setting("put system font_scale "+(before.equals("null")||before.isEmpty()?"1.0":before));}
+    }
+    private static String setting(String words)throws Exception{
+        try(java.io.InputStream in=new android.os.ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand("settings "+words))){
+            java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();byte[] part=new byte[256];for(int n;(n=in.read(part))>0;)out.write(part,0,n);return out.toString("UTF-8").trim();
+        }
     }
     @Test public void aButtonThatIsOffLooksOff(){
         android.view.ContextThemeWrapper themed=new android.view.ContextThemeWrapper(context,android.R.style.Theme_Material_Light);

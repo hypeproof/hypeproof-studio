@@ -16,7 +16,7 @@ public class ConversationStatusTest {
     @Test public void theRegularReadSaysNothing(){assertEquals("",read(10));assertEquals("",checked(20));assertEquals(0,line.until);}
     @Test public void aReadThePersonAskedForIsSaid(){line.asked();assertEquals(READS,read(10));saidForFourSeconds(20);}
     @Test public void aRegularReadDoesNotMakeItStayLonger(){
-        line.asked();assertEquals(CHECKED,checked(100));assertEquals("",read(2000));assertEquals(CHECKED,checked(2100));assertEquals("",checked(4100));
+        line.asked();assertEquals(CHECKED,checked(100));assertEquals("and does not interrupt it",CHECKED,read(2000));assertEquals(CHECKED,checked(2100));assertEquals("",checked(4100));
     }
     @Test public void aProblemStaysAndItsEndIsSaid(){
         for(long now:new long[]{10,9000})assertEquals("연결을 확인하지 못했어요.",line.shown("연결을 확인하지 못했어요.",true,false,false,now));
