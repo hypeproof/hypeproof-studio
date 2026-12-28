@@ -101,7 +101,7 @@ import { errorBannerPresentation } from "./errorBannerPresentation";
 import {NativeObservationPanel} from './NativeObservationPanel';
 import { MissionHeader } from './MissionHeader';
 import { useStickyEdges } from "./stickyEdges";
-import { recordShownBy, recordViewKey, stepViewOnPick, stepViewOnState, taskFlowSeat, type StepViewSettled } from './missionHeaderLogic';
+import { oneStepPress, recordShownBy, recordViewKey, stepViewOnPick, stepViewOnState, taskFlowSeat, type StepViewSettled } from './missionHeaderLogic';
 import { EvidenceDrawer } from './EvidenceDrawer';
 import { CompletionGate } from './CompletionGate';
 import { LessonStepPanel, rehearsalVerdictSentence } from './LessonStepPanel';
@@ -2346,6 +2346,7 @@ export function ChatPanel(props: Props) {
         goal={goalOfLesson(studentGoal, config?.profile?.lesson)?.goal || null}
         currentStepId={currentStepId}
         onSelectStep={pickStep}
+        onePress={oneStepPress(config?.profile) ? { sent: messages.filter(m => m.role === 'user').at(-1)?.id ?? null } : null}
         onJumpToStep={jumpToStep}
         onOpenPage={newestPage ? () => postToHost({ type: "pageCardOpen", ...newestPage }) : null}
         onSavePage={newestPage ? () => postToHost({ type: "pageFileSave", ...newestPage }) : null}

@@ -23,13 +23,13 @@
 // condition stays unchecked (☐) and the header says so: drawing a check mark with no
 // evidence is the one thing this product must most avoid.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChatIcon } from "./ChatDetails";
 import type { ResolvedProfile } from "../../src/protocol";
 import { STEP_JUMP_LABEL } from "../../src/lessonStepMarks";
 import { PAGE_CARD_COPY } from "../../src/pageCard";
 import { PAGE_FILE_COPY } from "../../src/pageFileView";
-import { actionsFrom, completionMet, resumeStepOf, stepsRemaining, type LessonStep as Step } from "./missionHeaderLogic";
+import { actionsFrom, completionMet, namesFrom, resumeStepOf, stepsRemaining, type LessonStep as Step } from "./missionHeaderLogic";
 
 type Lesson = NonNullable<ResolvedProfile["lesson"]>;
 
@@ -46,8 +46,14 @@ export interface MissionHeaderProps {
    */
   currentStepId: string | null;
   onSelectStep: (stepId: string) => void;
-  /** Feeds the current step's task to the coach. The screen's only Primary CTA (SX-04). */
+  /** Feeds a step's task to the coach: the current one by the screen's only Primary CTA (SX-04), another one with `onePress`. */
   onStartStep: (step: Step) => void;
+  /**
+   * SX-02 — one press on any step name starts that step, and no press moves a name (`oneStepPress`). `sent` changes when
+   * the learner's message goes out; only then are the names drawn from the current step again. Absent or null: a lower
+   * name only brings its step to the front, and the Primary starts it.
+   */
+  onePress?: { sent: string | null } | null;
   /**
    * While streaming the Primary goes busy and no second Primary appears (SX-04). ChatPanel also
    * holds it busy on a task-flow seat until the host's learning state has shown the task's record
@@ -88,9 +94,12 @@ export function MissionHeader(props: MissionHeaderProps) {
   const content = lesson?.content ?? null;
   const learning = content?.learning ?? null;
   const steps = content?.steps ?? [];
-  const actions = actionsFrom(steps, currentStepId);
+  const sent = props.onePress?.sent ?? null;
+  const [names, setNames] = useState({ sent, front: currentStepId });
+  if (names.sent !== sent) setNames({ sent, front: currentStepId });
+  const actions = props.onePress ? namesFrom(steps, names.sent === sent ? names.front : currentStepId, currentStepId) : actionsFrom(steps, currentStepId);
   const remaining = stepsRemaining(steps, currentStepId);
-  const current = actions[0] ?? null;
+  const current = actions.find((step) => step.id === currentStepId) ?? actions[0] ?? null;
   const resumeStep = resumeStepOf(steps, props.resume);
 
   // "지난번 이어서" hands the keyboard to the recorded step's action (the Primary). The view already
@@ -184,9 +193,9 @@ export function MissionHeader(props: MissionHeaderProps) {
 
       {actions.length ? (
         <ol className="hp-mission-actions" aria-label="지금 할 것">
-          {actions.map((step, index) => (
-            <li key={step.id} className={index === 0 ? "hp-mission-action hp-mission-action-now" : "hp-mission-action"}>
-              {index === 0 ? (
+          {actions.map((step) => (
+            <li key={step.id} className={step === current ? "hp-mission-action hp-mission-action-now" : "hp-mission-action"}>
+              {step === current ? (
                 <button
                   ref={primary}
                   type="button"
@@ -197,7 +206,7 @@ export function MissionHeader(props: MissionHeaderProps) {
                   {step.title}
                 </button>
               ) : (
-                <button type="button" className="hp-cta-quiet" data-step-id={step.id} onClick={() => props.onSelectStep(step.id)}>
+                <button type="button" className="hp-cta-quiet" data-step-id={step.id} onClick={() => props.onePress ? props.onStartStep(step) : props.onSelectStep(step.id)}>
                   {step.title}
                 </button>
               )}

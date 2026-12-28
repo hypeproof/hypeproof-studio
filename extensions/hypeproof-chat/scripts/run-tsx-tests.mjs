@@ -81,6 +81,7 @@ const OVERRIDES = {
   "data-deletion-request-flow": { banner: BANNER_POSTED },
   "voice-autoplay-blocked": { banner: BANNER_POSTED },
   "lesson-settings-change": { banner: BANNER_POSTED },
+  "lesson-step-one-press": { banner: BANNER_POSTED },
 };
 
 // Tests in test/ that this runner must skip, because they have their own build step

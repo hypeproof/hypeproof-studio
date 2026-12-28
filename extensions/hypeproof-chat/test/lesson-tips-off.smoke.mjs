@@ -41,7 +41,9 @@ const tipsWrites=async()=>(await posted()).filter(m=>m.type==='setLessonTips');
 // postToHost adds the activity/task scope; the write itself is only its `on`.
 const writes=(ms)=>ms.filter(m=>m.type==='setLessonTips').map(m=>m.on);
 const click=async(sel)=>{await browser.evaluate(`document.querySelector(${JSON.stringify(sel)}).click()`);await wait();};
-const pick=async(id)=>{await click(`button[data-step-id="${id}"]`);};
+// Three names are drawn, and they move on when the learner's message goes out (SX-02): the host's history then holds one more.
+const pick=async(id)=>{if(!await browser.evaluate(`!!document.querySelector('button[data-step-id="${id}"]')`))await send({type:'history',messages:[{id:'sent-before-'+id,role:'user',content:'다음 단계로 갈게요',createdAt:1}]});
+ await click(`button[data-step-id="${id}"]`);};
 let cases=0;
 try{
  // 1. Tips on (absent = on): one tip with three actions, the third being 팁 그만 보기.

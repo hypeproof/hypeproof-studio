@@ -77,11 +77,13 @@ const seat = (kind: "classroom" | "personal", rehearsal: unknown = null) => ({
 
 const noop = () => {};
 const mounted: Root[] = [];
+const roots = new Map<El, Root>();
 async function mount(node: React.ReactElement) {
   const host = mountPoint() as unknown as El;
   const root = createRoot(host as unknown as HTMLElement);
   mounted.push(root);
   await act(async () => { root.render(node); });
+  roots.set(host, root);
   return host;
 }
 async function chat(config: ChatConfig, messages: unknown[] = []) {
@@ -94,8 +96,15 @@ async function chat(config: ChatConfig, messages: unknown[] = []) {
     config, instructor: false,
   };
   const host = await mount(<ChatPanel {...(props as React.ComponentProps<typeof ChatPanel>)} />);
+  const root = roots.get(host)!;
   const pick = async (id: string) => {
-    const b = host.findAll((e) => e.localName === "button" && e.getAttribute("data-step-id") === id)[0];
+    const find = () => host.findAll((e) => e.localName === "button" && e.getAttribute("data-step-id") === id)[0];
+    // Three names are drawn, and they move on when the learner's message goes out (SX-02), so one goes out first.
+    if (!find()) {
+      props.messages = [...(props.messages as unknown[]), { id: `sent-before-${id}`, role: "user", content: "다음 단계로 갈게요", createdAt: 1 }];
+      await act(async () => { root.render(<ChatPanel {...(props as React.ComponentProps<typeof ChatPanel>)} />); });
+    }
+    const b = find();
     ok(b, `no step button for ${id}`);
     await act(async () => { click(b as unknown as Parameters<typeof click>[0]); });
   };
