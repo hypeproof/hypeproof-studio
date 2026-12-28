@@ -35,7 +35,7 @@ private struct ConversationTimelinePreference: PreferenceKey {
 
 struct SharedConversationView: View {
     private enum SettingsDestination {
-        case push, experience, tendencies, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamRequests, login, memory
+        case push, experience, tendencies, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamInbox, teamRequests, login, memory
 #if DEBUG
         case finishPlayback, advanceHistory, holdHistory, releaseHistory, releaseResponse, finishSecondSpeech
         case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate, priorRequestCallbacks, recognitionError, dictationResult
@@ -161,10 +161,6 @@ struct SharedConversationView: View {
                             .accessibilityLabel("나의 질문").accessibilityAddTraits(.isHeader)
                     }.withoutCapsule()
                 }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if model.signedIn { Button { voice.stop(); focused = false; pendingTeamRequest = nil; showTeamInbox = true } label: { Text("팀 알림").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain).disabled(model.loggingOut).accessibilityIdentifier("teamInboxHomeEntry") }
-                    if model.signedIn { Button { voice.stop(); focused = false; showTeamRequests = true } label: { Text("팀 요청").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain).disabled(model.loggingOut).accessibilityIdentifier("teamRequestHomeEntry") }
-                }.withoutCapsule()
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         settingsDestination = nil; focused = false; showSettings = true
@@ -359,6 +355,12 @@ struct SharedConversationView: View {
                     }
                 }
 #endif
+                if model.signedIn {
+                    Section {
+                        settingsButton("팀 알림") { leaveSettings(for: .teamInbox) }.disabled(model.loggingOut).accessibilityIdentifier("teamInboxHomeEntry")
+                        settingsButton("팀 요청·논의") { leaveSettings(for: .teamRequests) }.disabled(model.loggingOut).accessibilityIdentifier("teamRequestEntry")
+                    }
+                }
                 Section("계정") {
                     Text(model.signedIn ? "로그인됨" : "로그인하지 않음")
                         .accessibilityIdentifier("accountSignInStatus")
@@ -370,6 +372,13 @@ struct SharedConversationView: View {
                         settingsButton("로그인") { leaveSettings(for: .login) }
                             .disabled(model.busy || !model.accountStorageReady)
                             .accessibilityIdentifier("settingsLogin")
+                    } else {
+                        // Beside the account it ends, so that it is found without scrolling on a small phone.
+                        settingsButton("로그아웃") {
+                            // Capture this explicit intent now, even while the
+                            // sheet dismisses or the current history read ends.
+                            showSettings = false; voice.stop(); voiceRequestID = nil; model.logout()
+                        }.disabled(!model.canLogout)
                     }
                 }
                 if model.signedIn {
@@ -381,7 +390,6 @@ struct SharedConversationView: View {
                         if model.selected != nil {
                             settingsButton("내 상황과 의도") { leaveSettings(for: .context) }.disabled(model.loggingOut)
                         }
-                        settingsButton("팀 요청·논의") { leaveSettings(for: .teamRequests) }.disabled(model.loggingOut).accessibilityIdentifier("teamRequestEntry")
                         settingsButton("Studio가 기억하는 나") { leaveSettings(for: .memory) }.disabled(model.loggingOut).accessibilityIdentifier("personMemoryEntry")
                         settingsButton("Studio가 배운 나의 대화 방식") { leaveSettings(for: .tendencies) }.disabled(model.loggingOut).accessibilityIdentifier("tendenciesSettings")
                         settingsButton("새로 고침") { showSettings = false; model.checkAgain() }
@@ -389,11 +397,6 @@ struct SharedConversationView: View {
                         settingsButton("이 기기의 사본 삭제") { leaveSettings(for: .clearCache) }
                         settingsButton("계정 삭제") { leaveSettings(for: .deleteAccount) }
                             .disabled(!model.canLogout).accessibilityIdentifier("deleteAccountEntry")
-                        settingsButton("로그아웃") {
-                            // Capture this explicit intent now, even while the
-                            // sheet dismisses or the current history read ends.
-                            showSettings = false; voice.stop(); voiceRequestID = nil; model.logout()
-                        }.disabled(!model.canLogout)
                     }
                 }
                 Section {
@@ -468,7 +471,7 @@ struct SharedConversationView: View {
     }
     private func leaveSettings(for destination: SettingsDestination) {
         switch destination {
-        case .push, .experience, .tendencies, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login, .memory: voice.stop(); focused = false
+        case .push, .experience, .tendencies, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamInbox, .teamRequests, .login, .memory: voice.stop(); focused = false
 #if DEBUG
         case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .releaseResponse, .finishSecondSpeech,
              .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate, .priorRequestCallbacks, .recognitionError, .dictationResult,
@@ -531,6 +534,7 @@ struct SharedConversationView: View {
         case .notebook: showNotebook = true
         case .privacy: showPrivacy = true
         case .feedback: showFeedback = true
+        case .teamInbox: if model.signedIn && !model.loggingOut { pendingTeamRequest = nil; showTeamInbox = true }
         case .teamRequests: if model.signedIn && !model.loggingOut { showTeamRequests = true }
         case .memory: if model.signedIn && !model.loggingOut { showMemory = true }
         case .login:
