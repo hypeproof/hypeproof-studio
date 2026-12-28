@@ -40,7 +40,7 @@ async function read({ cohort = CLASS, cost = 'network', budgets = 200 }) {
 }
 const view = (extra) => [200, { schema: 'hps-class-cost/1', spent_usd: 42.104, unpriced_calls: 0, warn_at_usd: 100, warning: false, stops_class: false, ...extra }];
 const COST = '이 수업이 지금까지 쓴 AI 비용은 ';
-const FAILED = '이 수업의 AI 비용을 불러오지 못했습니다. 새로고침해 주세요.';
+const FAILED = '이 수업의 AI 비용을 불러오지 못했습니다. ‘다시 불러오기’를 눌러 주세요.';
 for (const [name, input, line] of [
   ['the amount', { cost: view() }, COST + 'US$42.10입니다.'],
   ['also when the budgets below cannot be read', { cost: view(), budgets: 500 }, COST + 'US$42.10입니다.'],
@@ -56,4 +56,52 @@ for (const [name, input, line] of [
   console.log('  ok  ' + name);
 }
 assert.deepEqual(await read({ cohort: 'cohort-one', cost: view() }), { asked: 0, line: null, wide: false }, 'an ordinary cohort is not asked about');
+
+/** Opens the class with a /class-cost that fails (500) until `window.__fixed` is set, budgets fine; returns the state, then after pressing 다시 불러오기. */
+async function failThenReload() {
+  const b = await launch(bin);
+  try {
+    await b.load(page, { width: 390, height: 800 });
+    await b.evaluate(`(() => {
+      window.__fixed = false;
+      window.fetch = async (path) => {
+        if (!path.endsWith('/class-cost')) return new Response(JSON.stringify({ as_of: 0, forecast: { reason: '' }, seats: [], budgets: [] }), { status: 200 });
+        return window.__fixed
+          ? new Response(JSON.stringify({ spent_usd: 42.104, unpriced_calls: 0, warn_at_usd: 100, warning: false }), { status: 200 })
+          : new Response('{}', { status: 500 });
+      };
+      Object.defineProperty(globalThis, 'chalkConnection', { configurable: true, value: { current: { connected: true }, onChange() {} } });
+      document.getElementById('cohort').value = ${JSON.stringify(CLASS)};
+      document.getElementById('connect').requestSubmit();
+    })()`);
+    await new Promise((r) => setTimeout(r, 300));
+    const snap = `(() => { const p = document.getElementById('class-cost'); return { line: p.hidden ? null : p.textContent, reloadHidden: document.getElementById('reload').hidden }; })()`;
+    const before = await b.evaluate(snap);
+    await b.evaluate(`(() => { window.__fixed = true; document.getElementById('reload').click(); })()`);
+    await new Promise((r) => setTimeout(r, 300));
+    return { before, after: await b.evaluate(snap) };
+  } finally { await b.close(); }
+}
+
+// TC-0368
+async function test_tc_0368_class_cost_500_points_to_reload_button() {
+  const { before, after } = await failThenReload();
+  assert.equal(before.line, FAILED);
+  assert.ok(before.line.includes('다시 불러오기') && !before.line.includes('새로고침해 주세요'));
+  assert.equal(before.reloadHidden, false, 'the button the line names is visible although the budgets loaded');
+  assert.equal(after.line, COST + 'US$42.10입니다.', 'pressing it reloads the cost line');
+  assert.equal(after.reloadHidden, true, 'and the button goes away once everything is read');
+}
+// TC-0369
+async function test_tc_0369_class_cost_404_stays_hidden_without_message() {
+  for (const status of [404, 403, 401]) {
+    const got = await read({ cost: [status, {}] });
+    assert.deepEqual(got, { asked: 1, line: null, wide: false }, 'status ' + status);
+  }
+}
+for (const t of [test_tc_0368_class_cost_500_points_to_reload_button, test_tc_0369_class_cost_404_stays_hidden_without_message]) {
+  console.log('  run  chalk/test/class-cost.browser.mjs#' + t.name);
+  await t();
+  console.log('  ok  ' + t.name);
+}
 console.log('class-cost.browser: 10 cases pass');
