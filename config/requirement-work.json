@@ -398,7 +398,7 @@
         "ADM-CMT-06"
       ],
       "inline_prefixes": [],
-      "sha256": "15ff5aa088b5e345a2fed894c0c80e3b2907d37da83809f090eafbf78ed44fc9",
+      "sha256": "310dcccf560d07c4fdb47a88118398c911ec178d8dcd7487144fcde11ba77039",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/classroom-admin.md",
