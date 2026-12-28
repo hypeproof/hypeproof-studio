@@ -12,6 +12,7 @@ import XCTest
 }
 import AVFoundation
 final class StudioShellTests: XCTestCase {
+    // TC-1097
     @MainActor func testFirstInstallExplainsAccountStorageWithoutASeparateForm() {
         let app = studioApp(); app.launchArguments = ["--verify-account-storage"]; app.launch()
         XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10))
@@ -32,6 +33,7 @@ final class StudioShellTests: XCTestCase {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "first-use-question-and-composer"; shot.lifetime = .keepAlways; add(shot)
     }
     // TC-0726
+    // TC-1098
     @MainActor func testContextStorageGuidanceUsesDeviceNeutralCopy() {
         continueAfterFailure = false
         let app = studioApp()
