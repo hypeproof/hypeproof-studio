@@ -5,6 +5,7 @@ Real output of failed shards, read by `test_ios_infra_retry.py`.
 | Folder | Source | What happened |
 |---|---|---|
 | `runner-launch-49715168513-shard-3` | run 49715168513 attempt 1, job 153147430147 | The test runner did not launch (Mach error -308, (ipc/mig) server died). No test ran. |
+| `runner-stalled-52222391500-shard-6` | run 52222391500 attempt 1, job 161492808919 | The test runner launched and stalled in XCTest's own preparation (`XCTWaiter(StallHandling)`), five minutes after "Running tests...". No test ran. Retried. Its log is the artifact's `shard-output.log`, unchanged. |
 | `devicepair-boot-49715168513-shard-5` | run 49715168513 attempt 1, job 153147430119 | `simctl bootstatus` crashed: `Invalid parameter not satisfying: devicePair`. No result bundle. Retried. |
 | `devicepair-warmup-probe-49635483285` | probe run 49635483285 attempt 1, job 152867839763 | The same simctl crash, at warm-up (`simctl launch`), after the boot step passed. No result bundle. Not retried: only a failed boot step counts (negative control). |
 | `timeout-then-terminate-49715168513-shard-1` | run 49715168513 attempt 1, job 153147430069 | A test ran 188 s against its 3-minute allowance; the next test's launch then logged "Failed to terminate", and that test passed after xcodebuild restarted. The result bundle's only failure is the timeout. Not retried (negative control). |
