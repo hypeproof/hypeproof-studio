@@ -39,6 +39,7 @@ PUSH = 'HPStudioUITests/StudioJourneyTests/testSystemApprovalPushOpensMatchingRe
 BROWSER = 'HPStudioUITests/StudioSignInBoundaryTests/testSystemBrowserOpensLiveSignInPageAndCancelReturnsToApp'
 # The D2 gate set (core-set.md), minus the system browser sign-in case (chalk-po, 11-24).
 KNOWN_GATE = {
+    'HPStudioUITests/StudioJourneyTests/testObservationImportWithoutUploadServiceKeepsMaterialOnDeviceAndCancelKeepsDraft',
     'HPStudioUITests/StudioJourneyTests/testVoiceV1SessionLifecycleAndCorrection',
     'HPStudioUITests/StudioShellTests/testContextStorageGuidanceUsesDeviceNeutralCopy',
     'HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending',
@@ -144,6 +145,18 @@ class KnownAnswer(unittest.TestCase):
         self.assertIn(case, declared())
         self.assertIn(case, shards.load_durations(NATIVE / 'scripts/ios-ui-durations.json'))
         self.assertEqual([case in planned(real_plan('gate')), case in planned(real_plan('nightly'))].count(True), 1)
+
+    # TC-1071
+    def test_the_quiz_task_journey_is_declared_with_a_duration_and_planned_in_exactly_one_set(self):
+        case = 'HPStudioUITests/StudioJourneyTests/testQuizTaskScreenChangeRequestShowsReturnedVersionOnSameTask'
+        with self.subTest('TC-1071'):
+            check_durations_match_declared()
+            self.assertIn(case, declared())
+            self.assertGreater(shards.load_durations(NATIVE / 'scripts/ios-ui-durations.json')[case], 0)
+            gate, nightly = planned(real_plan('gate')), planned(real_plan('nightly'))
+            self.assertEqual([case in gate, case in nightly].count(True), 1)
+            self.assertNotIn(case, KNOWN_GATE)
+            self.assertIn(case, nightly)
 
     def copy_suite(self):
         temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)

@@ -9,6 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { ChatPanel } from "../webview-ui/src/ChatPanel";
 import { App } from "../webview-ui/src/App";
 import { ACTIVITY_CAUSE_COPY, ACTIVITY_CAUSE_HEADLINE, type ActivityCause, type ActivityUnavailable } from "../src/activityAvailability";
+import { TURN_DELAY_END_TEXT, TURN_DELAY_TEXT } from "../src/turnDelay";
 import type { ChatConfig, TrialEndCardView } from "../src/protocol";
 
 const act: (fn: () => unknown) => Promise<void> = (React as unknown as { act: (fn: () => unknown) => Promise<void> }).act;
@@ -255,7 +256,7 @@ t("D-036: cause headline, 아직 할 수 있는 것 list with enabled own-file b
   }
 });
 
-// ── UX W4 — a failed turn keeps the composer and offers 다시 시도 inside the turn; the support card is for account or pass reasons only.
+// ── UX W4 — a failed turn keeps the composer and offers 다시 보내기 inside the turn; the support card is for account or pass reasons only.
 // These tests drive the real App: the learner types, the host's messages arrive as window events, and what is on screen is asserted.
 type Msg = Record<string, unknown>;
 const g = globalThis as unknown as { window: { dispatchEvent(e: unknown): void } };
@@ -320,7 +321,7 @@ t("tc_0491 overloaded, timeout and stalled streamError keep the composer enabled
 });
 
 // TC-0492
-t("tc_0492 timeout and stalled without activityUnavailable show one 다시 시도 of 40px inside the failed turn and no 다시 보내기", async () => {
+t("tc_0492 timeout and stalled without activityUnavailable show one 다시 보내기 of 40px inside the failed turn and none outside", async () => {
   for (const { kind, msg } of RETRYABLE.filter((r) => r.kind !== "overloaded")) {
     await withApp(classroom, async (a) => {
       ok(!("activityUnavailable" in msg), `${kind}: the input has no activityUnavailable field`);
@@ -328,22 +329,21 @@ t("tc_0492 timeout and stalled without activityUnavailable show one 다시 시�
       await a.dispatch({ type: "streamError", streamId: id, ...msg });
       const turn = a.failedTurn();
       ok(turn, `${kind}: a failed turn is drawn`);
-      const inside = a.buttons("다시 시도", turn);
-      eq(inside.length, 1, `${kind}: one 다시 시도 inside the failed turn`);
-      eq(a.buttons("다시 시도").length, 1, `${kind}: and none outside it`);
+      const inside = a.buttons("다시 보내기", turn);
+      eq(inside.length, 1, `${kind}: one 다시 보내기 inside the failed turn`);
+      eq(a.buttons("다시 보내기").length, 1, `${kind}: and none outside it`);
       ok(parseFloat(style(inside[0]).minHeight) >= 40 && String(style(inside[0]).minHeight).endsWith("px"), `${kind}: at least 40px high`);
-      eq(a.buttons("다시 보내기").length, 0, `${kind}: no separate 다시 보내기`);
     });
   }
 });
 
 // TC-0493
-t("tc_0493 one click on 다시 시도 posts retryMessage once with the failed prompt", async () => {
+t("tc_0493 one click on 다시 보내기 posts retryMessage once with the failed prompt", async () => {
   await withApp(classroom, async (a) => {
     const id = await a.ask("안녕");
     await a.dispatch({ type: "streamError", streamId: id, ...RETRYABLE[1].msg });
     posted.length = 0;
-    await act(async () => { click(a.buttons("다시 시도", a.failedTurn())[0]); });
+    await act(async () => { click(a.buttons("다시 보내기", a.failedTurn())[0]); });
     const retries = (posted as unknown as Array<{ type: string; text?: string; prompt?: string }>).filter((m) => m.type === "retryMessage");
     eq(retries.length, 1, "retryMessage posted once");
     eq(retries[0].text, "안녕", "retryMessage text is the failed turn's prompt");
@@ -355,7 +355,7 @@ t("tc_0493 one click on 다시 시도 posts retryMessage once with the failed pr
 const withKept = (config: ChatConfig) => ({ ...config, activityDraft: { text: "", images: [], queued: null, toolMode: "auto", recovered: [{ text: "보관한 질문", toolMode: "auto", images: [] }] } } as unknown as ChatConfig);
 
 // TC-0492
-t("tc_0492 with a kept message waiting, a 529, timeout or stalled failure still shows one 다시 시도 of 40px in the failed turn and no 다시 보내기", async () => {
+t("tc_0492 with a kept message waiting, a 529, timeout or stalled failure still shows one 다시 보내기 of 40px in the failed turn and none outside", async () => {
   for (const { kind, msg } of RETRYABLE) {
     await withApp(withKept(classroom), async (a) => {
       ok(a.text().includes("보관한 질문"), `${kind}: the kept message is on screen (control)`);
@@ -364,11 +364,10 @@ t("tc_0492 with a kept message waiting, a 529, timeout or stalled failure still 
       await a.dispatch({ type: "streamError", streamId: id, ...msg });
       const turn = a.failedTurn();
       ok(turn, `${kind}: a failed turn is drawn`);
-      const inside = a.buttons("다시 시도", turn);
-      eq(inside.length, 1, `${kind}: one 다시 시도 inside the failed turn`);
-      eq(a.buttons("다시 시도").length, 1, `${kind}: and none outside it`);
+      const inside = a.buttons("다시 보내기", turn);
+      eq(inside.length, 1, `${kind}: one 다시 보내기 inside the failed turn`);
+      eq(a.buttons("다시 보내기").length, 1, `${kind}: and none outside it`);
       ok(parseFloat(style(inside[0]).minHeight) >= 40 && String(style(inside[0]).minHeight).endsWith("px"), `${kind}: at least 40px high`);
-      eq(a.buttons("다시 보내기").length, 0, `${kind}: no separate 다시 보내기 outside the failed turn`);
       ok(a.text().includes("보관한 질문"), `${kind}: the kept message itself stays`);
       ok(a.composerEnabled(), `${kind}: composer enabled`);
     });
@@ -376,13 +375,13 @@ t("tc_0492 with a kept message waiting, a 529, timeout or stalled failure still 
 });
 
 // TC-0493
-t("tc_0493 with a kept message waiting, one click on 다시 시도 posts retryMessage once with the failed prompt, not the kept one", async () => {
+t("tc_0493 with a kept message waiting, one click on 다시 보내기 posts retryMessage once with the failed prompt, not the kept one", async () => {
   for (const { kind, msg } of RETRYABLE) {
     await withApp(withKept(classroom), async (a) => {
       const id = await a.ask("안녕");
       await a.dispatch({ type: "streamError", streamId: id, ...msg });
       posted.length = 0;
-      await act(async () => { click(a.buttons("다시 시도", a.failedTurn())[0]); });
+      await act(async () => { click(a.buttons("다시 보내기", a.failedTurn())[0]); });
       const retries = (posted as unknown as Array<{ type: string; text?: string }>).filter((m) => m.type === "retryMessage");
       eq(retries.length, 1, `${kind}: retryMessage posted once`);
       eq(retries[0].text, "안녕", `${kind}: retryMessage text is the failed turn's prompt`);
@@ -422,7 +421,7 @@ async function openHost() {
 }
 
 // TC-0495
-t("tc_0495 the exact message the host sends for HTTP 529 shows 다시 시도 in the failed turn", async () => {
+t("tc_0495 the exact message the host sends for HTTP 529 shows 다시 보내기 in the failed turn", async () => {
   const cases: [string, (i: Internals) => unknown][] = [
     ["gateway 529", (i) => Object.assign(new (i.ProxyTransportError as unknown as new (m: string) => Error)("x"), { evidence: { status: 529 } })],
     ["SDK 529", () => Object.assign(new Error("Claude Code returned an error result: API Error: 529 overloaded"), { status: 529 })],
@@ -438,8 +437,8 @@ t("tc_0495 the exact message the host sends for HTTP 529 shows 다시 시도 in 
       ok(a.failedTurn(), `${kind}: a failed turn is drawn (host sent ${JSON.stringify(hostMsg)})`);
       const shown = a.failedTurn().findAll((e) => cls(e).includes("hps-error-banner-msg"))[0]?.textContent;
       eq(shown, hostMsg.error, `${kind}: the host's sentence is in the failed turn`);
-      const retry = a.buttons("다시 시도", a.failedTurn());
-      eq(retry.length, 1, `${kind}: 다시 시도 button in the failed turn`);
+      const retry = a.buttons("다시 보내기", a.failedTurn());
+      eq(retry.length, 1, `${kind}: 다시 보내기 button in the failed turn`);
       ok(parseFloat(style(retry[0]).minHeight) >= 40, `${kind}: at least 40px high`);
       ok(a.composerEnabled(), `${kind}: composer enabled`);
       eq(a.supportCard(), undefined, `${kind}: no support card`);
@@ -471,14 +470,14 @@ t("tc_0496 account and pass reasons draw the support card; an outage with no fai
 });
 
 // TC-0497
-t("tc_0497 a send made under the outage status line that fails with retry: true gets 다시 시도 inside the failed turn", async () => {
+t("tc_0497 a send made under the outage status line that fails with retry: true gets 다시 보내기 inside the failed turn", async () => {
   await withApp({ ...personal, activityUnavailable: status("outage") } as ChatConfig, async (a) => {
     ok(a.outageLine(), "the outage line is shown (control)");
     posted.length = 0;
     const id = await a.ask("안녕");
     ok((posted as unknown as Msg[]).some((m) => m.type === "sendMessage"), "the send went out");
     await a.dispatch({ type: "streamError", streamId: id, ...RETRYABLE[0].msg });
-    eq(a.buttons("다시 시도", a.failedTurn()).length, 1, "다시 시도 inside the failed turn");
+    eq(a.buttons("다시 보내기", a.failedTurn()).length, 1, "다시 보내기 inside the failed turn");
     ok(a.composerEnabled(), "composer still enabled");
     eq(a.supportCard(), undefined, "no support card");
   });
@@ -497,7 +496,7 @@ t("tc_0498 a successful streamEnd after a failed turn clears the header status a
     eq(header()?.getAttribute("data-run-state"), "error", "the header shows the error state after the failure");
     eq(badge()?.getAttribute("data-run-state"), "error", "the task's 오류 badge is shown after the failure");
     ok(badge().textContent.includes("오류"), "the badge reads 오류");
-    await act(async () => { click(a.buttons("다시 시도", a.failedTurn())[0]); });
+    await act(async () => { click(a.buttons("다시 보내기", a.failedTurn())[0]); });
     await a.dispatch({ type: "streamStart", streamId: "retry-1", messageId: "r1" });
     await a.dispatch({ type: "streamChunk", streamId: "retry-1", delta: "안녕하세요" });
     await a.dispatch({ type: "streamEnd", streamId: "retry-1" });
@@ -506,6 +505,88 @@ t("tc_0498 a successful streamEnd after a failed turn clears the header status a
     ok(badge()?.getAttribute("data-run-state") !== "error", "the task's badge is no longer the error state");
     ok(!badge() || !badge().textContent.includes("오류"), "the task's 오류 badge is gone");
     eq(a.failedTurn(), undefined, "the failed turn is gone");
+  });
+});
+
+// ── REQ-STUDIO-TRIAL-BUSY (#5316) — a turn the Service refuses: one line above the message box, then one button.
+const trialSeat = { ...classroom, profile: { ...(classroom as unknown as { profile: object }).profile, activity_kind: "trial" }, activity: { id: "t1", name: "체험", kind: "trial", workspace: "/tmp/t", verified: true } } as unknown as ChatConfig;
+const childSeat = { ...classroom, profile: { ...(classroom as unknown as { profile: object }).profile, audience: "child" } } as unknown as ChatConfig;
+const delayLine = (a: Awaited<ReturnType<typeof openApp>>) => a.host.findAll((e) => e.getAttribute("data-testid") === "turn-delay");
+const retriesOf = () => (posted as unknown as Array<{ type: string; text?: string; images?: string[] }>).filter((m) => m.type === "retryMessage");
+const bubbles = (a: Awaited<ReturnType<typeof openApp>>) => a.host.findAll((e) => cls(e).includes("hps-msg-user")).length;
+
+t("#5316 every seat: nothing at the first refusal, one line above the message box while it lasts, gone with the answer", async () => {
+  for (const [seat, config] of [["class", classroom], ["children", childSeat], ["trial", trialSeat]] as const) await withApp(config, async (a) => {
+    const id = await a.ask("꽃 가게 페이지");
+    await a.dispatch({ type: "turnDelay", streamId: id, state: "refused" });
+    eq(delayLine(a).length, 0, `${seat}: a blip is not shown`);
+    await a.dispatch({ type: "turnDelay", streamId: "another", state: "waiting" });
+    eq(delayLine(a).length, 0, `${seat}: another turn's word changes nothing`);
+    await a.dispatch({ type: "turnDelay", streamId: id, state: "waiting" });
+    // The Service status may say "busy" at the same time: one line, not two.
+    await a.dispatch({ type: "serviceStatus", busy: true });
+    eq(delayLine(a).length, 1, `${seat}: one line`);
+    eq(delayLine(a)[0].textContent, TURN_DELAY_TEXT, `${seat}: its words`);
+    eq(delayLine(a)[0].getAttribute("role"), "status", `${seat}: announced`);
+    ok(ancestors(delayLine(a)[0]).some((e) => e.localName === "footer"), `${seat}: by the message box, not in the conversation`);
+    eq(a.host.findAll((e) => e.getAttribute("data-testid") === "busy-banner").length, 0, `${seat}: not a second line`);
+    await a.dispatch({ type: "turnDelay", streamId: id, state: "clear" });
+    eq(delayLine(a).length, 0, `${seat}: gone when the Service answers`);
+    await a.dispatch({ type: "turnDelay", streamId: id, state: "waiting" });
+    await a.dispatch({ type: "streamEnd", streamId: id });
+    eq(delayLine(a).length, 0, `${seat}: gone with the turn`);
+  });
+});
+
+t("#5316 every seat: after 90 s one 다시 보내기; one press is one request and one question in the conversation", async () => {
+  for (const [seat, config] of [["class", classroom], ["children", childSeat], ["trial", trialSeat]] as const) await withApp(config, async (a) => {
+    const id = await a.ask("꽃 가게 페이지");
+    const before = bubbles(a);
+    await a.dispatch({ type: "turnDelay", streamId: id, state: "waiting" });
+    await a.dispatch({ type: "streamError", streamId: id, error: TURN_DELAY_END_TEXT, activityUnavailable: status("outage", "classroom"), retry: true });
+    eq(delayLine(a).length, 0, `${seat}: the waiting line is over`);
+    ok(a.text().includes("답을 받지 못했어요") && a.text().includes(TURN_DELAY_END_TEXT), `${seat}: the words`);
+    const button = a.buttons("다시 보내기");
+    eq(button.length, 1, `${seat}: one button`); ok(!button[0].hasAttribute("disabled"), `${seat}: usable at once`);
+    posted.length = 0;
+    await act(async () => { click(button[0]); click(button[0]); });
+    eq(retriesOf().length, 1, `${seat}: a double press is one request`); eq(retriesOf()[0].text, "꽃 가게 페이지", `${seat}: the same words`);
+    eq((posted as unknown as Msg[]).filter((m) => m.type === "sendMessage").length, 0, `${seat}: and no other send`);
+    await a.dispatch({ type: "streamStart", streamId: "again", messageId: "m2" });
+    await a.dispatch({ type: "streamChunk", streamId: "again", delta: "여기 있어요" });
+    await a.dispatch({ type: "streamEnd", streamId: "again" });
+    eq(bubbles(a), before, `${seat}: the question stands once`);
+    eq(a.buttons("다시 보내기").length, 0, `${seat}: the button is gone`);
+  });
+});
+
+t("#5316 a wait the Service named locks the button and counts; it never sends by itself", async () => {
+  await withApp(classroom, async (a) => {
+    const id = await a.ask("안녕");
+    await a.dispatch({ type: "streamError", streamId: id, error: TURN_DELAY_END_TEXT, activityUnavailable: status("outage", "classroom"), retry: true, retryAfterSeconds: 1 });
+    const locked = a.buttons("다시 보내기 (1초)");
+    eq(locked.length, 1, "the seconds are on the button"); ok(locked[0].hasAttribute("disabled"), "locked");
+    posted.length = 0;
+    await act(async () => { await new Promise((r) => setTimeout(r, 1700)); });
+    const open = a.buttons("다시 보내기");
+    eq(open.length, 1, "the plain label comes back"); ok(!open[0].hasAttribute("disabled"), "usable");
+    eq(retriesOf().length, 0, "nothing was sent by itself");
+  });
+});
+
+t("#5316 멈추기 while the Service refuses: the notice offers 다시 보내기; a normal stop and the instructor's stop do not", async () => {
+  for (const [label, state, by, want] of [["refused", "refused", undefined, 1], ["shown", "waiting", undefined, 1], ["answering again", "clear", undefined, 0], ["instructor", "waiting", "instructor", 0]] as const) await withApp(classroom, async (a) => {
+    const id = await a.ask("안녕");
+    await a.dispatch({ type: "turnDelay", streamId: id, state: "waiting" });
+    await a.dispatch({ type: "turnDelay", streamId: id, state });
+    await a.dispatch({ type: "streamStopped", streamId: id, ...(by ? { by } : {}) });
+    eq(delayLine(a).length, 0, `${label}: the line is over`);
+    const button = a.host.findAll((e) => e.getAttribute("data-testid") === "stop-resend");
+    eq(button.length, want, `${label}: buttons`);
+    if (!want) return;
+    posted.length = 0;
+    await act(async () => { click(button[0]); });
+    eq(retriesOf().length, 1, `${label}: one request`); eq(retriesOf()[0].text, "안녕", `${label}: the same words`);
   });
 });
 

@@ -48,6 +48,18 @@ export const IMAGE_TOO_LARGE_FRIENDLY =
 export const TEXT_TOO_LONG_FRIENDLY =
   "한 번에 보낸 내용이 너무 길어요. 나눠서 보내거나 짧게 줄여서 다시 보내 주세요.";
 
+/** The seconds a Retry-After header names (a count or an HTTP date), or undefined when it names none. */
+export function namedRetrySeconds(retryAfter: string | null | undefined, now: number): number | undefined {
+  const value = retryAfter?.trim() ?? "";
+  let seconds = NaN;
+  if (/^\d+$/.test(value)) seconds = Number(value);
+  else if (/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)) {
+    const date = Date.parse(value);
+    if (Number.isFinite(date) && new Date(date).toUTCString() === value) seconds = Math.ceil((date - now) / 1000);
+  }
+  return Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 7 * 24 * 60 * 60 ? seconds : undefined;
+}
+
 /**
  * Map a non-auth upstream status to a specific, kid-friendly message, or null
  * when there's nothing better than the generic card. Kept pure for unit tests;
@@ -56,17 +68,9 @@ export const TEXT_TOO_LONG_FRIENDLY =
 export function friendlyTransportMessage(status: number, retryAfter?: string | null, now = Date.now(), withImage = true): string | null {
   if (status === 413) return withImage ? IMAGE_TOO_LARGE_FRIENDLY : TEXT_TOO_LONG_FRIENDLY;
   if (status === 429) {
-    const value = retryAfter?.trim() ?? "";
-    let seconds = NaN;
-    if (/^\d+$/.test(value)) seconds = Number(value);
-    else if (/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)) {
-      const date = Date.parse(value);
-      if (Number.isFinite(date) && new Date(date).toUTCString() === value) {
-        seconds = Math.ceil((date - now) / 1000);
-      }
-    }
     // Never echo upstream text or invent a delay for malformed/expired headers.
-    const wait = Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 7 * 24 * 60 * 60
+    const seconds = namedRetrySeconds(retryAfter, now);
+    const wait = seconds !== undefined
       ? `약 ${seconds < 60 ? `${seconds}초` : `${Math.ceil(seconds / 60)}분`} 후`
       : "잠시 후";
     return `요청이 잠시 제한되었습니다. ${wait} 다시 시도해 주세요.`;

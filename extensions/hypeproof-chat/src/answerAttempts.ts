@@ -31,7 +31,7 @@ export function attemptGroups(items: readonly ChatMessage[]): AnswerAttemptGroup
   return groups;
 }
 
-const hasAnswer = (attempt: AnswerAttempt) => attempt.lines.some(message => message.role === 'assistant' && message.content.trim());
+export const hasAnswer = (attempt: AnswerAttempt) => attempt.lines.some(message => message.role === 'assistant' && message.content.trim());
 
 /**
  * No call or content copying: only the selected attempt survives this projection. With `forModel`, a
@@ -49,6 +49,9 @@ export function visibleAttempts(items: readonly ChatMessage[], forModel = false)
   for (const group of groups) out.push(group.root, ...group.attempts[group.index].lines);
   return { items: out, groups };
 }
+
+/** The version switch is drawn only when there is another answer to go to: not for one answer and an empty try. */
+export const offersVersions = (group: AnswerAttemptGroup) => group.attempts.some((attempt, index) => index !== group.index && hasAnswer(attempt));
 
 /** A retry sees only the conversation before its original prompt, never its previous answer. */
 export function attemptHistory(items: readonly ChatMessage[], retrySourceId?: string): ChatMessage[] {

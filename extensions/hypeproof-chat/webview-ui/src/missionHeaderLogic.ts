@@ -16,7 +16,7 @@ export type LessonStep = Lesson["content"]["steps"][number];
  * actions is not shown truncated but is rejected by design-file validation") assumes the
  * design file declares actions directly, which the actual schema does not —
  * raised under "요구 개정 제안" in `.claude/hypeproof/ux/STATE.md`.
- * Until then, **show only three, starting from the current step**. This is not hiding the
+ * Until then, **show only three, starting from the current step** (or, with one press, from where they were drawn: `namesFrom`). This is not hiding the
  * later steps but putting what to do now up front, and the number of steps remaining is
  * stated alongside it as a sentence.
  */
@@ -33,6 +33,17 @@ export function stepIndex(steps: readonly LessonStep[], currentStepId: string | 
 export function actionsFrom(steps: readonly LessonStep[], currentStepId: string | null): LessonStep[] {
   const at = stepIndex(steps, currentStepId);
   return at < 0 ? [] : steps.slice(at, at + MAX_ACTIONS);
+}
+
+/**
+ * SX-02 — the step names on a seat where one press starts a step (`oneStepPress`): a press must not move a name under
+ * the finger. The names stay as they were drawn from `front`, and the current step is marked where it stands. When the
+ * current step is not among them (another lesson, a view the host moved), they are drawn from the current step again.
+ */
+export function namesFrom(steps: readonly LessonStep[], front: string | null, currentStepId: string | null): LessonStep[] {
+  const kept = actionsFrom(steps, front);
+  const current = steps[stepIndex(steps, currentStepId)];
+  return current && kept.includes(current) ? kept : actionsFrom(steps, currentStepId);
 }
 
 /**
@@ -99,6 +110,16 @@ export function taskFlowSeat(
   const content = profile?.lesson?.content;
   const mission = content?.learning?.mission;
   return profile?.observation?.format === "hps-observation/2" && typeof mission === "string" && mission.trim().length > 0 && (content?.steps?.length ?? 0) > 0;
+}
+
+/**
+ * SX-02 — does one press on ANY step name start that step (make it current and put its text into the box)?
+ *
+ * Two seats keep the split "look at a step, then start it": a seat that runs the task flow, where a start moves the
+ * task's record and looking must not, and an instructor's rehearsal, which walks every step without sending anything.
+ */
+export function oneStepPress(profile: (NonNullable<Parameters<typeof taskFlowSeat>[0]> & { rehearsal?: unknown }) | null | undefined): boolean {
+  return !taskFlowSeat(profile) && !profile?.rehearsal;
 }
 
 /**

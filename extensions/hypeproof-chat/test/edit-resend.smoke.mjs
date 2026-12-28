@@ -259,8 +259,9 @@ t("composer send is refused while the edit box is open, and only then", () => {
     assert.ok(at > 0, fn);
     assert.match(panel.slice(at, at + 260), /if \(composerBlockedByEdit\(editingId, editableId\)\) \{ setImgNote\(EDIT_OPEN_NOTE\); return/, fn);
   }
-  // The error banner's 다시 보내기 also starts a turn, which would close the editor and drop its text.
-  assert.match(panel, /onRetry=\{\(\) => \{ if \(composerBlockedByEdit\(editingId, editableId\)\) \{ setImgNote\(EDIT_OPEN_NOTE\); return; \} recoverToComposer\(\(\) => \{ sendWhenOnline\(props\.onRetryLast, 'press'\); \}\); \}\}/, "banner retry");
+  // 다시 보내기 on the error banner and the stop notice also starts a turn, which would close the editor and drop its text.
+  assert.match(panel, /const resendLast = \(\) => \{\s*if \(composerBlockedByEdit\(editingId, editableId\)\) \{ setImgNote\(EDIT_OPEN_NOTE\); return; \}\s*recoverToComposer\(\(\) => \{ sendWhenOnline\(props\.onRetryLast, 'press'\); \}\);\s*\};/, "resend");
+  assert.ok(panel.includes("onRetry={resendLast}") && panel.includes("onClick={resendLast}"), "both buttons use it");
 });
 
 console.log(`edit-resend smoke OK (${n})`);

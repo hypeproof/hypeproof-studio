@@ -42,6 +42,7 @@ const measure = `(() => {
   const panel = document.querySelector('.hps-access');
   const out = { vw, docScroll: document.documentElement.scrollWidth, found: !!panel };
   if (!panel) return out;
+  const settings = panel.closest('.hps-conversation-settings'); if (settings) settings.open = true; // a class seat keeps the panel in its closed settings row
   panel.open = true;
   const input = panel.querySelector('.hps-budget-request-notice input'), counter = panel.querySelector('.hps-budget-request-notice small'), button = panel.querySelector('.hps-budget-request-notice form button');
   out.found = !!(input && counter && button);
@@ -57,6 +58,7 @@ const measureMinor = `(() => {
   const panel = document.querySelector('.hps-access');
   const out = { vw, docScroll: document.documentElement.scrollWidth, found: !!panel };
   if (!panel) return out;
+  const settings = panel.closest('.hps-conversation-settings'); if (settings) settings.open = true; // a class seat keeps the panel in its closed settings row
   panel.open = true;
   const rows = [...panel.querySelectorAll('.hps-budget-request-reasons label')], button = panel.querySelector('.hps-budget-request-notice form button');
   out.found = rows.length === 3 && !!button;

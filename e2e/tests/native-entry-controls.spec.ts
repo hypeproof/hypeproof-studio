@@ -47,7 +47,8 @@ test('trial entry: real explorer, settings, folder cancellation, disconnect and 
 });
 
 test('folder selection actually opens the selected practice workspace and preserves both folders', async () => {
-  const ctx = await launchApp({ preseedToken: true, stayOnStart: true, simpleFileDialog: true });
+  // Signed out: a connected seat opens the chat directly, without the start page this test uses.
+  const ctx = await launchApp({ preseedToken: false, stayOnStart: true, simpleFileDialog: true });
   const out = process.env.HPS_NATIVE_EVIDENCE_DIR!;
   try {
     const second = join(ctx.userDataDir, 'second-workspace');

@@ -125,6 +125,11 @@ interface State {
   aiNotice: string | null;          // #320 — AI disclosure at session start (host-gated)
   /** REQ-STUDIO-STEER-NOW — the learner request the current turn answers (host streamStart), if any. */
   streamFor: string | null;
+  /** #5316 — the Service refuses the running turn: `refused` from the first refusal, `waiting` once the line shows. */
+  delay: "none" | "refused" | "waiting";
+  /** The learner stopped a turn the Service was refusing: the stop notice offers 다시 보내기. */
+  stopResend: boolean;
+  errorRetryAfter: number | null;   // seconds the Service itself named
   stopNotice: string | null;        // #497 — Stop 을 눌러 턴이 끊겼음을 알리는 인라인 안내
   /** REQ-STUDIO-TASK-RUN-STATE — how this view's last turn ended; null until one ends here. */
   lastOutcome: TaskTurnOutcome;
@@ -169,11 +174,12 @@ type Action =
   | { type: "aiDisclosure"; text: string }
   /** `failed` — the host closed the stream but the turn's result was a failure (#751 U4). `dismissed` — the learner closed the error banner; the outcome stays. */
   | { type: "streamEnd"; failed?: boolean; dismissed?: boolean }
+  | { type: "turnDelay"; streamId: string; state: import("../../src/turnDelay").TurnDelayState }
   | { type: "streamStopped"; by?: "instructor" }
   | { type: "worldOpened"; id: string }
   | { type: "publishStart" }
   | { type: "publishResult"; state: "uploading" | "done" | "error"; url?: string; message?: string }
-  | { type: "streamError"; error: string; activityUnavailable?: import("../../src/activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryable?: boolean; trialEndCard?: TrialEndCardView | AllowanceEndCardView; safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView }
+  | { type: "streamError"; error: string; activityUnavailable?: import("../../src/activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryAfterSeconds?: number; retryable?: boolean; trialEndCard?: TrialEndCardView | AllowanceEndCardView; safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView }
   | { type: "answerAttemptSelected"; root: ChatMessage }
   | { type: "userSent"; text: string; images?: string[]; toolMode?: TurnToolMode; id?: string; editOf?: string; retryOf?: string }
   /** D-028 — the host saved this send's attached photos; append their paths to the message. */
@@ -214,6 +220,9 @@ const initialState: State = {
   aiNotice: null,
   streamFor: null,
   stopNotice: null,
+  delay: "none",
+  stopResend: false,
+  errorRetryAfter: null,
   lastOutcome: null,
   openWorldId: null,
   publish: null,
@@ -237,6 +246,8 @@ function reducer(state: State, action: Action): State {
         progressSince: Date.now(),
         streamFor: action.userMessageId ?? null,
         error: null,
+        delay: "none",
+        stopResend: false,
         stopNotice: null,   // #497 — 새 턴이 시작되면 이전 중지 안내는 사라진다
         lastOutcome: null,
         // #503 — 직전 턴의 툴 줄을 **비우지 않는다**. 예전에는 여기서 toolLog 를
@@ -335,9 +346,14 @@ function reducer(state: State, action: Action): State {
         error: null,
         errorRequestId: null,
         errorRunbookUrl: null,
+        stopResend: action.by !== "instructor" && state.delay !== "none",
+        delay: "none",
         stopNotice: action.by === "instructor" ? INSTRUCTOR_STOP_NOTICE : STOP_NOTICE,
         lastOutcome: "stopped",
       };
+    case "turnDelay":
+      // A late word about another turn changes nothing.
+      return action.streamId !== state.streamId ? state : { ...state, delay: action.state === "clear" ? "none" : action.state };
     case "streamError":
       return {
         ...state,
@@ -350,6 +366,8 @@ function reducer(state: State, action: Action): State {
         errorRunbookUrl: action.runbookUrl ?? null,
         errorRetry: action.retry !== false,
         errorRetryInline: action.retry === true,
+        errorRetryAfter: action.retryAfterSeconds ?? null,
+        delay: "none",
         trialEndCard: action.trialEndCard ?? null,
         safetyNotice: action.safetyNotice ?? null,
         // #2442: typed allowance endings are access decisions, not broken turns. "오늘" only when the host says midnight reopens it.
@@ -377,6 +395,7 @@ function reducer(state: State, action: Action): State {
         // when a model turn actually takes them, so a send turned away earlier leaves them visible.
         fileAttachError: null,
         fileAttachNotice: null,
+        stopResend: false,
         stopNotice: null,   // #497 — 다시 입력했으면 중지 안내는 역할을 다했다
         lastOutcome: null,
         timeline: {
@@ -610,8 +629,9 @@ export function App() {
         case "publishResult": dispatch({ type: "publishResult", state: msg.state, url: msg.url, message: msg.message }); break;
         case "downloadQuestion": setDownloadPending(msg.pending === true); break;
         case "streamEnd":   dispatch({ type: "streamEnd", failed: msg.failed === true }); break;
+        case "turnDelay": dispatch({ type: "turnDelay", streamId: msg.streamId, state: msg.state }); break;
         case "streamStopped": dispatch({ type: "streamStopped", by: msg.by }); break;
-        case "streamError": dispatch({ type: "streamError", error: msg.error, activityUnavailable: msg.activityUnavailable, requestId: msg.requestId, runbookUrl: msg.runbookUrl, retry: msg.retry, retryable: msg.retryable, trialEndCard: msg.trialEndCard, safetyNotice: msg.safetyNotice }); break;
+        case "streamError": dispatch({ type: "streamError", error: msg.error, activityUnavailable: msg.activityUnavailable, requestId: msg.requestId, runbookUrl: msg.runbookUrl, retry: msg.retry, retryAfterSeconds: msg.retryAfterSeconds, retryable: msg.retryable, trialEndCard: msg.trialEndCard, safetyNotice: msg.safetyNotice }); break;
         case "actionResult": /* not yet routed to UI */ break;
         case "attachImage": setIncomingImage({ dataUrl: msg.dataUrl, nonce: Date.now(), name: msg.name }); break;
         case "webviewTestCrash": setShouldCrash(true); break;
@@ -917,6 +937,9 @@ export function App() {
         onStyleTweakSet={(id, prop, value) => postToHost({ type: "styleTweakSet", id, prop, value })}
         aiNotice={state.aiNotice}
         stopNotice={state.stopNotice}
+        stopResend={state.stopResend && hasLastUserPrompt && !state.streamId}
+        turnDelayed={!!state.streamId && state.delay === "waiting"}
+        errorRetryAfter={state.errorRetryAfter}
         streamFor={state.streamFor}
         openWorldId={state.openWorldId}
         publish={state.publish}

@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test';
-import {launchApp,closeApp,startFrame,chatFrame} from '../fixtures/app';
+import {launchApp,closeApp,chatFrame} from '../fixtures/app';
+import {withModelList} from '../fixtures/chat-actions';
 import {readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 
@@ -11,12 +12,12 @@ test('adult model comparison: actual model picker, provider replies and usage re
  const results:any[]=[];
  const receipts=()=>existsSync(join(out,'model-usage.json'))?JSON.parse(readFileSync(join(out,'model-usage.json'),'utf8')):[];
  try {
-  const start=await startFrame(ctx.win);await start.getByRole('button',{name: /^(?:이어서 하기|수업 시작하기)$/}).click();
   const chat=await chatFrame(ctx.win),input=chat.getByRole('textbox',{name:/보낼 메시지/});
-  const select=chat.getByRole('combobox',{name:'대화 모델'});
-  await expect(select.locator('option')).toHaveCount(15);
-  for(const model of ['glm-5.2','gemini-3.5-flash','claude-haiku-4-5','gpt-5.6-luna','gpt-5.6-terra','gpt-5.6-sol']){
-   await select.selectOption(model);
+  const models=['glm-5.2','gemini-3.5-flash','claude-haiku-4-5','gpt-5.6-luna','gpt-5.6-terra','gpt-5.6-sol'];
+  // The practice profile serves the whole catalogue, which grows; the compared models must be in it.
+  await withModelList(chat,async select=>{for(const model of models)await expect(select.locator(`option[value="${model}"]`)).toHaveCount(1);});
+  for(const model of models){
+   await withModelList(chat,select=>select.selectOption(model));
    const prompt='합성 연결 검사입니다. 오늘 산책을 시작하기 좋은 짧은 문장 하나를 한국어로 써주세요.';
    const before=receipts().length;
    await input.fill(prompt);await input.press('Enter');

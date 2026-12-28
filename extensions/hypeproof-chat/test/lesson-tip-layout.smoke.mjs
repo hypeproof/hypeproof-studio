@@ -45,7 +45,9 @@ try{
  await send({type:'streamEnd',streamId:'s1',messageId:'m1'});assert.equal((await tips()).length,1,'back after the turn');
  // Region A only moves forward (actionsFrom), so the walk is: dismiss the first step's tip, then
  // a hintless step (no tip at all), then a later hinted step (its own tip, not hidden by the first dismissal).
- const pick=async(id)=>{await browser.evaluate(`document.querySelector('button[data-step-id="${id}"]').click()`);await new Promise(r=>setTimeout(r,80));};
+ // Three names are drawn, and they move on when the learner's message goes out (SX-02): the host's history then holds one more.
+ const pick=async(id)=>{if(!await browser.evaluate(`!!document.querySelector('button[data-step-id="${id}"]')`))await send({type:'history',messages:[{id:'sent-before-'+id,role:'user',content:'다음 단계로 갈게요',createdAt:1}]});
+  await browser.evaluate(`document.querySelector('button[data-step-id="${id}"]').click()`);await new Promise(r=>setTimeout(r,80));};
  await browser.evaluate(`document.querySelector('.hps-lesson-tip-dismiss').click()`);await new Promise(r=>setTimeout(r,80));
  assert.equal((await tips()).length,0,'dismissed');
  assert.ok(await browser.evaluate(`document.activeElement===document.querySelector('.hps-input textarea')`),'focus returns to the composer');

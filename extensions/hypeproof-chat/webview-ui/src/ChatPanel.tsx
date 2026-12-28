@@ -16,7 +16,7 @@ import { MemoryNotice } from "./MemoryNotice";
 import { SteerDelivery, type SteerDeliverySnapshot } from './SteerDelivery';
 import { AccuracyEducation, useAccuracyEducation } from "./AccuracyEducation";
 import './answerAttempts.css';
-import { visibleAttempts, ATTEMPT_HISTORY_NOTE } from '../../src/answerAttempts';
+import { visibleAttempts, offersVersions, ATTEMPT_HISTORY_NOTE } from '../../src/answerAttempts';
 import { AttemptPager } from './AttemptPager';
 import { AnnotationTray } from "./AnnotationTray";
 import { StyleTweakPanel } from "./StyleTweakPanel";
@@ -48,7 +48,7 @@ import { latestPage, type PageCardView } from '../../src/pageCard';
 import type { TurnReviewView } from '../../src/turnReviewView';
 import { MissingFolderNotice } from './MissingFolderNotice';
 import { LowDiskBar } from './LowDiskBar';
-import { BusyBanner, busyBannerShown } from './BusyBanner';
+import { BusyBanner, TurnDelayLine, busyBannerShown } from './BusyBanner';
 import { SERVICE_STATUS_POLL_MS } from '../../src/serviceStatus';
 import { PerfTracePill } from './PerfTracePill';
 import { PreviewRecoveryNotice } from './PreviewRecoveryNotice';
@@ -101,7 +101,7 @@ import { errorBannerPresentation } from "./errorBannerPresentation";
 import {NativeObservationPanel} from './NativeObservationPanel';
 import { MissionHeader } from './MissionHeader';
 import { useStickyEdges } from "./stickyEdges";
-import { recordShownBy, recordViewKey, stepViewOnPick, stepViewOnState, taskFlowSeat, type StepViewSettled } from './missionHeaderLogic';
+import { oneStepPress, recordShownBy, recordViewKey, stepViewOnPick, stepViewOnState, taskFlowSeat, type StepViewSettled } from './missionHeaderLogic';
 import { EvidenceDrawer } from './EvidenceDrawer';
 import { CompletionGate } from './CompletionGate';
 import { LessonStepPanel, rehearsalVerdictSentence } from './LessonStepPanel';
@@ -192,6 +192,9 @@ import {
   type RunnerFace,
 } from "./runner";
 
+/** #5316 — the stop notice when 다시 보내기 stands beside it. */
+const STOP_RESEND_NOTICE = "답변을 멈췄어요. 다시 보내거나 새로 적어 주세요.";
+
 /** One disclosure per answer, shared by page artifacts and the host's change review. */
 function TurnResult({ turnId, card, review, focus, compact, previewPath }: {
   turnId: string;
@@ -268,6 +271,12 @@ interface Props {
   sendLocked?: boolean;
   aiNotice: string | null;             // #320 — AI disclosure at session start
   stopNotice: string | null;           // #497 — notice that the turn was cut off by Stop
+  /** #5316 — the learner stopped a turn the Service was refusing: the notice offers 다시 보내기. */
+  stopResend?: boolean;
+  /** #5316 — the Service has refused the running turn for 5 s: one line above the message box says so. */
+  turnDelayed?: boolean;
+  /** Seconds the Service itself asked to wait before 다시 보내기. */
+  errorRetryAfter?: number | null;
   /** REQ-STUDIO-STEER-NOW — the learner request the running turn answers (host streamStart), if any. */
   streamFor?: string | null;
   /** #649 — id of the world currently open (the host's worldOpened). Used only to highlight the strip. */
@@ -309,7 +318,7 @@ interface Props {
   onSelectAttempt?: (rootId: string, attemptId: string, choose: boolean) => void;
   onRetry: (prompt: string, source?: ChatMessage) => void;
   onRetryLast: () => void;
-  /** UX W4 — the failure is retryable (529, timeout, stalled): keep the composer, 다시 시도 inside the failed turn, no support card. */
+  /** UX W4 — the failure is retryable (502, 503, 504, 529, timeout, stalled): keep the composer, 다시 보내기 inside the failed turn, no support card. */
   errorRetryInline?: boolean;
   /** CGP-CHAT-R-002 — resend an edited copy of the latest prompt. Absent: no "수정". */
   onEditResend?: (original: ChatMessage, editOf: string, text: string, images: string[]) => boolean | void;
@@ -392,7 +401,14 @@ function useSmallPanel(beforeChange: () => void): boolean {
   }, []);
   return small;
 }
-function ConversationSupport({ compact, rehearsal, children }: { compact: boolean; rehearsal: boolean; children: ReactNode }) {
+function ConversationSupport({ compact, work, stepId, rehearsal, children }: { compact: boolean; /** The rail holds the learner's work block: open, in its own scrolling box. */ work: boolean; stepId: string | null; rehearsal: boolean; children: ReactNode }) {
+  // The box starts at the current step: its guidance row, then the block. What stands above (the goal) is a scroll away.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const step = work ? box.current?.querySelector(".hp-step-work")?.previousElementSibling : null;
+    if (step && box.current) box.current.scrollTop += step.getBoundingClientRect().top - box.current.getBoundingClientRect().top;
+  }, [work, stepId]);
+  if (work) return <div ref={box} className="hps-class-work">{children}</div>;
   return compact ? <details className="hps-conversation-support"><summary>{rehearsal ? "수업 안내 · 도움 · 리허설 결과 보내기" : "수업 안내 · 도움"}</summary>{children}</details> : <>{children}</>;
 }
 
@@ -1165,7 +1181,8 @@ export function ChatPanel(props: Props) {
   const automationCompact = config?.profile?.automations?.enabled === true;
   // REQ-STUDIO-CLASS-CHAT-VISIBLE — a learner's class seat with a lesson: the lesson rail and the conversation settings
   // fold to one row each, so the conversation keeps the screen. A rehearsal seat folds too: the instructor tries what the learner will see. A
-  // lesson with a work block (a step's `ui`) keeps the open rail: that block is the learner's work, not guidance. Once this
+  // lesson with a work block (a step's `ui`) keeps the open rail in a scrolling box of its own: that block is the learner's work, not
+  // guidance. A class without a lesson has nothing to fold: help and approval stay one press away, as one row each. Once this
   // panel has shown such a block it stays open for that course, whatever version follows: folding would re-mount the rail and
   // lose which cards are open.
   const railLesson = config?.profile?.lesson;
@@ -1173,7 +1190,10 @@ export function ChatPanel(props: Props) {
   const workBlocks = useRef<{ lesson: string | null; seen: boolean }>({ lesson: null, seen: false });
   if (railLessonId && workBlocks.current.lesson !== railLessonId) workBlocks.current = { lesson: railLessonId, seen: false };
   if (railLesson?.content.steps.some(s => stepMaterial(railLesson, s.id))) workBlocks.current.seen = true;
-  const classChat = !personalWorkspace && !automationCompact && !!railLesson && !workBlocks.current.seen;
+  const classWithoutLesson = !!config?.profile && !railLesson && (config.activity?.kind === "classroom" || config.profile.activity_kind === "classroom" || !!config.profile.invite_track);
+  const classSeat: "folded" | "work" | "rows" | null = personalWorkspace || automationCompact ? null
+    : railLesson ? (workBlocks.current.seen ? "work" : "folded") : classWithoutLesson ? "rows" : null;
+  const classChat = classSeat !== null;
   // Beside an open page, or in a low window, the tip would take the conversation's room: it moves into the folded guidance with all its buttons.
   // Moving it re-mounts it, so a button of the tip that holds the focus gets it back (in the fold, which then opens).
   const tipFocus = useRef<number>(-1);
@@ -1181,7 +1201,7 @@ export function ChatPanel(props: Props) {
     const row = document.activeElement?.closest(TIP_ROW);
     tipFocus.current = row ? [...row.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement) : -1;
   });
-  const tipFolded = smallPanel && classChat;
+  const tipFolded = smallPanel && classSeat === "folded";
   const stickyEdges = useStickyEdges();
   useLayoutEffect(() => {
     const index = tipFocus.current;
@@ -1255,6 +1275,11 @@ export function ChatPanel(props: Props) {
   }, [steerPending]);
   // "보냈어요" only once the host started the next turn; a send turned away (error before start) drops the marker.
   useEffect(() => { if (streaming) setSteerMarks((marks) => steerMarksAccept(marks, messages, props.streamFor)); else if (error) setSteerMarks(steerMarksRefuse); }, [streaming, error, props.streamFor, messages]);
+  /** 다시 보내기 on a failed or stopped turn: the same words and pictures, once. */
+  const resendLast = () => {
+    if (composerBlockedByEdit(editingId, editableId)) { setImgNote(EDIT_OPEN_NOTE); return; }
+    recoverToComposer(() => { sendWhenOnline(props.onRetryLast, 'press'); });
+  };
   const steerMarkAfter = (id: string) => {
     const mark = steerMarks.find((m) => m.id === id);
     return mark ? <div className="hps-stop-notice hps-steer-mark" role="note"><span className="hps-stop-notice-icon"><ChatIcon kind="stop" size={16} /></span>{mark.sent ? STEER_STOPPED_MARK : STEER_SENDING_MARK}</div> : null;
@@ -1446,6 +1471,14 @@ export function ChatPanel(props: Props) {
       uncoverConversation(own);
     }
   }, [messages.length, streaming, personalWorkspace, props.questionId, !!props.questionPanel]);
+  // #5316 — the quiet-turn hint arrives without a message, so it used to stay under the edge of the conversation. The
+  // waiting line makes the conversation shorter, which would cover its last lines.
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller || !(longStepAnnouncement || props.turnDelayed) || personalWorkspace || reader.current.up) return;
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: scrollBehavior() });
+    uncoverConversation(false);
+  }, [longStepAnnouncement, props.turnDelayed, personalWorkspace]);
 
   // NOTE: the early return into the naming card sits **below this component's last
   // hook**. It must not go here (between hooks) — see the "Hook order" comment below.
@@ -2196,7 +2229,7 @@ export function ChatPanel(props: Props) {
       className={`hps-shell${automationCompact ? " hps-shell-automation" : ""}${dragActive ? " hps-shell-drag" : ""}${props.questionPanel ? " hps-shell-question" : ""}${config?.rehearsalSeat ? " hps-shell-rehearsal" : ""}`}
       data-chat-detail={personalWorkspace ? 'personal' : undefined}
       data-coach-layout={compactLayout ? 'compact' : undefined}
-      data-class-chat={classChat ? '' : undefined}
+      data-class-chat={classSeat === "folded" ? "" : classSeat ?? undefined}
       data-text-size={normalizeTextSize(config?.textSize) === 'base' ? undefined : normalizeTextSize(config?.textSize)}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -2335,6 +2368,7 @@ export function ChatPanel(props: Props) {
         goal={goalOfLesson(studentGoal, config?.profile?.lesson)?.goal || null}
         currentStepId={currentStepId}
         onSelectStep={pickStep}
+        onePress={oneStepPress(config?.profile) ? { sent: messages.filter(m => m.role === 'user').at(-1)?.id ?? null } : null}
         onJumpToStep={jumpToStep}
         onOpenPage={newestPage ? () => postToHost({ type: "pageCardOpen", ...newestPage }) : null}
         onSavePage={newestPage ? () => postToHost({ type: "pageFileSave", ...newestPage }) : null}
@@ -2366,7 +2400,7 @@ export function ChatPanel(props: Props) {
       {updateBanner}
 
       {classChat && instructorInbox}
-      <ConversationSupport compact={automationCompact || classChat} rehearsal={config?.rehearsalSeat === true}>
+      <ConversationSupport compact={automationCompact || classSeat === "folded"} work={classSeat === "work"} stepId={currentStepId} rehearsal={config?.rehearsalSeat === true}>
         {tipFolded && lessonTipRow}
       {/* AE-01 (#554) — "내 목표": the learner's own goal and completion criteria, in the rail right under region A.
           Region A keeps drawing the lesson's own criteria from the design file; this block never touches them.
@@ -2596,7 +2630,7 @@ export function ChatPanel(props: Props) {
               focus={reviewFocus?.turnId === turnResults.get(m.id)!.turnId ? reviewFocus : null} />
           </PanelBoundary>}
         {(() => {
-            const group = attempts.groups.find(group => group.attempts.length > 1 && (group.attempts[group.index].lines.at(-1)?.id ?? group.root.id) === m.id);
+            const group = attempts.groups.find(group => offersVersions(group) && (group.attempts[group.index].lines.at(-1)?.id ?? group.root.id) === m.id);
             if (!group || !props.onSelectAttempt) return null;
             const locked = streaming || !!props.sendPending || !!props.sendLocked || unavailable;
             const selected = group.attempts[group.index].user.id;
@@ -2620,7 +2654,7 @@ export function ChatPanel(props: Props) {
         {streaming && props.progressSince !== undefined && <PanelBoundary key={props.runningStreamId ?? "active-turn"} panel="long-step"><LongStepHintLine
           since={props.progressSince}
           step={longStep?.step ?? null}
-          turn={{ streaming, stalled: !!error, approvalPending: !!props.progressApprovalPending, downloadPending: !!props.downloadPending }}
+          turn={{ streaming, stalled: !!error || !!props.turnDelayed, approvalPending: !!props.progressApprovalPending, downloadPending: !!props.downloadPending }}
           onStop={() => { restoreQueuedToDraft(); props.onCancel(); }}
           onAnnounce={setLongStepAnnouncement}
         /></PanelBoundary>}
@@ -2691,7 +2725,8 @@ export function ChatPanel(props: Props) {
         {props.stopNotice && (
           <div className="hps-stop-notice">
             <span className="hps-stop-notice-icon"><ChatIcon kind="stop" size={16} /></span>
-            {props.stopNotice}
+            {props.stopResend ? STOP_RESEND_NOTICE : props.stopNotice}
+            {props.stopResend && <button type="button" className="hps-error-banner-retry" data-testid="stop-resend" onClick={resendLast}>다시 보내기</button>}
           </div>
         )}
 
@@ -2768,9 +2803,10 @@ export function ChatPanel(props: Props) {
             message={error}
             requestId={props.errorRequestId}
             runbookUrl={props.errorRunbookUrl}
-            // UX W4: a retryable failed turn keeps its own 다시 시도 even while a kept message waits below.
+            // UX W4: a retryable failed turn keeps its own 다시 보내기 even while a kept message waits below.
             canRetry={props.canRetryLast && (retryInline || recovered.length === 0)}
-            onRetry={() => { if (composerBlockedByEdit(editingId, editableId)) { setImgNote(EDIT_OPEN_NOTE); return; } recoverToComposer(() => { sendWhenOnline(props.onRetryLast, 'press'); }); }}
+            onRetry={resendLast}
+            retryAfterSeconds={props.errorRetryAfter ?? undefined}
             onDismiss={() => recoverToComposer(props.onDismissError)}
             onReport={() => props.onReportProblem("error")}
             onDiagnose={props.onDiagnose}
@@ -2814,7 +2850,9 @@ export function ChatPanel(props: Props) {
         <PerfTracePill />
         {lowDisk && <LowDiskBar notice={lowDisk} />}
         {/* CGP-AGENT-R-031: renders nothing unless the Service reads busy; never holds a send. */}
-        {busyBannerShown(serviceBusy, busyDismissed) && <BusyBanner onDismiss={() => { setBusyDismissed(true); postToHost({ type: "serviceStatusDismiss" }); textareaRef.current?.focus({ preventScroll: true }); }} />}
+        {/* #5316: this turn is being refused. One line at a time: it says more than the general one below. */}
+        {props.turnDelayed && <TurnDelayLine />}
+        {!props.turnDelayed && busyBannerShown(serviceBusy, busyDismissed) && <BusyBanner onDismiss={() => { setBusyDismissed(true); postToHost({ type: "serviceStatusDismiss" }); textareaRef.current?.focus({ preventScroll: true }); }} />}
         {/* CGP-KNOW-R-031: the one-time memory notice; renders nothing unless the host says it is due here. */}
         <MemoryNotice scopeKey={JSON.stringify([activityId, taskId])} streaming={streaming} onDone={() => textareaRef.current?.focus({ preventScroll: true })} />
         {props.refusal && <RefusalBanner onDismiss={() => {
@@ -4327,6 +4365,7 @@ function splitFences(content: string): FenceSeg[] {
 
 function ErrorBanner({
   inlineRetry = false,
+  retryAfterSeconds,
   message,
   requestId,
   runbookUrl,
@@ -4337,8 +4376,10 @@ function ErrorBanner({
   onDiagnose,
   audience = "classroom",
 }: {
-  /** UX W4 — the host marked this failure retryable: the banner is the failed turn and holds 다시 시도. */
+  /** UX W4 — the host marked this failure retryable: the banner is the failed turn and holds 다시 보내기. */
   inlineRetry?: boolean;
+  /** The Service named a time: the button is locked and counts down until then. */
+  retryAfterSeconds?: number;
   message: string;
   requestId: string | null;
   runbookUrl: string | null;
@@ -4352,13 +4393,15 @@ function ErrorBanner({
   // Spot common transport-layer signals so the framing is honest about the
   // recovery path. We don't try to classify perfectly — just enough to pick
   // between "연결 끊김" (worth retrying) and "토큰/세션 문제" (go to the instructor).
-  const { icon, title, tone, retryAfterSeconds } = errorBannerPresentation(message);
-  // A busy server: a short countdown before trying again. It only informs; 다시 시도 stays available.
+  const { icon, title, tone } = errorBannerPresentation(message);
+  // Only a time the Service itself named locks 다시 보내기. Counted from the clock, so a throttled window stays right.
+  // It never sends by itself.
   const [waitLeft, setWaitLeft] = useState(retryAfterSeconds ?? 0);
   useEffect(() => {
     setWaitLeft(retryAfterSeconds ?? 0);
     if (!retryAfterSeconds) return undefined;
-    const id = setInterval(() => setWaitLeft((n) => Math.max(0, n - 1)), 1000);
+    const end = Date.now() + retryAfterSeconds * 1000;
+    const id = setInterval(() => setWaitLeft(Math.max(0, Math.ceil((end - Date.now()) / 1000))), 500);
     return () => clearInterval(id);
   }, [message, retryAfterSeconds]);
   // Free start D4 — a scheduled state (the drained daily cap) is announced politely and offers
@@ -4376,11 +4419,6 @@ function ErrorBanner({
       <div className="hps-error-banner-body">
         <div className="hps-error-banner-title">{title}</div>
         <div className="hps-error-banner-msg">{message}</div>
-        {retryAfterSeconds ? (
-          <div className="hps-error-banner-wait" role="timer">
-            {waitLeft > 0 ? `${waitLeft}초 뒤에 다시 시도해 보세요` : "이제 다시 시도해 보세요"}
-          </div>
-        ) : null}
         {runbookUrl && (
           <div className="hps-error-banner-runbook">
             {/* CGP-ART-R-008: the host decides where a link opens; a raw target=_blank anchor would reach the system browser. */}
@@ -4397,8 +4435,8 @@ function ErrorBanner({
       </div>
       <div className="hps-error-banner-actions">
         {canRetry && !notice && (
-          <button className="hps-error-banner-retry" onClick={onRetry} {...(inlineRetry ? { style: { minHeight: 40 } } : {})}>
-            {inlineRetry ? "다시 시도" : "다시 보내기"}
+          <button className="hps-error-banner-retry" onClick={onRetry} disabled={waitLeft > 0} {...(inlineRetry ? { style: { minHeight: 40 } } : {})}>
+            {waitLeft > 0 ? `다시 보내기 (${waitLeft}초)` : "다시 보내기"}
           </button>
         )}
         {!notice && (

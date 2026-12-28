@@ -398,7 +398,7 @@
         "ADM-CMT-06"
       ],
       "inline_prefixes": [],
-      "sha256": "5dff00518d1456e7925df23b1bab381f58ef1136d964fa4c801a43d1358ae6e6",
+      "sha256": "15ff5aa088b5e345a2fed894c0c80e3b2907d37da83809f090eafbf78ed44fc9",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/classroom-admin.md",
@@ -694,7 +694,7 @@
       "inline_prefixes": [
         "SX"
       ],
-      "sha256": "e4a2ea61ebd41f51b147ccb76186b9d0c530da5e40eef3aeeb53fa2531e0f797",
+      "sha256": "6dd81c43ade2595083d6964bc0b90fad401a22b938295ba7986b79adcf66f864",
       "owner": "jayleekr",
       "intent": "docs/intents/studio-learning-experience.md",
       "design": "docs/design/studio-learning-experience.md",

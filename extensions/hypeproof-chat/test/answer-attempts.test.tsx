@@ -57,6 +57,13 @@ for (const config of [personal,classroom()]) {
   const html=render({messages:rows.slice(0,3)});ok(html.includes('2/2'),'pager lost on failed attempt');
   ok(html.includes('disabled="" aria-pressed="false"'),'empty attempt can be chosen');
  });
+ t('no switch when the other try has no answer',()=>{
+  const tries=[rows[0],rows[2],rows[3]];
+  const html=render({messages:tries});ok(html.includes('두번째 내용'),'the answer is missing');
+  ok(!html.includes('2/2')&&!html.includes('이걸 쓸래요'),'a switch to an empty try');
+  const none=render({messages:[rows[0],rows[2]]});ok(!none.includes('2/2')&&!none.includes('이걸 쓸래요'),'a switch between two empty tries');
+  const three=render({messages:[...rows,{id:'u3',role:'user',content:'질문 하나',createdAt:5,retryOf:'u1'} as ChatMessage]});ok(three.includes('3/3'),'two answers and an empty try keep the switch');
+ });
  t('selected old answer and choice restore',()=>{
   const messages=rows.map(m=>m.id==='u1'?{...m,visibleAttemptId:'u1',chosenAttemptId:'u1'}:m);
   const html=render({messages});ok(html.includes('첫번째 내용')&&!html.includes('두번째 내용'),'selection not shown');

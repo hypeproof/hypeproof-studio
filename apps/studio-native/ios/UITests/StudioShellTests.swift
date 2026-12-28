@@ -1173,6 +1173,121 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(input.value as? String, "계속 쓸게요")
         XCTAssertTrue(app.buttons["sharedSend"].isEnabled)
     }
+    // TC-1092
+    @MainActor func testObservationImportWithoutUploadServiceKeepsMaterialOnDeviceAndCancelKeepsDraft() throws {
+        let app = launch("observation-import")
+        let signIn = app.buttons["linkDesktop"]
+        enabled(signIn); signIn.tap()
+        let input = field(app)
+        input.tap(); input.typeText("삼각형 넓이")
+        let draftBefore = input.value as? String
+        XCTAssertTrue(draftBefore?.hasSuffix("삼각형 넓이") == true)
+        let entry = app.buttons["observationImportEntry"]
+        enabled(entry); entry.tap()
+        XCTAssertTrue(app.navigationBars["관찰 가져오기"].waitForExistence(timeout: 10))
+        // Nothing is chosen on its own, and this build has no upload service: no send control at all.
+        XCTAssertFalse(app.buttons["observationSend"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["observationPreview-original"].firstMatch.exists)
+        let project = app.buttons["observationProject-P1"]
+        enabled(project); project.tap()
+        let material = app.buttons["observationMaterial-M2"]
+        enabled(material); material.tap()
+        XCTAssertFalse(app.buttons["observationSend"].exists)
+        // The material stays on this device; nothing says it was or will be sent.
+        let notice = app.descendants(matching: .any)["observationLocalNotice"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertEqual(notice.label, "고른 자료는 이 기기에 남아 있어요.")
+        XCTAssertFalse(app.descendants(matching: .any)["observationPending"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["observationWaiting"].firstMatch.exists)
+        // Layers come from the picked file; missing extracted text and AI interpretation read as not available.
+        let original = app.descendants(matching: .any)["observationPreview-original"].firstMatch
+        let extracted = app.descendants(matching: .any)["observationPreview-extracted"].firstMatch
+        let ai = app.descendants(matching: .any)["observationPreview-ai"].firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        XCTAssertEqual(original.label, "원본, 가져온 그대로. 사진2.jpg")
+        XCTAssertEqual(extracted.label, "추출 텍스트, 내가 고칠 수 있음. 없음")
+        if !ai.exists { app.collectionViews.firstMatch.swipeUp() }
+        XCTAssertTrue(ai.waitForExistence(timeout: 5))
+        XCTAssertEqual(ai.label, "AI 해석, 사람이 쓴 내용이 아님. 없음")
+        XCTAssertFalse(app.staticTexts["삼각형 밑변 6 높이 4"].exists)
+        // Cancelling returns to the conversation with the draft untouched.
+        app.buttons["observationCancel"].tap()
+        let back = field(app)
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        XCTAssertEqual(back.value as? String, draftBefore)
+    }
+    // TC-1056
+    // TC-1066
+    // TC-1069
+    // TC-1072
+    // TC-1079
+    // Scenario review:63962:TC-1066:1
+    // Scenario review:63962:TC-1066:2
+    @MainActor func testQuizTaskScreenChangeRequestShowsReturnedVersionOnSameTask() throws {
+        let app = launch("quiz-change")
+        let signIn = app.buttons["linkDesktop"]
+        enabled(signIn); signIn.tap()
+        // One entry point opens the quiz task screen with the open task and its shown version.
+        let entry = app.buttons["quizTaskEntry"]
+        enabled(entry); entry.tap()
+        XCTAssertTrue(app.navigationBars["퀴즈 과제"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["quizTaskID"].label, "Q1")
+        XCTAssertEqual(app.staticTexts["quizShownVersion"].label, "v1")
+        XCTAssertFalse(app.staticTexts["quizChangeError"].exists)
+        // The change-request button sends one request; the same screen then shows v2 with Q1 still open.
+        let button = app.buttons["quizChangeRequestButton"]
+        enabled(button); button.tap()
+        let version = app.staticTexts["quizShownVersion"]
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'v2'"), object: version)
+        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 10), .completed, "The host's v2 must be shown.")
+        XCTAssertEqual(app.staticTexts["quizTaskID"].label, "Q1")
+        XCTAssertTrue(app.navigationBars["퀴즈 과제"].exists)
+        XCTAssertFalse(app.staticTexts["quizChangeError"].exists)
+        // The request went through save, check and done, and the three observation lines are separate.
+        let status = app.staticTexts["quizRequestStatus"]
+        XCTAssertEqual(status.label, "완료")
+        XCTAssertEqual(app.staticTexts["quizRequestTrail"].label, "저장됨 → 확인 중 → 완료")
+        XCTAssertFalse(app.staticTexts["quizUnreachableReason"].exists)
+        XCTAssertEqual(app.staticTexts["quizObservationSource"].label, "소스: 통과")
+        XCTAssertEqual(app.staticTexts["quizObservationIntegration"].label, "로컬 Service-host 통합: 관찰 없음")
+        XCTAssertEqual(app.staticTexts["quizObservationInstalledHost"].label, "설치 호스트/모바일: 관찰 없음")
+        // The fake host now rejects with the reason offline: the screen says so and keeps Q1 and its shown version.
+        XCTAssertTrue(button.isEnabled)
+        button.tap()
+        let failed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == '실패: offline'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [failed], timeout: 10), .completed, "The rejection reason must be shown.")
+        XCTAssertEqual(app.staticTexts["quizRequestTrail"].label, "저장됨 → 확인 중 → 실패: offline")
+        XCTAssertEqual(app.staticTexts["quizUnreachableReason"].label, "도달 불가 이유: offline")
+        XCTAssertEqual(app.staticTexts["quizObservationInstalledHost"].label, "설치 호스트/모바일: 관찰 없음")
+        XCTAssertEqual(app.staticTexts["quizTaskID"].label, "Q1")
+        XCTAssertEqual(app.staticTexts["quizShownVersion"].label, "v2")
+        // The host accepts the next send but its re-check rejects with "stale": the re-check answer is what is shown.
+        // The status, reason and observation rows push the button down the list: scroll until it is on screen.
+        var scrolls = 0
+        while !button.exists && scrolls < 4 { app.swipeUp(); scrolls += 1 }
+        XCTAssertTrue(button.exists && button.isEnabled)
+        button.tap()
+        var back = 0
+        while !app.staticTexts["quizTaskID"].exists && back < 4 { app.swipeDown(); back += 1 }
+        let stale = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == '실패: stale'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [stale], timeout: 10), .completed, "The host re-check rejection must be shown.")
+        XCTAssertEqual(app.staticTexts["quizRequestTrail"].label, "저장됨 → 확인 중 → 실패: stale")
+        XCTAssertEqual(app.staticTexts["quizUnreachableReason"].label, "도달 불가 이유: stale")
+        XCTAssertEqual(app.staticTexts["quizTaskID"].label, "Q1")
+        XCTAssertEqual(app.staticTexts["quizShownVersion"].label, "v2")
+        // Closing returns to the conversation; the existing question screen and composer still work.
+        app.buttons["quizTaskClose"].tap()
+        // The built app on the simulator keeps the conversation outbox apart: the quiz request left
+        // no retry or send error there and the composer is still usable.
+        let composer = field(app)
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        XCTAssertTrue(composer.isEnabled)
+        XCTAssertFalse(app.buttons["sharedRetry"].exists)
+        XCTAssertFalse(app.staticTexts["sharedError"].exists)
+        let questions = app.buttons["accountQuestionsEntry"]
+        enabled(questions); questions.tap()
+        XCTAssertTrue(app.navigationBars["도착한 질문"].waitForExistence(timeout: 10))
+    }
     // TC-0790
     @MainActor func testQuestionOpenInAnotherConversationOpensTheSheetFromThisOne() throws {
         let app = launch("inline-question")
@@ -1329,6 +1444,24 @@ final class StudioJourneyTests: XCTestCase {
             object: copy)
         XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The person must be able to choose 답변 복사.")
     }
+    /// Taps 답변 복사 once, when the menu stands still, and checks that the menu closed. In main run 52060387653 the
+    /// menu took the touch but chose no row and stayed open; the case went on and failed at the paste instead.
+    @MainActor private func tapCopyInReplyMenu(_ copy: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        // The menu still moves when its rows appear, and `isHittable` can stay false for a row that takes a tap. So wait until
+        // the row has kept its place between two looks.
+        var place = CGRect.null, still = false
+        for _ in 0..<20 where !still {
+            let pause = XCTestExpectation(description: "menu moves"); pause.isInverted = true
+            _ = XCTWaiter.wait(for: [pause], timeout: 0.25)
+            let now = copy.exists ? copy.frame : .null
+            still = !now.isEmpty && now == place
+            place = now
+        }
+        XCTAssertTrue(still, "The reply menu did not come to rest, so 답변 복사 was not tapped.", file: file, line: line)
+        guard still else { return }
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 3), "The menu stayed open after the tap on 답변 복사, so nothing was copied.", file: file, line: line)
+    }
     // TC-0276
     @MainActor func testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard() throws {
         let app = launch("copy-reply"); signIn(app)
@@ -1341,7 +1474,7 @@ final class StudioJourneyTests: XCTestCase {
         let copy = app.buttons["copyReply"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 답변 복사 in its menu.")
         XCTAssertEqual(copy.label, "답변 복사")
-        copy.tap()
+        tapCopyInReplyMenu(copy)
         // The runner process may not read another app's pasteboard (Operation not authorized), so
         // paste what the app put on UIPasteboard.general into the composer and read it back.
         let composer = field(app)
@@ -1395,7 +1528,7 @@ final class StudioJourneyTests: XCTestCase {
                 predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", label), object: item)
             XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The menu must offer \(label).")
         }
-        copy.tap()
+        tapCopyInReplyMenu(copy)
         XCTAssertFalse(app.textViews["feedbackText"].exists)
         XCTAssertFalse(app.navigationBars["의견·문제 보내기"].exists)
         let composer = field(app)

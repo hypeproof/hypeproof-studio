@@ -619,13 +619,44 @@ final class TeamEntryUITests: XCTestCase {
         listMayGlide = true
     }
     private var listMayGlide = false
-    /// `isHittable`, or after a drag the same as a condition: it answers "not yet" where the direct read ends the case.
+    /// `isHittable`, but after a drag only once a fresh reading gives the row the same usable frame twice.
+    /// A row that a drag brought in can get a new accessibility entry while XCTest still holds the old one. The old
+    /// one then has the frame {{inf, inf}, {0, 0}}, and the question ends the case, as a predicate too, although the
+    /// row stands still on screen (run 52222391500 shard 4: the old entry {{inf, inf}, {0, 0}}, the new one
+    /// {{16, 520.3}, {370, 52}}). At most 3 s; only a real "yes" counts.
     @MainActor private func canBeTapped(_ item: XCUIElement) -> Bool {
         guard listMayGlide else { return item.isHittable }
-        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: item)
-        guard XCTWaiter.wait(for: [settled], timeout: 3) == .completed else { return false }
-        listMayGlide = false
-        return true
+        let deadline = Date().addingTimeInterval(3)
+        var last: CGRect?
+        repeat {
+            let frame = (try? item.snapshot())?.frame
+            if let frame, usableFrame(frame), frame == last, answersHittable(item) {
+                listMayGlide = false
+                return true
+            }
+            last = frame
+        } while Date() < deadline
+        return false
+    }
+    /// The entry can still be replaced between the reading and the question. That one message about this very element
+    /// means "ask the new entry", not a failed check, so `record` leaves it out while the question is open; every other
+    /// failure is recorded as before. Only the question stands inside, never a tap or an assertion. Each use leaves one
+    /// "Asked again" line in the log, to count them. Do not use XCTExpectFailure here: a failure that interrupts, such
+    /// as this question (not a plain assertion), ends the case at once and as passed, and the steps behind it never run.
+    @MainActor private func answersHittable(_ item: XCUIElement) -> Bool {
+        replacedEntryMessage = "Failed to determine hittability of \(item.description): Activation point invalid and no suggested hit points based on element frame"
+        replacedEntrySeen = false
+        let answer: Bool
+        do { defer { replacedEntryMessage = nil }; answer = item.isHittable }
+        guard replacedEntrySeen else { return answer }
+        XCTContext.runActivity(named: "Asked again after a replaced entry: \(name) \(item.description)") { _ in }
+        return false
+    }
+    private var replacedEntryMessage: String?
+    private var replacedEntrySeen = false
+    override func record(_ issue: XCTIssue) {
+        if let replacedEntryMessage, issue.compactDescription == replacedEntryMessage { replacedEntrySeen = true; return }
+        super.record(issue)
     }
     @MainActor private func revealFailure(_ app: XCUIApplication, _ item: XCUIElement, _ steps: [String], file: StaticString, line: UInt) {
         let name = "reveal-failure-" + String(item.description.prefix(60))
@@ -637,8 +668,8 @@ final class TeamEntryUITests: XCTestCase {
     /// real hittability. XCTest fails a case outright when asked whether an
     /// offscreen element is hittable ("Activation point invalid"), so
     /// isHittable is read only once the frame is inside the viewport (#4432).
-    /// The same failure came with the frame inside, right after a drag (run 52035688534
-    /// shard 5), probably because the List was still gliding; see canBeTapped.
+    /// The same failure came with the frame inside, right after a drag (runs 52035688534
+    /// shard 5 and 52222391500 shard 4); see canBeTapped.
     @MainActor private func listReveal(_ app: XCUIApplication, _ item: XCUIElement, containerID: String? = nil,
                                        toward preferred: RevealDirection = .towardEnd, file: StaticString = #filePath, line: UInt = #line) {
         var steps: [String] = []

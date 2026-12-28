@@ -225,8 +225,12 @@ for (const [label, start, call, kind] of PATHS) {
     ok(!guarded(planted, call), "check accepted an unguarded path");
   });
 }
-t("retry-last (error banner) goes through the guard", () =>
-  ok(/onRetry=\{\(\) => \{[^\n]*recoverToComposer\(\(\) => \{ sendWhenOnline\(props\.onRetryLast, 'press'\)/.test(panel), "retry-last"));
+t("retry-last (error banner and stop notice) goes through the guard", () => {
+  ok(/const resendLast = \(\) => \{[^}]*\}\s*recoverToComposer\(\(\) => \{ sendWhenOnline\(props\.onRetryLast, 'press'\)/.test(panel), "retry-last");
+  // The two buttons share it, and nothing else reaches onRetryLast.
+  ok(panel.includes("onRetry={resendLast}") && panel.includes("onClick={resendLast}"), "both buttons");
+  ok(panel.split("props.onRetryLast").length === 2, "one caller");
+});
 t("ask-again on an answer goes through the guard", () =>
   ok(/onRetry=\{\(prompt, source\) => \{ sendWhenOnline\(\(\) => props\.onRetry\(prompt, source\), 'press'\)/.test(panel), "ask again"));
 /** A host call must execute inside the first callback argument of the offline guard.

@@ -64,6 +64,8 @@ struct SharedConversationView: View {
     }
     @StateObject private var voice = VoiceController()
     @State private var showQuestions = false
+    @State private var quizTask: QuizTaskPresentation?
+    @State private var observationImport: ObservationImportPresentation?
     @State private var showExperience = false
     @State private var showTendencies = false
     @State private var showPush = false
@@ -131,6 +133,13 @@ struct SharedConversationView: View {
                             Button { voice.stop(); focused = false; Task { if !(await model.refreshInlineQuestion(forEntry: true)) { showQuestions = true } } } label: {
                                 Label("도착한 질문", systemImage: "text.bubble").frame(minHeight: 44)
                             }.accessibilityIdentifier("accountQuestionsEntry")
+#if DEBUG
+                            if NativeJourneyFixture.quizChange {
+                                Button { voice.stop(); focused = false; quizTask = QuizTaskPresentation(taskID: "Q1", shownVersion: "v1", host: NativeJourneyFixture.makeQuizChangeHost(), observations: NativeJourneyFixture.quizObservations) } label: {
+                                    Label("퀴즈 과제", systemImage: "checklist").frame(minHeight: 44)
+                                }.accessibilityIdentifier("quizTaskEntry")
+                            }
+#endif
                             if model.approvalEntryVisible {
                                 Button { voice.stop(); focused = false; showApprovals = true } label: {
                                     Label("확인 요청", systemImage: "checkmark.bubble").frame(minHeight: 44)
@@ -215,7 +224,7 @@ struct SharedConversationView: View {
         .sheet(isPresented: $showExperience, onDismiss: drainTeamNotifications) { ProductExperienceView(model: model.experience) }
         .sheet(isPresented: $showTendencies, onDismiss: drainTeamNotifications) { TendenciesView(model: model.tendencies) }
         .onChange(of: model.selected) { _, _ in voice.stop(reason: .scopeChanged) }
-        .onChange(of: model.signedIn) { _, signedIn in voice.stop(reason: .scopeChanged); if !signedIn { showQuestions = false; showMemory = false; showExperience = false; showTendencies = false; showPush = false } else { openPendingNotification() } }
+        .onChange(of: model.signedIn) { _, signedIn in voice.stop(reason: .scopeChanged); if !signedIn { showQuestions = false; quizTask = nil; showMemory = false; showExperience = false; showTendencies = false; showPush = false } else { openPendingNotification() } }
         .onChange(of: model.cache.request) { _, _ in reconcileVoiceReply() }
         .onChange(of: model.busy) { _, _ in reconcileVoiceReply() }
         .onChange(of: model.syncing) { _, syncing in
@@ -238,6 +247,12 @@ struct SharedConversationView: View {
         .onChange(of: model.approvalEntryVisible) { _, visible in if !visible { showApprovals = false } }
         .sheet(isPresented: $showApprovals, onDismiss: drainTeamNotifications) { MemberApprovalView(model: model.approvals, push: model.push) }
         .sheet(isPresented: $showQuestions, onDismiss: drainTeamNotifications) { AccountQuestionView(model: model.questions) }
+        .sheet(isPresented: Binding(get: { observationImport != nil }, set: { if !$0 { observationImport = nil } }), onDismiss: drainTeamNotifications) {
+            if let observationImport { ObservationImportView(model: observationImport, onClose: { self.observationImport = nil }) }
+        }
+        .sheet(isPresented: Binding(get: { quizTask != nil }, set: { if !$0 { quizTask = nil } }), onDismiss: drainTeamNotifications) {
+            if let quizTask { QuizTaskView(model: quizTask, onClose: { self.quizTask = nil }) }
+        }
         .sheet(isPresented: $showMemory, onDismiss: drainTeamNotifications) { PersonMemoryView(model: model.memory).id(model.feedbackScope) }
 #if DEBUG
         .overlay(alignment: .topLeading) { journeyDiagnostics }
@@ -460,7 +475,7 @@ struct SharedConversationView: View {
         }
         settingsDestination = destination; showSettings = false
     }
-    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || showMemory || showApprovals || showExperience || showTendencies || showPush || showContext || showHistory || showNotebook || showPrivacy || showAIConsent || exportURL != nil || notebookAfterHistory || clearCache || deleteAccount }
+    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || quizTask != nil || observationImport != nil || showMemory || showApprovals || showExperience || showTendencies || showPush || showContext || showHistory || showNotebook || showPrivacy || showAIConsent || exportURL != nil || notebookAfterHistory || clearCache || deleteAccount }
     private func drainTeamNotifications() { showPendingTeamDestination(); openPendingNotification() }
     private func showPendingTeamDestination() {
         guard pendingTeamRequest != nil, model.signedIn, !model.loggingOut, !teamNotificationModalOccupied else { return }
@@ -903,6 +918,12 @@ struct SharedConversationView: View {
                         }
                         Button("멈춤") { voice.stop() }.frame(minWidth: 44, minHeight: 44).accessibilityLabel("음성 멈춤").accessibilityIdentifier("sharedVoiceStop")
                     } else {
+                        if model.signedIn {
+                            Button { focused = false; observationImport = ObservationImportPresentation.make(draft: model.draftText) } label: {
+                                Image(systemName: "photo.on.rectangle").font(.system(size: 20)).frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }.accessibilityLabel("관찰 가져오기").accessibilityIdentifier("observationImportEntry")
+                        }
                         Button { beginVoice(.dictation) } label: {
                             Image(systemName: "mic").font(.system(size: 20)).frame(width: 44, height: 44)
                                 .contentShape(Rectangle())

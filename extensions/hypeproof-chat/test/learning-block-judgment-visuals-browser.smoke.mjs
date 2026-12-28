@@ -22,9 +22,9 @@ const data = Object.fromEntries(Object.entries(props).filter(([, v]) => typeof v
 delete data.messages; delete data.config;
 const asset = await build({ entryPoints: [`${root}/webview-ui/src/main.tsx`], bundle: true, write: false, outdir: 'out', loader: { '.svg': 'dataurl' }, logLevel: 'silent' });
 const css = asset.outputFiles.find((f) => f.path.endsWith('.css')).text;
-const js = (await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import{ChatPanel}from'./src/ChatPanel';
+const js = (await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';window.now=flushSync;import{ChatPanel}from'./src/ChatPanel';
 const root=createRoot(document.getElementById('root'));
-window.mount=(config)=>root.render(<ChatPanel {...${JSON.stringify(data)}} {...{${callbacks}}} config={config} messages={[]}/>);`, resolveDir: root + '/webview-ui', loader: 'tsx' }, bundle: true, write: false, outdir: 'fixture-assets', format: 'iife', platform: 'browser', loader: { '.svg': 'dataurl' }, logLevel: 'silent' })).outputFiles.find((f) => f.path.endsWith('.js')).text;
+window.mount=(config)=>root.render(<ChatPanel {...${JSON.stringify(data)}} {...{${callbacks}}} config={window.config=config} messages={window.sent??[]}/>);`, resolveDir: root + '/webview-ui', loader: 'tsx' }, bundle: true, write: false, outdir: 'fixture-assets', format: 'iife', platform: 'browser', loader: { '.svg': 'dataurl' }, logLevel: 'silent' })).outputFiles.find((f) => f.path.endsWith('.js')).text;
 
 // Week 3 with every one of the seven kinds: expect = criterion_form, build = decision_form, then the five kinds this Studio
 // cannot draw yet (each still shows its 자료 card): test = canvas_preview, diff = evidence_note, fix = coach_request,
@@ -61,7 +61,10 @@ const HELPERS = `
 window.typeInto=(sel,value)=>{const el=document.querySelector(sel);const proto=el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}))};
 window.hostSaved=(work)=>window.postMessage({type:'lessonWorkState',sha256:${JSON.stringify(SHA)},work},'*');
-window.pickStep=(id)=>document.querySelector('button[data-step-id="'+id+'"]').click();
+// Three names are drawn, and they move on when the learner's message goes out (SX-02): one goes out when the step is not among them.
+window.stepName=(id)=>document.querySelector('button[data-step-id="'+id+'"]');
+window.reachStep=(id)=>{if(window.stepName(id))return;window.sent=[...(window.sent??[]),{id:'sent-before-'+id,role:'user',content:'다음 단계로 갈게요',createdAt:1}];window.now(()=>window.mount(window.config));};
+window.pickStep=(id)=>{window.reachStep(id);window.stepName(id).click();};
 window.running=()=>document.getAnimations().filter((a)=>a.playState==='running').length;`;
 
 // Everything one block state draws, read from the live page. `learner` is the learner's own words, removed before numerals are read.

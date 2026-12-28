@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
 import { createRequire } from 'node:module';
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, writeFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -119,15 +120,55 @@ test('F5 negative control: explicit disconnect does not resume a pending upload'
   assert.equal(JSON.parse(await readFile(f.stateFile, 'utf8')).receipt_id, undefined);
 });
 
+// TC-1396
 test('test_tc_0669_teardown_removes_the_folder_while_a_late_write_lands', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'hps-ops-expiry-review-'));
   await mkdir(join(dir, 'outbox'), { recursive: true });
   let stop = false, n = 0;
   const writer = (async () => { while (!stop && n < 200) { await writeFile(join(dir, 'outbox', `late-${n++}.tmp`), 'x').catch(() => {}); await new Promise((r) => setTimeout(r, 1)); } })();
-  try { await removeDir(dir); } finally { stop = true; await writer; }
+  try {
+    await removeDir(dir);
+    // Right after removeDir, before any second rm could hide a leftover: the folder itself is gone.
+    await assert.rejects(stat(dir), { code: 'ENOENT' });
+  } finally { stop = true; await writer; }
   await rm(dir, { recursive: true, force: true });
-  await assert.rejects(readFile(join(dir, 'host.cjs')), { code: 'ENOENT' });
 });
+
+// TC-1397: run this whole file again in a child process and check that every existing test (F5, REQ-KNOW-09 and the rest)
+// still passes by name. The child sets the guard so it does not start this test again.
+if (!process.env.HPS_EXPIRY_REVIEW_CHILD) {
+  // TC-1397
+  test('test_tc_1397_the_whole_expiry_review_file_runs_and_its_existing_tests_all_pass', { timeout: 120_000 }, async () => {
+    const env = { ...process.env, HPS_EXPIRY_REVIEW_CHILD: '1' };
+    delete env.NODE_TEST_CONTEXT; // otherwise the child would report to this runner instead of printing TAP
+    const self = fileURLToPath(import.meta.url);
+    const { code, out } = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['--experimental-strip-types', '--test', '--test-reporter=tap', self],
+        { cwd: fileURLToPath(new URL('..', import.meta.url)), env, stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '';
+      child.stdout.on('data', (c) => { out += c; }); child.stderr.on('data', (c) => { out += c; });
+      child.on('error', reject); child.on('close', (code) => resolve({ code, out }));
+    });
+    assert.equal(code, 0, 'the whole file passes:\n' + out);
+    const passed = new Set([...out.matchAll(/^\s*ok \d+ - (.+?)(?: # .*)?$/gm)].map((m) => m[1]));
+    for (const name of [
+      'F5 normal expiry resumes the previously authorized frozen upload, without sync or commands',
+      'REQ-KNOW-09 the resumed upload asks again through the real host dialog; closing it sends nothing and ends that batch',
+      'F5 negative control: explicit disconnect does not resume a pending upload',
+      'test_tc_0669_teardown_removes_the_folder_while_a_late_write_lands',
+      'F5 shared PC: a copy frozen under another learner\'s grant is never sent with this credential',
+      'F5 the upload-only afterlife ends with the window: 24 h after class nothing is resumed and the credential is dropped',
+      'F5 a Service refusal (withdrawn) ends the resume: recorded once, not retried on the next start',
+      'token verified before pairing still reaches the board: the host asks once when the connection starts',
+      'negative control: no token on the device → starting a connection reports no token verification',
+      'a slow connect-time token check never overwrites what the learner\'s first turn already reported',
+      'CGP-SHELL-R-025 a connection that goes live announces itself with the class already readable (the open panel gets its class window)',
+    ]) assert.ok(passed.has(name), `the child run reports "${name}" as passed:\n` + out);
+    assert.doesNotMatch(out, /^\s*not ok /m, 'no test in the file fails');
+    assert.match(out, /^# fail 0$/m);
+    assert.ok(!passed.has('test_tc_1397_the_whole_expiry_review_file_runs_and_its_existing_tests_all_pass'), 'the child did not recurse');
+  });
+}
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
 test('F5 shared PC: a copy frozen under another learner\'s grant is never sent with this credential', async (t) => {

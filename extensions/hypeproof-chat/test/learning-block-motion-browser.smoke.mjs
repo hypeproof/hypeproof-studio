@@ -26,9 +26,9 @@ const data = Object.fromEntries(Object.entries(props).filter(([, v]) => typeof v
 delete data.messages; delete data.config;
 const asset = await build({ entryPoints: [`${root}/webview-ui/src/main.tsx`], bundle: true, write: false, outdir: 'out', loader: { '.svg': 'dataurl' }, logLevel: 'silent' });
 const css = asset.outputFiles.find((f) => f.path.endsWith('.css')).text;
-const js = (await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import{ChatPanel}from'./src/ChatPanel';import{useBlockPlayback,PlaybackControls}from'./src/BlockPlayback';
+const js = (await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';window.now=flushSync;import{ChatPanel}from'./src/ChatPanel';import{useBlockPlayback,PlaybackControls}from'./src/BlockPlayback';
 const root=createRoot(document.getElementById('root'));
-window.mount=(config)=>root.render(<ChatPanel {...${JSON.stringify(data)}} {...{${callbacks}}} config={config} messages={[]}/>);
+window.mount=(config)=>root.render(<ChatPanel {...${JSON.stringify(data)}} {...{${callbacks}}} config={window.config=config} messages={window.sent??[]}/>);
 function Fixture(){const p=useBlockPlayback(5,50);return <section data-fixture=""><p data-fixture-frame="">{'장면 '+(p.state.frame+1)}</p><PlaybackControls playback={p}/></section>;}
 let remounts=0;window.mountFixture=()=>root.render(<Fixture key={++remounts}/>);// a new key: a fresh, paused controller each time`, resolveDir: root + '/webview-ui', loader: 'tsx' }, bundle: true, write: false, outdir: 'out', platform: 'browser', loader: { '.svg': 'dataurl' }, logLevel: 'silent' })).outputFiles.find((f) => f.path.endsWith('.js')).text;
 
@@ -46,7 +46,10 @@ const browser = await launch(bin);
 const ev = (e) => browser.evaluate(e);
 const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 const HELP = `window.card=(k)=>document.querySelector('[data-block-card="'+k+'"]');
-window.pickStep=(id)=>{const b=document.querySelector('button[data-step-id="'+id+'"]');if(b)b.click();};
+// Three names are drawn, and they move on when the learner's message goes out (SX-02): one goes out when the step is not among them.
+window.stepName=(id)=>document.querySelector('button[data-step-id="'+id+'"]');
+window.reachStep=(id)=>{if(window.stepName(id))return;window.sent=[...(window.sent??[]),{id:'sent-before-'+id,role:'user',content:'다음 단계로 갈게요',createdAt:1}];window.now(()=>window.mount(window.config));};
+window.pickStep=(id)=>{window.reachStep(id);window.stepName(id)?.click();};
 window.openCard=(k)=>{const b=card(k)&&card(k).querySelector('[data-block-toggle][aria-expanded="false"]');if(b)b.click();};
 window.snapshot=(k)=>{const c=card(k);if(!c)return null;const all=[c,...c.querySelectorAll('*')];
   return {html:c.outerHTML,text:c.innerText,fields:[...c.querySelectorAll('input,textarea,select')].map(f=>f.type==='radio'||f.type==='checkbox'?String(f.checked):f.value),

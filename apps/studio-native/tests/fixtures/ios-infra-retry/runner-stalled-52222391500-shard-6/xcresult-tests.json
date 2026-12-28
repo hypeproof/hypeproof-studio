@@ -1,0 +1,55 @@
+{
+  "devices" : [
+    {
+      "architecture" : "arm64",
+      "deviceId" : "096D2C9E-609C-4A83-B2B9-6BCFE4C6FC2F",
+      "deviceName" : "HP-Studio-52222391500",
+      "modelName" : "iPhone 18 Pro",
+      "osBuildNumber" : "24B8117",
+      "osVersion" : "27.2",
+      "platform" : "iOS Simulator"
+    }
+  ],
+  "testNodes" : [
+    {
+      "children" : [
+        {
+          "children" : [
+            {
+              "children" : [
+                {
+                  "children" : [
+                    {
+                      "name" : "The test runner crashed while preparing to run tests: HPStudioUITests-Runner at -[XCTWaiter(StallHandling) handleStalledWait:]",
+                      "nodeType" : "Failure Message"
+                    }
+                  ],
+                  "name" : "HPStudioUITests-Runner (12007) encountered an error",
+                  "nodeIdentifier" : "HPStudioUITests-Runner (12007) encountered an error",
+                  "nodeType" : "Test Case",
+                  "result" : "Failed"
+                }
+              ],
+              "name" : "System Failures",
+              "nodeType" : "Test Suite",
+              "result" : "Failed"
+            }
+          ],
+          "name" : "HPStudioUITests",
+          "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests",
+          "nodeType" : "UI test bundle",
+          "result" : "Failed"
+        }
+      ],
+      "name" : "HPStudio",
+      "nodeType" : "Test Plan",
+      "result" : "Failed"
+    }
+  ],
+  "testPlanConfigurations" : [
+    {
+      "configurationId" : "1",
+      "configurationName" : "Test Scheme Action"
+    }
+  ]
+}
