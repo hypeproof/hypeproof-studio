@@ -393,7 +393,14 @@ const SEAT_FAKE = `(() => {
     }
     // A scripted PUT: 'lost-<how>' never reaches the Service, 'apply-<how>' is applied and its answer is lost as <how>.
     if (u.endsWith('/control') && method === 'PUT' && window.__putScript && window.__putScript.length) {
-      const step = window.__putScript.shift(), body = JSON.parse(opts.body); window.__ctlPuts.push({ url: u, body });
+      let step = window.__putScript.shift(); const body = JSON.parse(opts.body); window.__ctlPuts.push({ url: u, body });
+      // 'gate-<step>' keeps the PUT in flight until the test releases it, then runs <step> ('ok' applies it and answers).
+      if (step.startsWith('gate-')) {
+        window.__putHeld = window.__putHeld || [];
+        await new Promise((r) => window.__putHeld.push(r));
+        step = step.slice(5);
+        if (step === 'ok') { window.__ctl = { paused: body.paused, control_revision: window.__ctl.control_revision + 1 }; return reply({ control: window.__ctl }); }
+      }
       if (step.startsWith('apply-')) window.__ctl = { paused: body.paused, control_revision: window.__ctl.control_revision + 1 };
       const how = step.split('-')[1];
       if (how === 'drop') throw new TypeError('Failed to fetch');
@@ -698,8 +705,76 @@ async function test_tc_0335_expanded_control_details_show_the_applied_pause_with
   }
 }
 
+const releasePut = (b) => b.evaluate(`window.__putHeld.splice(0, 1).forEach((r) => r()); 0`);
+const PAUSED_SHOWN = `document.getElementById('ops-control-state').textContent.includes('일시정지 중')`;
+
+// TC-0364
+async function test_tc_0364_status_read_issued_during_a_retry_put_cannot_clear_the_unknown_notice() {
+  const b = await launch(bin);
+  try {
+    await openSeatBoard(b);
+    await b.evaluate(`window.__putScript = ['lost-drop', 'gate-ok']; window.__holdStatus = true; 0`);
+    await pressPauseGo(b);
+    await until(b, `window.__held.length === 1`, 'the reread after the lost PUT');
+    assert.ok((await controlText(b)).includes(UNKNOWN));
+    await pressPauseGo(b); // the retry PUT stays in flight
+    // The instructor asks for a fresh read while the retry is in flight; the Service has not applied the PUT yet (false, 4).
+    await b.evaluate(`document.getElementById('ops-check').click(); 0`);
+    await until(b, `window.__held.length >= 2`, 'the read issued during the retry PUT');
+    await releaseHeld(b, 10);
+    await sleep(400);
+    const said = await controlText(b);
+    assert.ok(said.includes(UNKNOWN), `still unknown: ${said}`);
+    assert.ok(!said.includes('허용 중'), `no allowed state from the old read: ${said}`);
+    await releasePut(b);
+    await until(b, PAUSED_SHOWN, 'the answer of the retry PUT');
+  } finally { await b.close(); }
+}
+
+// TC-0365
+async function test_tc_0365_lost_put_answer_after_a_stale_read_keeps_unknown_until_a_newer_read() {
+  const b = await launch(bin);
+  try {
+    await openSeatBoard(b);
+    await b.evaluate(`window.__putScript = ['gate-apply-drop']; window.__holdStatus = true; 0`);
+    await pressPauseGo(b);
+    await tick(b); // the 10 s poll issues a read while the PUT is in flight
+    await until(b, `window.__held.length === 1`, 'the read issued during the PUT');
+    await releaseHeld(b, 1); // answers false, 4: older than the PUT
+    await sleep(300);
+    await releasePut(b); // applied on the Service, answer lost
+    await until(b, `document.getElementById('ops-control-state').textContent.includes(${JSON.stringify(UNKNOWN)})`, 'the unknown notice after the lost answer');
+    await sleep(300);
+    const said = await controlText(b);
+    assert.ok(said.includes(UNKNOWN) && !said.includes('허용 중'), said);
+    // Only a read issued after the PUT failure clears the notice.
+    await until(b, `window.__held.length >= 1`, 'the read issued after the PUT failure');
+    await releaseHeld(b, 10);
+    await until(b, PAUSED_SHOWN, 'the real state');
+    assert.ok(!(await controlText(b)).includes(UNKNOWN));
+  } finally { await b.close(); }
+}
+
+// TC-0366
+async function test_tc_0366_stale_read_arriving_after_a_successful_put_does_not_overwrite_it() {
+  const b = await launch(bin);
+  try {
+    await openSeatBoard(b);
+    await b.evaluate(`window.__putScript = ['gate-ok']; window.__holdStatus = true; 0`);
+    await pressPauseGo(b);
+    await tick(b);
+    await until(b, `window.__held.length === 1`, 'the read issued during the PUT');
+    await releasePut(b); // {paused: true, revision 5}
+    await until(b, PAUSED_SHOWN, 'the PUT answer');
+    await releaseHeld(b, 1); // the old read (false, 4) arrives late
+    await sleep(400);
+    const said = await controlText(b);
+    assert.ok(said.includes('일시정지 중') && !said.includes('허용 중'), said);
+  } finally { await b.close(); }
+}
+
 // Every test declared in this file, in run order; TC-0336 checks that none is left out and all of them passed.
-const ALL_TESTS = [test_tc_0330_lost_pause_answer_shows_unknown_with_guidance_then_real_state_after_the_reread, test_tc_0331_reconnecting_to_another_class_drops_the_unknown_notice_and_the_old_reread, test_tc_0332_lost_retry_put_keeps_unknown_against_a_stale_read_until_a_newer_read, test_tc_0333_manual_check_limit_cancels_the_lookups_it_started, test_tc_0334_applied_pause_stays_visible_over_a_slow_status_empty_actions_or_commands_off, test_req_0230_command_post_that_loses_its_answer_is_reported_unknown_and_not_resent, test_req_0231_pause_put_that_loses_its_answer_says_unknown_and_rereads_status, test_req_0232_rejected_command_keeps_its_reason_text, test_req_0232_pause_put_conflict_keeps_its_reason_text, test_req_0227_pause_confirmation_does_not_resume_when_another_instructor_paused_first, test_req_0228_resume_confirmation_does_not_pause_when_another_instructor_resumed_first, test_req_0229_unchanged_confirmation_sends_one_put_with_the_opening_revision, test_req_0227_revision_only_change_sends_no_request, test_tc_0025_board_connection_drop_shows_network_notice_and_time, test_tc_0026_board_html_502_shows_the_same_network_notice, test_tc_0027_connection_expired_401_rereads_status_and_offers_reconnect, test_tc_0028_next_refresh_after_a_failure_clears_the_notice, test_feedback_save_drop_does_not_promise_an_automatic_retry, test_tc_0129_feedback_success_with_invalid_json_is_unknown, test_tc_0130_feedback_drop_then_refresh_preserves_both_inputs_without_resending, test_tc_0131_feedback_valid_success_shows_saved, test_tc_0132_feedback_conflict_preserves_inputs_and_offers_comparison, test_tc_0335_expanded_control_details_show_the_applied_pause_within_40_s];
+const ALL_TESTS = [test_tc_0330_lost_pause_answer_shows_unknown_with_guidance_then_real_state_after_the_reread, test_tc_0331_reconnecting_to_another_class_drops_the_unknown_notice_and_the_old_reread, test_tc_0332_lost_retry_put_keeps_unknown_against_a_stale_read_until_a_newer_read, test_tc_0333_manual_check_limit_cancels_the_lookups_it_started, test_tc_0334_applied_pause_stays_visible_over_a_slow_status_empty_actions_or_commands_off, test_req_0230_command_post_that_loses_its_answer_is_reported_unknown_and_not_resent, test_req_0231_pause_put_that_loses_its_answer_says_unknown_and_rereads_status, test_req_0232_rejected_command_keeps_its_reason_text, test_req_0232_pause_put_conflict_keeps_its_reason_text, test_req_0227_pause_confirmation_does_not_resume_when_another_instructor_paused_first, test_req_0228_resume_confirmation_does_not_pause_when_another_instructor_resumed_first, test_req_0229_unchanged_confirmation_sends_one_put_with_the_opening_revision, test_req_0227_revision_only_change_sends_no_request, test_tc_0025_board_connection_drop_shows_network_notice_and_time, test_tc_0026_board_html_502_shows_the_same_network_notice, test_tc_0027_connection_expired_401_rereads_status_and_offers_reconnect, test_tc_0028_next_refresh_after_a_failure_clears_the_notice, test_feedback_save_drop_does_not_promise_an_automatic_retry, test_tc_0129_feedback_success_with_invalid_json_is_unknown, test_tc_0130_feedback_drop_then_refresh_preserves_both_inputs_without_resending, test_tc_0131_feedback_valid_success_shows_saved, test_tc_0132_feedback_conflict_preserves_inputs_and_offers_comparison, test_tc_0335_expanded_control_details_show_the_applied_pause_within_40_s, test_tc_0364_status_read_issued_during_a_retry_put_cannot_clear_the_unknown_notice, test_tc_0365_lost_put_answer_after_a_stale_read_keeps_unknown_until_a_newer_read, test_tc_0366_stale_read_arriving_after_a_successful_put_does_not_overwrite_it];
 const passed = [];
 
 // TC-0336
