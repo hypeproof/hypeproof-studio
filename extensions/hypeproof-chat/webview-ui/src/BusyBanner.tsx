@@ -6,6 +6,7 @@
 // busy episode shows the banner again. It also leaves on its own once the Service reads healthy. It does not
 // replace the stall watchdog (REQ-M26). All text is React text, never HTML.
 
+import { TURN_DELAY_TEXT } from '../../src/turnDelay';
 import { ChatIcon } from './ChatDetails';
 
 export const BUSY_BANNER_TEXT = 'AI가 지금 붐벼요';
@@ -24,6 +25,16 @@ export function BusyBanner({ onDismiss }: { onDismiss: () => void }) {
       <button type="button" className="hps-busy-banner-close" aria-label={BUSY_BANNER_CLOSE_LABEL} data-hp-tooltip={BUSY_BANNER_CLOSE_LABEL} onClick={onDismiss}>
         <ChatIcon kind="close" size={16} />
       </button>
+    </div>
+  );
+}
+
+/** #5316 — the Service refuses the running turn. Same look and place; nothing to close, it leaves with the wait. */
+export function TurnDelayLine() {
+  return (
+    <div className="hps-busy-banner hps-turn-delay" role="status" aria-live="polite" aria-atomic="true" data-testid="turn-delay">
+      <ChatIcon kind="clock" size={16} />
+      <span className="hps-busy-banner-text">{TURN_DELAY_TEXT}</span>
     </div>
   );
 }
