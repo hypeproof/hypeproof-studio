@@ -1,0 +1,137 @@
+// #5355 — review-pr.sh --ops helpers against the real Service routes, in process (testkit app + SQLite D1).
+// Run with the testkit loader:
+//   node --import @hypeproof/service-testkit/test/harness/loader.mjs --experimental-strip-types scripts/test/review-pr-ops.test.mjs
+// No network: requests go to the Service app object. Synthetic ids only; no token value is printed.
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync, mkdtempSync, statSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { mintReviewOpsIssuer, reviewOpsCapabilities, parseIssuerArgs } from "../review-pr-ops-issuer.mjs";
+import { classroomMigrations, opsFlags, setupReviewRun, assertLocalBase, summaryLine, REVIEW_SEATS } from "../review-pr-ops.mjs";
+
+const workerDir = dirname(fileURLToPath(import.meta.resolve("@hypeproof/service-testkit/wrangler.toml")));
+const { localOps } = await import("@hypeproof/service-testkit/test/harness/classroom-ops.mjs");
+const { TEST_SECRET, makeCtx } = await import("@hypeproof/service-testkit/test/harness/index.mjs");
+const { endSession } = await import("@hypeproof/service-testkit/src/lib/kv.ts");
+// review-pr.sh starts from a fresh local D1 and KV with no class open; the fixture opens one, so close it first.
+const freshOps = async (opts) => { const local = await localOps(opts); await endSession(local.env.HPS_KV, local.cohort); return local; };
+
+let n = 0, failed = 0;
+const t = async (name, fn) => {
+  try { await fn(); n++; console.log(`  ok   ${name}`); }
+  catch (e) { failed++; console.log(`  FAIL ${name}\n       ${e?.message ?? e}`); }
+};
+
+const tmp = mkdtempSync(join(tmpdir(), "review-pr-ops-"));
+const issuerArgs = (cohort, profile) => ["--instructor", "review-instructor", "--cohorts", cohort, "--profiles", profile,
+  "--max-hours", "4", "--days", "1", "--can-start-session", "--max-session-hours", "3"];
+const requester = (local, token) => async (method, path, body) => {
+  const r = await local.app.fetch(new Request("https://service.test" + path, {
+    method, headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }), local.env, makeCtx());
+  let json; try { json = JSON.parse(await r.text()); } catch { json = undefined; }
+  return { status: r.status, json };
+};
+
+console.log("=== migrations ===");
+
+await t("the harness migration list exists in the package and re-applies on schema.sql without error", async () => {
+  const files = await classroomMigrations(workerDir);
+  assert.ok(files.length >= 3, "at least the three classroom migrations");
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync(join(workerDir, "schema.sql"), "utf8"));
+  for (let round = 0; round < 2; round++) for (const f of files) db.exec(readFileSync(f, "utf8"));
+  for (const table of ["class_run_instructors", "classroom_question_answers", "class_run_join_codes"]) {
+    assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table), table);
+  }
+  db.close();
+});
+
+console.log("\n=== ops issuer ===");
+
+await t("ops issuer: same caps as the classroom e2e instructor, all known to the Service", async () => {
+  const caps = await reviewOpsCapabilities(workerDir);
+  for (const c of ["observe", "manage", "command", "pause", "collect", "review", "deliver", "distribute", "lesson_settings"]) assert.ok(caps.includes(c), c);
+});
+await t("ops issuer: token scope carries ops, session start and the short lifetime", async () => {
+  const out = await mintReviewOpsIssuer(workerDir, issuerArgs("c-1", "p-1"), TEST_SECRET);
+  assert.equal(out.scopes.length, 1);
+  assert.equal(out.scopes[0].can_start_session, true);
+  assert.equal(out.scopes[0].max_hours, 4);
+  assert.equal(out.exp_days, 1);
+  assert.deepEqual(out.scopes[0].ops, await reviewOpsCapabilities(workerDir));
+  assert.equal(typeof out.token, "string");
+});
+await t("ops issuer: missing cohorts or bad hours are refused", () => {
+  assert.throws(() => parseIssuerArgs(["--instructor", "x", "--profiles", "p"]), /--cohorts/);
+  assert.throws(() => parseIssuerArgs(["--instructor", "x", "--cohorts", "c", "--profiles", "p", "--max-session-hours", "30"]), /1\.\.24/);
+});
+
+console.log("\n=== class run setup through the real routes ===");
+
+await t("setup: run configured with two synthetic seats, every flag, the frozen lesson, and the reviewer as owner", async () => {
+  const local = await freshOps({ ownership: "strict" });
+  try {
+    const { token } = await mintReviewOpsIssuer(workerDir, issuerArgs(local.cohort, local.profile), TEST_SECRET);
+    const out = join(tmp, "student-token.txt");
+    const flags = await opsFlags(workerDir);
+    const result = await setupReviewRun({ request: requester(local, token), cohort: local.cohort, profile: local.profile, flags, student: "review-student-1", studentTokenOut: out });
+    assert.equal(result.seats, REVIEW_SEATS.length);
+    assert.deepEqual(result.flags, flags);
+    assert.ok(Object.values(flags).every(Boolean) && Object.keys(flags).length >= 8, "all ops flags on");
+    assert.equal(statSync(out).mode & 0o777, 0o600, "student token file is private");
+    const owner = local.db.prepare("SELECT role FROM class_run_instructors WHERE class_run_id=? AND instructor_id=?").get(result.runId, "review-instructor");
+    assert.equal(owner?.role, "owner");
+    const lesson = JSON.parse(local.db.prepare("SELECT lesson_json FROM class_run_ops WHERE class_run_id=?").get(result.runId).lesson_json);
+    assert.deepEqual(lesson.steps, ["intro", "build"]);
+    const status = await requester(local, token)("GET", `/admin/cohorts/${local.cohort}/classroom/runs/${result.runId}/status`);
+    assert.equal(status.status, 200, "instructor reads the board status");
+    const line = summaryLine(result);
+    assert.match(line, /^Ops: class run \S+ configured \(2 synthetic seats\); ops scopes active\.$/);
+    assert.ok(!line.includes(token), "summary carries no token");
+  } finally { local.close(); }
+});
+
+await t("negative: an instructor without ops scopes cannot configure the run", async () => {
+  const local = await freshOps({ ownership: "strict" });
+  try {
+    const { issueIssuer } = await import("@hypeproof/service-testkit/src/lib/tokens.ts");
+    const { token } = await issueIssuer({ issuer: "review-instructor", scopes: [{ cohort: local.cohort, profiles: [local.profile], max_hours: 4, can_start_session: true, max_session_hours: 3 }] }, 24, TEST_SECRET);
+    await assert.rejects(setupReviewRun({ request: requester(local, token), cohort: local.cohort, profile: local.profile, flags: await opsFlags(workerDir), student: "review-student-1" }),
+      /class run configure failed: HTTP 403/);
+  } finally { local.close(); }
+});
+
+await t("negative: with classroom ops off in the Service the run is not configured", async () => {
+  const local = await freshOps({ enabled: false, ownership: "strict" });
+  try {
+    const { token } = await mintReviewOpsIssuer(workerDir, issuerArgs(local.cohort, local.profile), TEST_SECRET);
+    await assert.rejects(setupReviewRun({ request: requester(local, token), cohort: local.cohort, profile: local.profile, flags: await opsFlags(workerDir), student: "review-student-1" }),
+      /class run configure failed: HTTP 4\d\d/);
+  } finally { local.close(); }
+});
+
+await t("negative: a failed step names the step and status, never the Service body or token", async () => {
+  const token = "synthetic-token-value-0000000000";
+  const request = async () => ({ status: 409, json: { error: "body text " + token, reason: "not_in_roster" } });
+  await assert.rejects(setupReviewRun({ request, cohort: "c", profile: "p", flags: {}, student: "s" }), (e) => {
+    assert.equal(e.message, "session open failed: HTTP 409 (not_in_roster)");
+    return true;
+  });
+});
+
+await t("negative: only http on a loopback host is accepted as the Service base URL", () => {
+  assert.equal(assertLocalBase("http://127.0.0.1:8787"), "http://127.0.0.1:8787");
+  assert.equal(assertLocalBase("http://localhost:8787/"), "http://localhost:8787");
+  for (const bad of ["https://api.hypeproof-ai.xyz", "https://127.0.0.1:8787", "http://example.com:8787", "http://user:pw@127.0.0.1:8787", "not a url"]) {
+    assert.throws(() => assertLocalBase(bad), /local Service only|does not parse/, bad);
+  }
+});
+
+rmSync(tmp, { recursive: true, force: true });
+if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
+console.log(`\n${n} review-pr --ops checks passed`);
+process.exit(0);

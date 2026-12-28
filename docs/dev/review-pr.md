@@ -33,6 +33,21 @@ bash scripts/review-pr.sh <PR번호-또는-브랜치> [--provider claude|codex|s
 
 The review app runs with the in-memory secret store (`--inmemory-secrets`), so macOS shows no keychain prompt. The store is emptied when the app closes, and each review launches a fresh app. To keep the Dev copy's secrets on disk across window reopen (for flows that restart the app), set `HPS_REVIEW_PERSIST_SECRETS=1`. The Dev copy then reads the same `HypeProof Studio Safe Storage` keychain key as the release app, so it creates no new item. Do not delete that item: deleting it stops the release app from reading its saved secrets. When macOS asks, choose "Allow" once, not "Always Allow"; a person enters the login password.
 
+## Instructor ops surfaces (`--ops`)
+
+`--ops` (with `--student-session`) prepares the local Service for instructor surfaces that need classroom operations: the seat board, pause, pairing and join codes, class wrap-up, materials, and the live board sections (#5355). It is off by default; without it nothing below happens.
+
+1. The local `.dev.vars` gets `HPS_CLASSROOM_OPS="enabled"`.
+2. After `schema.sql`, the local D1 gets the classroom migrations that the Service test harness applies (`CLASSROOM_MIGRATIONS_AFTER_SCHEMA`). Each is `CREATE ... IF NOT EXISTS`, so a re-run succeeds.
+3. The review instructor token also carries the ops scopes that Studio's classroom e2e gives an instructor. The scope, cohort, profile and lifetime are otherwise unchanged.
+4. Before the Dev app starts, the script opens the review session, adds two synthetic seats to the roster, freezes a two-step synthetic lesson and configures the class run with every ops flag. It prints one line: `Ops: class run <id> configured (2 synthetic seats); ops scopes active.`
+
+```bash
+bash scripts/review-pr.sh <PR> --with-chalk --chalk-ref <branch> --provider claude --student-session --ops
+```
+
+Everything stays in the review worktree and the local testkit database. The ops helper refuses any Service address that is not `http` on a loopback host. Tokens are never printed. The local Service has no mail provider, so delivery reaches no one; real delivery stays an rc check.
+
 ## 사전 조건
 
 - `/Applications/HypeProof Studio.app` 설치돼 있어야 함 (base app)
