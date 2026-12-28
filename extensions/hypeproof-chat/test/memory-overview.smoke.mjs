@@ -294,6 +294,15 @@ try {
     assert.deepEqual(files(work).filter(name => !before.has(name)), ['swap-holder.md'], 'no leftover copy of the correction');
   });
 
+  // TC-1331
+  await t('test_tc_1331_memory_rows_with_equal_time_list_in_name_order', async () => {
+    const same = [{ name: 'B2.md', at: 5000, text: '색은 파랑', task: 't1' }, { name: 'A2.md', at: 5000, text: '글씨는 크게', task: 't1' }];
+    for (const entries of [same, [...same].reverse()]) {
+      const overview = buildMemoryOverview(entries, [{ id: 't1', title: '학급 신문' }]);
+      assert.deepEqual(overview.groups[0].items.map(item => item.name), ['A2.md', 'B2.md']);
+    }
+  });
+
   console.log(`memory overview: ${passed} checks PASS`);
 } finally {
   fs.rmSync(top, { recursive: true, force: true });
