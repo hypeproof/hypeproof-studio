@@ -11,11 +11,11 @@ const STEP_LIMIT = '한 번에 할 수 있는 단계를 다 썼어요. "계속�
 
 const TABLE = [
   // new causes
-  { name: 'busy 529', input: '529 overloaded', icon: '⚠️', title: BUSY, retryAfterSeconds: 10 },
-  { name: 'busy overloaded_error', input: 'overloaded_error', icon: '⚠️', title: BUSY, retryAfterSeconds: 10 },
-  { name: 'busy http 529', input: 'HTTP 529: upstream busy', icon: '⚠️', title: BUSY, retryAfterSeconds: 10 },
+  { name: 'busy 529', input: '529 overloaded', icon: '⚠️', title: BUSY },
+  { name: 'busy overloaded_error', input: 'overloaded_error', icon: '⚠️', title: BUSY },
+  { name: 'busy http 529', input: 'HTTP 529: upstream busy', icon: '⚠️', title: BUSY },
   // the host's own 529 sentence (activity-status-chatpanel OVERLOADED)
-  { name: 'busy host 529 sentence', input: 'AI 서비스 오류로 응답을 받지 못했습니다. 작업 파일은 보존돼 있습니다. (529)', icon: '⚠️', title: BUSY, retryAfterSeconds: 10 },
+  { name: 'busy host 529 sentence', input: 'AI 서비스 오류로 응답을 받지 못했습니다. 작업 파일은 보존돼 있습니다. (529)', icon: '⚠️', title: BUSY },
   { name: 'timeout', input: 'request timed out', icon: '⚠️', title: TIMEOUT },
   { name: 'timeout korean', input: '요청 시간이 초과되었어요. 네트워크를 확인하고 다시 보내 주세요.', icon: '⚠️', title: TIMEOUT },
   { name: 'timeout korean reply', input: '응답 시간이 초과되었어요. 잠시 뒤에 다시 보내 주세요.', icon: '⚠️', title: TIMEOUT },
@@ -47,7 +47,8 @@ function test_tc_0518_busy_529_and_overloaded_say_busy_with_a_ten_second_countdo
   for (const input of ['529 overloaded', 'overloaded_error']) {
     const r = errorBannerPresentation(input);
     assert.equal(r.title, BUSY, input);
-    assert.equal(r.retryAfterSeconds, 10, input);
+    // #5316: no invented wait. Only a time the Service named locks the button, and that comes from the host.
+    assert.equal(r.retryAfterSeconds, undefined, input);
     assert.ok(!r.title.includes('서비스에 연결하지 못했습니다'), input);
   }
 }

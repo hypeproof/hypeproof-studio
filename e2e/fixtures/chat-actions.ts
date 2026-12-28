@@ -19,7 +19,7 @@ export async function chatMenuAction(chat: Chat, name: string) {
 
 // When the Service routes the model itself (service#297: one 자동 choice), the menu is disabled
 // and there is nothing to pick; the turn runs on whatever the Service routes it to.
-async function selectModel(select: Locator, alias: string) {
+export async function selectModel(select: Locator, alias: string) {
   await expect(select).toBeVisible();
   if (await select.isDisabled()) return;
   // The menu keeps one entry per served model. Since the Service made Haiku 5.5 the default

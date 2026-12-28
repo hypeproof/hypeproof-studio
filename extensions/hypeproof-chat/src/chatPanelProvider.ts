@@ -46,6 +46,7 @@ import { denialNotice, denialNoticeLabel, denialToolLine, FILE_TOOL_NAMES, macPr
 import { openMacPrivacySettings } from "./macPrivacySettings";
 import { activityFailure, type FailureEvidence } from "./activityAvailability.ts";
 import { isRetryableStreamError } from "./streamErrorRetry.ts";
+import { isProviderRateLimit, TURN_DELAY_END_TEXT, TurnDelayError } from "./turnDelay.ts";
 import { activityLocalFile } from "./activityLocalFiles.ts";
 import { confirmOutbound, setOutboundPresenter } from "./outboundConsentHost";
 import { AI_CONSENT_REFUSED, aiConsentRequired, assertAiConsent, ensureAiConsent } from "./aiConsent";
@@ -11968,6 +11969,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
             }),
             // REQ-STUDIO-TRIAL-BUSY — a native-trial seat's busy notice joins this turn's timeline
             // as the same ⏳ line an orchestrator notice draws (orchestratorToolEntry).
+            // #5316 — the line above the message box while the Service refuses; nothing after a stop.
+            onDelay: (state) => { if (!ctrl.signal.aborted) void this.post({ type: "turnDelay", streamId, state }); },
+            allowanceRequired: this.accessState?.view?.required === true,
             onNotice: (text) => this.postToolLog(streamId, { id: `notice:${randomId()}`, icon: "⏳", label: text, state: "done", at: Date.now() }),
           });
           // #751 U4 — the SDK closed the stream normally but its result said the turn failed (the learner already read the
@@ -12624,15 +12628,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         activityUnavailable: { cause: freeOver === "daily_cap" ? "exhausted" : freeOver, audience, ...(freeOver === "daily_cap" || freeRefillPending(statusProfile?.trial?.refills_at) ? { reopens: "midnight" as const } : {}) }, requestId, retry: false });
       return;
     }
-    const unavailable = err instanceof SdkGatewayAuthError && current?.profile?.pass ? null : activityFailure(evidence, audience);
+    // #5316 — "not now": the 90 s end, or in a class the AI provider's own rate limit over the proxy path. Neither is a limit of the seat.
+    const notNow = err instanceof TurnDelayError || (statusProfile?.activity_kind === "classroom" && isProviderRateLimit(evidence));
+    const unavailable = err instanceof SdkGatewayAuthError && current?.profile?.pass ? null : notNow ? { cause: "outage" as const, audience } : activityFailure(evidence, audience);
     // UX W4 — an overloaded (529), timed-out or stalled turn may be sent again; account and pass errors may not.
-    const retryable = !(err instanceof ProxyAuthError) && isRetryableStreamError(err, evidence, unavailable);
-    if (unavailable && (err instanceof ProxyAuthError || err instanceof ProxyTransportError || evidence.code || evidence.type || (evidence.status !== 403 && evidence.status !== 429))) {
+    const retryable = notNow || (!(err instanceof ProxyAuthError) && isRetryableStreamError(err, evidence, unavailable));
+    const named = retryable && err instanceof ProxyTransportError && err.retryAfterSeconds !== undefined ? { retryAfterSeconds: err.retryAfterSeconds } : {};
+    if (unavailable && (notNow || err instanceof ProxyAuthError || err instanceof ProxyTransportError || evidence.code || evidence.type || (evidence.status !== 403 && evidence.status !== 429))) {
       const requestId = err instanceof ProxyAuthError || err instanceof ProxyTransportError ? err.requestId : undefined;
       if (requestId) this.lastRequestId = requestId;
       // An invited seat's spent allowance (the Service's structured 429) also ends in the keep-and-reopen card.
       const allowanceCard = unavailable.cause === 'exhausted' ? allowanceEndCardView({ profile: statusProfile, err }) : null;
-      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: retryable, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
+      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : notNow ? TURN_DELAY_END_TEXT : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: retryable, ...named, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
       return;
     }
     // TUX-COND-07 — the end-of-trial card was a pass offer. No pass is sold and the app has no purchase

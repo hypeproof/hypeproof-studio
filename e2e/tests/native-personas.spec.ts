@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { launchApp, closeApp, chatFrame } from '../fixtures/app';
-import { allowTrialFolder, withModelList } from '../fixtures/chat-actions';
+import { allowTrialFolder, selectModel, withModelList } from '../fixtures/chat-actions';
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { hasClosingTime } from '../native-trial-checks.mjs';
@@ -19,7 +19,7 @@ for(const persona of suite.personas.filter((p:any)=>!selected||selected.includes
    expect(await ctx.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(w=>!w.isFocusable()))).toBe(true);
    const chat=await chatFrame(ctx.win), input=chat.getByRole('textbox',{name:/보낼 메시지/});
    record.model=await withModelList(chat,async select=>{
-    await select.selectOption(codex?(persona.model??'gpt-5.6-luna'):'hypeproof-fast');
+    await selectModel(select,codex?(persona.model??'gpt-5.6-luna'):'hypeproof-fast');
     return select.inputValue();
    });
    const upstreamCount=()=>{const path=join(process.env.HPS_NATIVE_EVIDENCE_DIR!,'api-evidence.json');return existsSync(path)?JSON.parse(readFileSync(path,'utf8')).calls.length:0;};

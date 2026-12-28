@@ -219,7 +219,7 @@ for (const failure of [apiRetry(429, 'rate_limit'), {
 console.log("✓ #320: sdk fast-fail — 401/400 api_retry aborts within one event + proxy-path token copy");
 
 // ─── A2: busy notice and bounded abort, by retry count (spec §11.6 item 4) ───
-// With a busy policy (orchestrator seats): the first 429/503/529 retry of a
+// With a busy policy (orchestrator seats): the first 429 retry of a
 // turn posts ONE notice; the third busy retry of an episode aborts the query
 // with the spec's line. A real response ends the episode. Without the policy,
 // nothing changes — the retries stay silent, as the 529 test above shows.
@@ -238,7 +238,8 @@ console.log("✓ #320: sdk fast-fail — 401/400 api_retry aborts within one eve
   assert.equal(SDK_BUSY_NOTICE, "지금 요청이 많아 잠시 기다리는 중이에요. 자동으로 다시 시도합니다.");
   assert.equal(SDK_BUSY_ABORT_FRIENDLY, "지금 사용하는 사람이 많아 답을 받지 못했어요. 30초 뒤에 다시 보내 주세요. 작업 파일은 그대로 있어요.");
   assert.equal(SDK_BUSY_MAX_RETRIES, 3);
-  assert.deepEqual([...SDK_BUSY_STATUSES].sort(), [429, 503, 529]);
+  // 502, 503, 504 and 529 left this set with #5316: turnDelay.ts bounds them by time, in every seat.
+  assert.deepEqual([...SDK_BUSY_STATUSES], [429]);
 
   const busyRun = async (events, policy = {}) => {
     const notices = [];
@@ -262,10 +263,10 @@ console.log("✓ #320: sdk fast-fail — 401/400 api_retry aborts within one eve
 
   // Negative control — the third busy retry aborts, before a fourth is even read.
   {
-    const r = await busyRun([apiRetry(429, "rate_limit"), apiRetry(529, "overloaded"), apiRetry(503, "unavailable"), apiRetry(429, "rate_limit"), assistantMsg("늦은 응답")]);
+    const r = await busyRun([apiRetry(429, "rate_limit"), apiRetry(429, "rate_limit"), apiRetry(429, "rate_limit"), apiRetry(429, "rate_limit"), assistantMsg("늦은 응답")]);
     assert.ok(r.err instanceof SdkBusyAbortError, "the bounded abort throws its own error");
     assert.equal(r.err.message, SDK_BUSY_ABORT_FRIENDLY, "…with the spec's line as the message the panel shows");
-    assert.equal(r.err.status, 503, "…and the busy status that ended it");
+    assert.equal(r.err.status, 429, "…and the busy status that ended it");
     assert.equal(isAbortError(r.err), false, "it is not a user stop: the banner shows");
     assert.equal(r.calls.aborted, 1, "the CLI's retry loop is killed exactly once");
     assert.equal(r.pulled.length, 3, "no fourth event is consumed");
@@ -277,7 +278,7 @@ console.log("✓ #320: sdk fast-fail — 401/400 api_retry aborts within one eve
   {
     const r = await busyRun([
       apiRetry(429, "rate_limit"), apiRetry(429, "rate_limit"), assistantMsg("a"),
-      apiRetry(529, "overloaded"), apiRetry(529, "overloaded"), assistantMsg("b"), { type: "result" },
+      apiRetry(429, "rate_limit"), apiRetry(429, "rate_limit"), assistantMsg("b"), { type: "result" },
     ]);
     assert.equal(r.err, undefined, "two short rushes with an answer between them are not three retries");
     assert.deepEqual(r.notices, [SDK_BUSY_NOTICE], "one notice for the whole turn");
@@ -297,11 +298,11 @@ console.log("✓ #320: sdk fast-fail — 401/400 api_retry aborts within one eve
 
   // Not busy: other 5xx and first-byte-timeout retries (0.3.299 `no_response`, status null).
   {
-    const r = await busyRun([apiRetry(500, "server_error"), apiRetry(502, "bad_gateway"), { ...apiRetry(null, "unknown"), no_response: true }, apiRetry(504), assistantMsg("ok")]);
+    const r = await busyRun([apiRetry(500, "server_error"), apiRetry(502, "bad_gateway"), apiRetry(503, "unavailable"), apiRetry(529, "overloaded"), { ...apiRetry(null, "unknown"), no_response: true }, apiRetry(504), assistantMsg("ok")]);
     assert.equal(r.err, undefined, "non-busy retries never trigger the bounded abort");
     assert.deepEqual(r.notices, [], "…nor the notice");
     // …and they do not reset a busy count either: three busy among them still abort.
-    const mixed = await busyRun([apiRetry(429), apiRetry(500), apiRetry(429), apiRetry(null), apiRetry(529), assistantMsg("x")]);
+    const mixed = await busyRun([apiRetry(429), apiRetry(500), apiRetry(429), apiRetry(null), apiRetry(429), assistantMsg("x")]);
     assert.ok(mixed.err instanceof SdkBusyAbortError);
     assert.equal(mixed.pulled.length, 5, "aborted on the third busy retry, the fifth event");
   }
@@ -339,12 +340,12 @@ console.log("✓ #320: sdk fast-fail — 401/400 api_retry aborts within one eve
     const r = await busyRun([apiRetry(429), assistantMsg("계속")], { onNotice: () => { throw new Error("render failed"); } });
     assert.equal(r.err, undefined, "the notice is non-blocking");
     assert.deepEqual(r.calls.deltas, ["계속"]);
-    const custom = await busyRun([apiRetry(529), apiRetry(529)], {
+    const custom = await busyRun([apiRetry(429), apiRetry(429)], {
       maxRetries: 2,
       makeBusyError: (status) => Object.assign(new Error("custom"), { name: "Busy", status }),
     });
     assert.equal(custom.err?.name, "Busy");
-    assert.equal(custom.err.status, 529);
+    assert.equal(custom.err.status, 429);
   }
 
   // The gate itself: only an orchestrator seat gets a policy.
@@ -355,5 +356,5 @@ console.log("✓ #320: sdk fast-fail — 401/400 api_retry aborts within one eve
     const policy = sdkBusyPolicyFor({ orchestrator: { rosterId: "homepage", rosterVersion: "1.0.0", consult: true, siteCheck: true } }, onNotice);
     assert.equal(policy?.onNotice, onNotice, "an orchestrator seat gets the notice hook");
   }
-  console.log("✓ A2: busy — one notice on the first 429/503/529, abort on the third, reset by a real answer, gated");
+  console.log("✓ A2: busy — one notice on the first 429, abort on the third, reset by a real answer, gated");
 }

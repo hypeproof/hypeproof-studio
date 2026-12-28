@@ -133,9 +133,17 @@ try {
     const hit=[[.5,.5],[.1,.15],[.9,.15],[.1,.85],[.9,.85]].filter(([x,y])=>{const h=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return h&&(e.contains(h)||h.contains(e)&&!h.matches('.hps-input-area,.hp-mission,#root'))}).length;
     const shell=document.querySelector('.hps-shell'),cs=getComputedStyle(shell),rail=e.closest('.hp-rail-lesson'),rr=rail&&rail.getBoundingClientRect();
     return {box:[Math.round(r.left),Math.round(r.right),innerWidth],over:[[.1,.15],[.9,.15],[.1,.85],[.9,.85]].map(([x,y])=>{const h=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return h&&(h.className||h.tagName)}),what:(e.getAttribute('aria-label')||e.textContent||e.className).trim().slice(0,30),at:[Math.round(r.top),Math.round(r.bottom)],composer:Math.round(foot.getBoundingClientRect().top),hit,pad:[cs.scrollPaddingTop,cs.scrollPaddingBottom],scroll:[shell.scrollTop,shell.scrollHeight,shell.clientHeight],rail:rr&&[Math.round(rr.top),Math.round(rr.bottom),rail.scrollTop],list:(l=>l&&[Math.round(l.getBoundingClientRect().top),Math.round(l.getBoundingClientRect().bottom),l.scrollTop,l.scrollHeight,l.clientHeight,getComputedStyle(l).overflowY])(e.closest('.hps-messages')),parent:e.parentElement.className}})()`;
+  // The panel scrolls smoothly, after mounting and to a focused control, so a box read at once can be one in motion. This
+  // waits until the focused element and everything that scrolls around it stood still for some frames in a row. It decides
+  // nothing about the layout: what never comes to rest fails here, what rests in the wrong place fails in the check after it.
+  // The limit counts frames, not seconds: a busy machine draws a frame only every few seconds while nothing moves.
+  const atRest = async (frames, tag) => assert.equal((await browser.send('Runtime.evaluate', { returnByValue: true, awaitPromise: true, expression: `new Promise(done=>{let last='',same=0,drawn=0;
+    const look=()=>{const e=document.activeElement,r=e.getBoundingClientRect(),p=[scrollX,scrollY,r.left,r.top,r.width,r.height];for(let n=document.querySelector('.hps-messages');n;n=n.parentElement)p.push(n.scrollTop);for(let n=e;n;n=n.parentElement)p.push(n.scrollTop,n.scrollLeft);
+      const now=p.join();same=now===last?same+1:0;last=now;same>=${frames}?done(true):++drawn>600?done(false):requestAnimationFrame(look)};requestAnimationFrame(look)})` })).result.value, true, `${tag}: the panel comes to rest`);
   // Tab and Shift+Tab through the panel; every stop outside the composer must be wholly in sight.
   const walk = async (name, config, w, h, notice, conversation) => {
     await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},${notice}${conversation ? ',' + JSON.stringify(conversation) : ''})`); await delay();
+    await atRest(10, `${w}x${h}, ${name}`);
     let stops = 0;
     // Per direction: how many stops were checked, and whether one of them was a control of the last answer (the far end).
     const way = { forward: 0, back: 0, lastAnswer: [false, false] };
@@ -151,6 +159,7 @@ try {
         for (const type of ['rawKeyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers });
         const state = await browser.evaluate(`(()=>{const e=document.activeElement,dup=window.visited.has(e);window.visited.add(e);return {dup,body:e===document.body,composer:!!e.closest('.hps-input-area'),lastAnswer:!!e.closest('.hps-msg')&&e.closest('.hps-msg')===[...document.querySelectorAll('.hps-msg-assistant')].at(-1)}})()`);
         if (state.dup || state.body || (state.composer && !modifiers)) { ended = true; break; }
+        if (!state.composer) await atRest(3, `${w}x${h}, ${name}, stop ${stops + 1}`);
         const f = await browser.evaluate(focused); if (!f) continue;
         way[modifiers ? 'back' : 'forward']++; if (state.lastAnswer) way.lastAnswer[modifiers ? 1 : 0] = true;
         stops++; assert.equal(f.hit, 5, `${w}x${h}, ${name}, ${notice ? 'a line above the chat' : 'no line above'}: ${modifiers ? 'Shift+Tab' : 'Tab'} brings "${f.what}" wholly into sight: ${JSON.stringify(f)}`);
