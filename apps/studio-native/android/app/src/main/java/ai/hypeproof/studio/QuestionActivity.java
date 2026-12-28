@@ -137,11 +137,10 @@ public final class QuestionActivity extends Activity {
         b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setMinWidth(dp(48));b.setMinimumWidth(dp(48));b.setPadding(dp(12),dp(8),dp(12),dp(8));
         b.setTextColor(tones(ink,muted));b.setBackground(touchSurface(Color.TRANSPARENT,24));b.setStateListAnimator(null);b.setOnClickListener(v->action.run());return b;
     }
-    /** A button of the conversation screen, with its rank. Windows and sheets still use the plain one above. */
     /** A supporting line stops growing at one and a half times its size: it may not push the question away. */
     private void limit(TextView t){float most=21*getResources().getDisplayMetrics().density;if(t.getTextSize()>most)t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,most);}
+    /** A button of the conversation screen, with its rank. Windows and sheets still use the plain one above. */
     private Button button(StudioButtons.Rank rank,String title,Runnable action){return StudioButtons.apply(button(title,action),rank);}
-    /** A button without a box starts where the text above it starts. */
     /** A row of the scroll area, which is 10 dp wider on both sides than its text: see build(). */
     private <T extends View> T row(T v){v.setPadding(v.getPaddingLeft()+dp(10),v.getPaddingTop(),v.getPaddingRight()+dp(10),v.getPaddingBottom());return v;}
     private ImageButton iconButton(String label,int icon,Runnable action){
@@ -160,7 +159,7 @@ public final class QuestionActivity extends Activity {
         boolean oneLine=getResources().getConfiguration().fontScale<1.3f;
         // One line when the text size allows it: greeting and entries are not two more beginnings above the question.
         teamEntry=column();if(oneLine){teamEntry.setOrientation(LinearLayout.HORIZONTAL);teamEntry.setGravity(Gravity.CENTER_VERTICAL);}greeting=text("안녕하세요.",14,false);greeting.setContentDescription("계정 인사");greeting.setPadding(0,dp(12),0,dp(4));teamEntry.addView(greeting,oneLine?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2));
-        LinearLayout entries=new LinearLayout(this);questionsEntry=button(StudioButtons.Rank.QUIET,"도착한 질문",()->openTeam(false));approvalsEntry=button(StudioButtons.Rank.QUIET,"확인 요청",()->openTeam(true));
+        LinearLayout entries=new LinearLayout(this);questionsEntry=button(StudioButtons.Rank.QUIET,"도착한 질문",()->press(c->openTeam(false)));approvalsEntry=button(StudioButtons.Rank.QUIET,"확인 요청",()->press(c->openTeam(true)));
         entries.addView(questionsEntry);entries.addView(approvalsEntry);teamEntry.addView(entries);if(oneLine)root.addView(teamEntry);
         messages=column();timeline=new ConversationScroll(this,messages);body=column();body.setPadding(0,dp(24),0,dp(20));
         // With large text everything that need not stay in view scrolls with the conversation, so that the question keeps its room.
@@ -174,7 +173,7 @@ public final class QuestionActivity extends Activity {
         // The scroll area is 10 dp wider on both sides than its content: the label of a quiet button stands on the left edge
         // of the text, so its touch area reaches further out. Rows take the 10 dp back with row().
         LinearLayout.LayoutParams wide=new LinearLayout.LayoutParams(-1,0,1);wide.setMargins(-dp(10),0,-dp(10),0);root.setClipToPadding(false);root.addView(history,wide);
-        status=text("",14,false);limit(status);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(status);
+        status=text("",14,false);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(status);
         actions=column();actions.setPadding(0,0,0,dp(8));root.addView(actions);
         // Preserve this touch target across focus/save/poll redraws. Removing a
         // pressed button before ACTION_UP discards the person's explicit choice.
@@ -203,20 +202,27 @@ public final class QuestionActivity extends Activity {
         return !model.readOnly&&!model.guestReadOnly&&!model.busy&&!model.signing&&!model.brokenCredentials
             &&voice.session.phase()!=VoiceSession.Phase.LISTENING&&voice.session.phase()!=VoiceSession.Phase.PERMISSION;
     }
-    private boolean checkAsked,problemShown;private long checkedUntil;
-    /**
-     * The conversation is read again every few seconds. That is news only when the person asked for it or after a
-     * problem; then it stays for a moment and goes by itself. Everything else is shown as before.
-     */
-    private String shownStatus(String words,boolean problem){
-        long now=SystemClock.uptimeMillis();boolean news=checkAsked||problemShown;
-        if(problem){problemShown=true;return words;}
-        if(model.busy&&model.refreshing&&!model.stoppingResponse&&!model.signing)return news?words:"";
-        if(!words.equals(ReflectionModel.CHECKED))return words;
-        if(news){checkAsked=false;problemShown=false;checkedUntil=now+4000;handler.postDelayed(this::update,4050);}
-        return now<checkedUntil?words:"";
+    private final ConversationStatus conversationStatus=new ConversationStatus();
+    /** What the status line says now. The screen draws itself again when the confirmation has had its time. */
+    private String shownStatus(String words,boolean problem,boolean waiting){
+        long before=conversationStatus.until,now=SystemClock.uptimeMillis();
+        String shown=conversationStatus.shown(words,problem,model.busy&&model.refreshing&&!model.stoppingResponse&&!model.signing,waiting,now);
+        if(conversationStatus.until!=before)handler.postDelayed(this::update,ConversationStatus.STAYS+50);
+        return shown;
     }
-    private void checkConversation(){checkAsked=true;model.refresh();}
+    private void checkConversation(){conversationStatus.asked();model.refresh();}
+    /** The conversation is read every few seconds. A press in such a read is not lost: it acts right after it. */
+    private boolean canPress(){return !model.readOnly&&(!model.busy||model.refreshing);}
+    private void regenerate(String reply){
+        stopVoice();withAIConsent(()->press(c->{
+            if(!reply.equals(lastMessage()))say("대화가 바뀌었어요. 마지막 답변을 확인한 뒤 다시 눌러 주세요.");
+            else if(model.regenerate())timeline.showLatest();
+        }));
+    }
+    private String lastMessage(){
+        try{JSONArray shown=model.state==null?new JSONArray():model.state.visibleMessages();return shown.length()==0?"":shown.getJSONObject(shown.length()-1).getString("id");}
+        catch(Exception e){return "";}
+    }
     private void update(){
         if(isDestroyed()||model==null)return;
         if(team!=null&&!NativeTeamModel.same(teamIdentity,model.credentials)){
@@ -229,7 +235,7 @@ public final class QuestionActivity extends Activity {
         if(root==null||!Objects.equals(shownAccount,model.account())){if(voice!=null)voice.stop();voiceTurn=null;build();}
         teamEntry.setVisibility(model.account()!=null&&!composer.hasFocus()&&!voice.session.active()?View.VISIBLE:View.GONE);
         greeting.setText(team==null||team.displayName.isEmpty()?"안녕하세요.":"안녕하세요, "+team.displayName+"님.");
-        questionsEntry.setEnabled(!model.busy&&!model.readOnly);approvalsEntry.setEnabled(!model.busy&&!model.readOnly);
+        questionsEntry.setEnabled(canPress());approvalsEntry.setEnabled(canPress());
         timeline.beforeContentChange();
         ReflectionState s=model.state;StudioText.opening(heading,s==null?ReflectionState.OPENING:s.opening,composer.hasFocus());hint.setText(s==null?"로그인 전에는 이 기기에만 저장돼요.":s.hint);
         body.setGravity(Gravity.TOP);heading.setVisibility(s!=null&&s.messages.length()>0?View.GONE:View.VISIBLE);hint.setVisibility(composer.hasFocus()||(s!=null&&s.messages.length()>0)?View.GONE:View.VISIBLE);
@@ -243,18 +249,21 @@ public final class QuestionActivity extends Activity {
                     boolean requestShown=s.regen!=null&&s.request!=null&&s.regen.optString("id").equals(s.request.optString("id"));
                     JSONArray shownMessages=s.visibleMessages();boolean canRegenerate=s.canRegenerate();
                     for(int i=0;i<shownMessages.length();i++){JSONObject m=shownMessages.getJSONObject(i);boolean user=m.getString("role").equals("user");LinearLayout box=addMessage(user?"나의 생각":"함께 생각하기",m.getString("content"),m.getString("id"),!user&&i==shownMessages.length()-1&&!s.outstanding());if(user&&s.request!=null&&m.getString("id").equals(s.request.optString("id"))&&m.getString("content").equals(s.request.optString("text")))requestShown=true;
-                        if(canRegenerate&&i==shownMessages.length()-1){regenerate=button(StudioButtons.Rank.QUIET,"다시 답하기",()->{stopVoice();withAIConsent(()->{if(model.regenerate())timeline.showLatest();});});regenerate.setId(R.id.regenerate);box.addView(regenerate,new LinearLayout.LayoutParams(-2,-2));}}
+                        if(canRegenerate&&i==shownMessages.length()-1){regenerate=button(StudioButtons.Rank.QUIET,"다시 답하기",()->regenerate(m.optString("id")));regenerate.setId(R.id.regenerate);box.addView(regenerate,new LinearLayout.LayoutParams(-2,-2));}}
                     if(!requestShown&&(s.status().equals("local")||s.status().equals("failed")))addMessage(s.status().equals("local")?"전송 확인이 필요한 내 생각":"나의 생각",s.request.getString("text"),s.request.getString("id"),false);
                     if(s.request!=null&&!s.outstanding()&&!s.status().equals("completed")&&!s.regenerating())messages.addView(row(text("이 답변은 완료되지 않았어요. 이전 글은 남아 있어요.",14,false)));
                 }
             }catch(Exception e){model.error="대화를 표시하지 못했어요. 원본은 보존돼요.";}
         }
-        if(regenerate!=null)regenerate.setEnabled(!model.busy&&!model.readOnly&&!model.brokenCredentials&&!(model.state!=null&&model.state.outstanding()));
+        if(regenerate!=null)regenerate.setEnabled(canPress()&&!model.brokenCredentials&&!(model.state!=null&&model.state.outstanding()));
         if(!composer.getText().toString().equals(model.draft)){editing=true;composer.setText(model.draft);composer.setSelection(composer.length());editing=false;}
         boolean capturing=voice!=null&&(voice.session.phase()==VoiceSession.Phase.LISTENING||voice.session.phase()==VoiceSession.Phase.PERMISSION);
         composer.setEnabled(!model.readOnly&&(s!=null||!model.guestReadOnly)&&!capturing);send.setText(s==null?"로그인":"보내기");send.setEnabled(canActivatePrimary());
         String visibleError=model.displayError();
-        String words=shownStatus(!model.deletion.isEmpty()?model.deletion:!visibleError.isEmpty()?visibleError:model.signing?"브라우저에서 로그인을 완료해 주세요.":model.stoppingResponse?"답변 중지를 확인하고 있어요. 보낸 글은 남아 있어요.":model.busy?"대화를 확인하고 있어요.":model.notice,!model.deletion.isEmpty()||!visibleError.isEmpty());status.setText(words);status.setTextColor(muted);status.setVisibility(status.length()==0||(composer.hasFocus()&&visibleError.isEmpty()&&!model.busy)?View.GONE:View.VISIBLE);
+        boolean waiting=s!=null&&!model.stoppingResponse&&(s.status().equals("pending")||s.status().equals("running")||(s.status().equals("local")&&model.canStopResponse()));
+        String words=shownStatus(!model.deletion.isEmpty()?model.deletion:!visibleError.isEmpty()?visibleError:model.signing?"브라우저에서 로그인을 완료해 주세요.":model.stoppingResponse?"답변 중지를 확인하고 있어요. 보낸 글은 남아 있어요.":waiting&&(model.busy||model.notice.equals(ReflectionModel.CHECKED))?ConversationStatus.WAITING:model.busy?"대화를 확인하고 있어요.":model.notice,!model.deletion.isEmpty()||!visibleError.isEmpty(),waiting);
+        // The same words are not set again: TalkBack would read the line at every redraw.
+        if(!words.contentEquals(status.getText()))status.setText(words);status.setTextColor(muted);status.setVisibility(status.length()==0||(composer.hasFocus()&&visibleError.isEmpty()&&(!model.busy||model.refreshing))?View.GONE:View.VISIBLE);
         actions.removeAllViews();
         if(s==null){
             if(model.brokenCredentials)actions.addView(button(StudioButtons.Rank.SECONDARY,"로그인 복구",()->new AlertDialog.Builder(this).setTitle("로그인 복구").setMessage("읽지 못한 로그인 정보는 이 기기에 보존하고 다시 로그인해요. 대화 파일은 그대로 남아요.").setNegativeButton("취소",null).setPositiveButton("보존 후 다시 로그인",(d,w)->{try{storage.preserveBrokenCredentials();model.brokenCredentials=false;model.error="";update();}catch(Exception e){model.error="연결 정보를 보존하지 못했어요.";update();}}).show()));

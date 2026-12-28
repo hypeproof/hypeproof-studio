@@ -22,9 +22,12 @@ public enum CoachQuestion {
             if trimmed.isEmpty { quotes = [] }
             if inCode || line.range(of: #"^(\s|#|•|[-*] |[0-9]+[.)] )"#, options: .regularExpression) != nil { continue }
             var start = 0
-            for (index, character) in characters.enumerated() {
+            for (position, character) in characters.enumerated() {
                 if character == quotes.last { quotes.removeLast() }
                 else if let close = closing[character] { quotes.append(close) }
+                // An emoji right behind the mark belongs to the sentence.
+                var index = position
+                while ".!?？。…".contains(character), index + 1 < characters.count, isSymbol(characters[index + 1]) { index += 1 }
                 let ends = index + 1 == characters.count || characters[index + 1].isWhitespace
                 guard ends, quotes.isEmpty, ".!?？。…".contains(character) else { continue }
                 if "?？".contains(character), index + 1 - start <= longest { found = offset + start ..< offset + index + 1 }
@@ -33,5 +36,11 @@ public enum CoachQuestion {
             }
         }
         return found
+    }
+
+    private static func isSymbol(_ character: Character) -> Bool {
+        character.unicodeScalars.allSatisfy {
+            [.otherSymbol, .modifierSymbol].contains($0.properties.generalCategory) || $0.value == 0xFE0F || $0.value == 0x200D
+        }
     }
 }

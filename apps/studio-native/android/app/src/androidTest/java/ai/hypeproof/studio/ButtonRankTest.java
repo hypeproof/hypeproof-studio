@@ -23,6 +23,7 @@ public class ButtonRankTest {
     private Context context;
     private ActivityScenario<QuestionActivity> app;
     private volatile String status;
+    private volatile java.util.concurrent.CountDownLatch held;
     @Rule public final org.junit.rules.TestRule deviceFocus=UiSync.deviceFocusRule();
 
     @Before public void setup()throws Exception {
@@ -32,6 +33,7 @@ public class ButtonRankTest {
         QuestionActivity.testTransport=(path,body,bearer,cancel)->{
             NativeDeviceSignIn.Reply read=SignedInReadFixture.read(path,body,bearer,"rank-account","rank-session");if(read!=null)return read;
             if(!path.equals("/me/reflection"))throw new java.io.IOException("No live endpoint in fixture");
+            java.util.concurrent.CountDownLatch hold=held;if(hold!=null)hold.await(10,java.util.concurrent.TimeUnit.SECONDS);
             JSONArray messages=new JSONArray();Object turn=JSONObject.NULL;
             if(status!=null){
                 messages.put(new JSONObject().put("id","turn").put("role","user").put("content","내 생각").put("created_at",1000));
@@ -41,7 +43,7 @@ public class ButtonRankTest {
             return new NativeDeviceSignIn.Reply(200,Map.of("state",new JSONObject().put("id","personal-reflection").put("revision",messages.length()).put("messages",messages).put("turn",turn).put("has_earlier",false),"opening",ReflectionState.OPENING,"hint",ReflectionState.HINT));
         };
     }
-    @After public void teardown(){if(app!=null)app.close();QuestionActivity.testTransport=null;}
+    @After public void teardown(){if(held!=null)held.countDown();if(app!=null)app.close();QuestionActivity.testTransport=null;}
 
     private static void pressable(View view,List<View> found){
         if(view.getVisibility()!=View.VISIBLE)return;
@@ -66,6 +68,40 @@ public class ButtonRankTest {
     private void open(String turn)throws Exception {
         status=turn;new ReflectionStorage(context).saveCredentials(new NativeDeviceSignIn.Credentials("rank-account","rank-session","synthetic-access","synthetic-refresh",System.currentTimeMillis()+3600000));
         app=ActivityScenario.launch(QuestionActivity.class);
+    }
+    private void await(String what,java.util.function.Predicate<QuestionActivity> reached){
+        long end=System.currentTimeMillis()+10000;boolean[] done={false};
+        do{app.onActivity(a->done[0]=reached.test(a));if(done[0])return;android.os.SystemClock.sleep(30);}while(System.currentTimeMillis()<end);
+        fail(what);
+    }
+    private static String line(QuestionActivity a){android.widget.TextView t=(android.widget.TextView)UiSync.field(a,"status");return t.getVisibility()==View.VISIBLE?t.getText().toString():"";}
+    /** The app reads the conversation every few seconds: a press meanwhile must not be lost. */
+    @Test public void aPressDuringTheRegularReadIsKept()throws Exception{
+        open("completed");check("conversation","다시 답하기",1);held=new java.util.concurrent.CountDownLatch(1);
+        await("a read runs",a->((ReflectionModel)UiSync.field(a,"model")).refreshing);
+        app.onActivity(a->{
+            for(String name:new String[]{"questionsEntry","approvalsEntry","regenerate"})assertTrue(name+" stays usable",((View)UiSync.field(a,name)).isEnabled());
+            ((View)UiSync.field(a,"questionsEntry")).performClick();assertNull(UiSync.field(a,"teamDialog"));
+        });
+        held.countDown();held=null;await("the list opens after the read",a->UiSync.field(a,"teamDialog")!=null);
+    }
+    @Test public void theArrivalOfAnAnswerIsSaidOnce()throws Exception{
+        open("running");await("waiting is shown",a->line(a).equals(ConversationStatus.WAITING));
+        status="completed";await("the arrival is said",a->line(a).equals(ReflectionModel.CHECKED));await("and goes by itself",a->line(a).isEmpty());
+    }
+    /** No size limit for the line that carries every error: at least the 13 sp it always had. */
+    @Test public void anErrorGrowsWithTheTextSize()throws Exception{
+        open("completed");check("conversation","다시 답하기",1);
+        app.onActivity(a->{
+            float least=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,13,a.getResources().getDisplayMetrics());
+            assertTrue(((android.widget.TextView)UiSync.field(a,"status")).getTextSize()>=least);
+        });
+    }
+    @Test public void aButtonThatIsOffLooksOff(){
+        android.view.ContextThemeWrapper themed=new android.view.ContextThemeWrapper(context,android.R.style.Theme_Material_Light);
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{for(StudioButtons.Rank rank:StudioButtons.Rank.values()){
+            android.widget.Button b=StudioButtons.apply(new android.widget.Button(themed),rank);int on=b.getCurrentTextColor();b.setEnabled(false);assertNotEquals(rank.name(),on,b.getCurrentTextColor());
+        }});
     }
     @Test public void signedOut(){app=ActivityScenario.launch(QuestionActivity.class);check("signed out","로그인",1);}
     @Test public void startPage()throws Exception{open(null);check("start page","보내기",1);}

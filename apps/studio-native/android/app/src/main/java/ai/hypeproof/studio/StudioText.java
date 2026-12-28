@@ -37,14 +37,21 @@ final class StudioText {
                     char c=line.charAt(i);int last=quotes.length()-1,open=OPENING.indexOf(c);
                     if(last>=0&&quotes.charAt(last)==c)quotes.setLength(last);
                     else if(open>=0)quotes.append(CLOSING.charAt(open));
-                    if(quotes.length()>0||".!?？。…".indexOf(c)<0||(i+1<line.length()&&!Character.isWhitespace(line.charAt(i+1))))continue;
-                    if((c=='?'||c=='？')&&line.codePointCount(start,i+1)<=LONGEST)found=new int[]{offset+start,offset+i+1};
-                    start=i+1;while(start<line.length()&&Character.isWhitespace(line.charAt(start)))start++;
+                    if(quotes.length()>0||".!?？。…".indexOf(c)<0)continue;
+                    // An emoji right behind the mark belongs to the sentence.
+                    int end=i+1;while(end<line.length()&&symbol(line.codePointAt(end)))end+=Character.charCount(line.codePointAt(end));
+                    if(end<line.length()&&!Character.isWhitespace(line.charAt(end)))continue;
+                    if((c=='?'||c=='？')&&line.codePointCount(start,end)<=LONGEST)found=new int[]{offset+start,offset+end};
+                    start=end;while(start<line.length()&&Character.isWhitespace(line.charAt(start)))start++;
                 }
             }
             offset+=line.length()+1;
         }
         return found;
+    }
+
+    private static boolean symbol(int c){
+        int type=Character.getType(c);return type==Character.OTHER_SYMBOL||type==Character.MODIFIER_SYMBOL||c==0xFE0F||c==0x200D;
     }
 
     /** Korean breaks between words, not inside them. */

@@ -45,7 +45,8 @@ struct StudioButtonStyle: ButtonStyle {
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
     private var ink: Color {
-        guard enabled else { return StudioToken.secondaryText }
+        // Without a box only the ink can show that a button is off.
+        guard enabled else { return StudioToken.secondaryText.opacity(rank == .quiet ? 0.5 : 1) }
         switch rank {
         case .primary: return StudioToken.onPrimary
         case .destructive: return StudioToken.onDestructive

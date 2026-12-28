@@ -755,8 +755,8 @@ struct SharedConversationView: View {
                         }.padding(.vertical, 8)
                     }
                     status
-                    // Not below a send that needs attention: there the way out must stay in view.
-                    if textSize.isAccessibilitySize && (model.cache.request == nil || model.cache.request?.status == "completed") { answerChoices }
+                    // Not below a send that needs attention or a card that waits for an answer: those must stay in view.
+                    if textSize.isAccessibilitySize && model.visibleInlineQuestion == nil && (model.cache.request == nil || model.cache.request?.status == "completed") { answerChoices }
                     Color.clear.frame(height: 1).id("sharedBottom")
                 }.padding(.horizontal, 16).padding(.vertical, 20).frame(maxWidth: 672).frame(maxWidth: .infinity)
                     .background {
@@ -843,7 +843,12 @@ struct SharedConversationView: View {
             }
         }
     }
-    private var startsWithQuestion: Bool { model.isReflection && model.cache.messages.isEmpty && model.cache.request == nil }
+    /// Only the opening question is there. A question card or its answer stands below it without being a message:
+    /// then the end is followed and offered as always.
+    private var startsWithQuestion: Bool {
+        model.isReflection && model.cache.messages.isEmpty && model.cache.request == nil && model.visibleInlineQuestion == nil
+            && !model.questionAnswers.contains { $0.conversation == model.selected }
+    }
     private func positionTimeline(_ next: ConversationTimelineLayout, scroll: ScrollViewProxy) {
         guard next.generation == timelineGeneration, next.conversation == model.selected,
               next.viewportHeight > 0, next.content.height > 0 else { return }

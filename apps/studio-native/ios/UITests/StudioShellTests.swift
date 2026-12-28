@@ -1181,6 +1181,22 @@ final class StudioJourneyTests: XCTestCase {
         input.tap(); input.typeText("계속 쓸게요")
         XCTAssertEqual(input.value as? String, "계속 쓸게요")
         XCTAssertTrue(app.buttons["sharedSend"].isEnabled)
+        app.terminate()
+        // Without any message the page starts at its opening question. A card longer than the screen must still be followed to its end.
+        let first = launch("inline-question", arguments: ["--journey-without-messages", "--journey-reduce-motion", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        tapComposerTargetOnce("linkDesktop", app: first)
+        XCTAssertTrue(first.staticTexts["reflectionOpening"].waitForExistence(timeout: 10))
+        XCTAssertFalse(first.staticTexts["sharedReply"].exists)
+        enabled(first.buttons["questionFixtureArrive"]); first.buttons["questionFixtureArrive"].tap()
+        // Before the first message only this entry and a notification look for a card.
+        enabled(first.buttons["accountQuestionsEntry"]); first.buttons["accountQuestionsEntry"].tap()
+        let skip = first.buttons["questionSkip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 10), "The end of the card must be drawn.")
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: skip)
+        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed, "The end of the card must be in view above the message box.")
+        XCTAssertLessThanOrEqual(skip.frame.maxY, field(first).frame.minY)
+        XCTAssertFalse(first.scrollViews["emptyStartQuestions"].exists, "At this size the starter choices would push the card out of view.")
+        let firstShot = XCTAttachment(screenshot: first.screenshot()); firstShot.name = "inline-question-card-without-messages"; firstShot.lifetime = .keepAlways; add(firstShot)
     }
     // TC-1092
     @MainActor func testObservationImportWithoutUploadServiceKeepsMaterialOnDeviceAndCancelKeepsDraft() throws {

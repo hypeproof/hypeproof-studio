@@ -40,8 +40,10 @@ final class StudioButtons {
     static Drawable box(Context c,int color,int cut,float strokeDp){
         return new Cut(c.getColor(color),cut==0?0:c.getResources().getDimension(cut),c.getResources().getDimension(R.dimen.studio_corner),strokeDp*c.getResources().getDisplayMetrics().density);
     }
-    private static ColorStateList tones(Context c,int enabled){
-        return new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{c.getColor(R.color.studio_secondary_text),c.getColor(enabled)});
+    /** Without a box only the ink can show that a button is off. */
+    private static ColorStateList tones(Context c,int enabled,boolean box){
+        int off=c.getColor(R.color.studio_secondary_text);if(!box)off=(off&0x00ffffff)|0x80000000;
+        return new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{off,c.getColor(enabled)});
     }
     /** Background with the touch feedback of the platform, clipped to the same shape. */
     static Drawable surface(Context c,Rank rank){
@@ -61,7 +63,7 @@ final class StudioButtons {
         b.setMinHeight(target);b.setMinimumHeight(target);b.setMinWidth(target);b.setMinimumWidth(target);
         int side=Math.round((rank==Rank.QUIET?10:16)*d),end=Math.round(8*d);
         b.setBackground(surface(c,rank));b.setPadding(side,end,side,end);
-        b.setTextColor(tones(c,rank==Rank.PRIMARY?R.color.studio_on_primary:rank==Rank.DESTRUCTIVE?R.color.studio_on_destructive:rank==Rank.QUIET?R.color.studio_secondary_text:R.color.studio_text));
+        b.setTextColor(tones(c,rank==Rank.PRIMARY?R.color.studio_on_primary:rank==Rank.DESTRUCTIVE?R.color.studio_on_destructive:rank==Rank.QUIET?R.color.studio_secondary_text:R.color.studio_text,rank!=Rank.QUIET));
         return b;
     }
 }
