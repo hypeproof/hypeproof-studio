@@ -39,6 +39,7 @@ PUSH = 'HPStudioUITests/StudioJourneyTests/testSystemApprovalPushOpensMatchingRe
 BROWSER = 'HPStudioUITests/StudioSignInBoundaryTests/testSystemBrowserOpensLiveSignInPageAndCancelReturnsToApp'
 # The D2 gate set (core-set.md), minus the system browser sign-in case (chalk-po, 11-24).
 KNOWN_GATE = {
+    'HPStudioUITests/StudioJourneyTests/testObservationImportWithoutUploadServiceKeepsMaterialOnDeviceAndCancelKeepsDraft',
     'HPStudioUITests/StudioJourneyTests/testVoiceV1SessionLifecycleAndCorrection',
     'HPStudioUITests/StudioShellTests/testContextStorageGuidanceUsesDeviceNeutralCopy',
     'HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending',
