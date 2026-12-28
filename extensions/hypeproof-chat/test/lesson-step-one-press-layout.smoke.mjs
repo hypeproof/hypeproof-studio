@@ -1,6 +1,7 @@
 // SX-02 — in a class seat a press on a step name leaves the finger on that name. The name that becomes the current step is
 // drawn wider than the others, so this is measured on the real App in headless Chromium: a real mouse press near the left
-// edge, in the middle and near the right edge of each name, twice, and the point still hits the same step both times.
+// edge, in the middle and near the right edge of each name, twice, and the point still hits the same step both times. The
+// place and size of all three names are compared as well, so the result does not depend on where this machine's font wraps.
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { findChromium, launch } from './lib/headless-chromium.mjs';
@@ -33,6 +34,8 @@ try {
     await wait(120);
     const names3 = `[...document.querySelectorAll('.hp-mission-actions button')]`;
     const point = await browser.evaluate(`(()=>{const b=${names3}[${place}];b.scrollIntoView({block:'nearest'});const r=b.getBoundingClientRect();return {x:${at === 'left' ? 'r.left+4' : at === 'right' ? 'r.right-4' : '(r.left+r.right)/2'},y:(r.top+r.bottom)/2}})()`);
+    const boxes = () => browser.evaluate(`${names3}.map(b=>{const r=b.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join(' ')})`);
+    const before = await boxes();
     const under = () => browser.evaluate(`(()=>{const e=document.elementFromPoint(${point.x},${point.y})?.closest('.hp-mission-actions button');return {name:e?.textContent??null,current:document.querySelector('.hp-mission-actions .hp-cta-primary').textContent,box:document.querySelector('.hps-input textarea').value}})()`);
     assert.equal((await under()).name, names[place], `${tag}: premise, the point is on the name`);
     for (const n of [1, 2]) {
@@ -42,6 +45,7 @@ try {
       assert.equal(now.current, names[place], `${tag}, press ${n}: the current step`);
       assert.ok(now.box.includes(`할 일 ${place + 1}\n`) && now.box.split('과제: ').length === 2, `${tag}, press ${n}: the box holds this step's text once: ${JSON.stringify(now.box)}`);
       assert.equal(now.name, names[place], `${tag}, press ${n}: the finger is no longer on the name`);
+      assert.deepEqual(await boxes(), before, `${tag}, press ${n}: a name moved or changed its size`);
       presses++;
     }
   }

@@ -192,9 +192,9 @@ export function MissionHeader(props: MissionHeaderProps) {
       ) : null}
 
       {actions.length ? (
-        <ol className="hp-mission-actions" aria-label="지금 할 것">
+        <ol className="hp-mission-actions" aria-label="지금 할 것" data-one-press={props.onePress ? "" : undefined}>
           {actions.map((step) => (
-            <li key={step.id} className={step === current ? "hp-mission-action hp-mission-action-now" : "hp-mission-action"}>
+            <li key={step.id} className={step === current ? "hp-mission-action hp-mission-action-now" : "hp-mission-action"} data-name={props.onePress ? step.title : undefined}>
               {step === current ? (
                 <button
                   ref={primary}

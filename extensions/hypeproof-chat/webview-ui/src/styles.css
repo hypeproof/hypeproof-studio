@@ -1785,6 +1785,16 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 .hp-mission-activity { margin: 0 0 var(--ds-c-studio-styles-space-7); font-size: var(--ds-c-studio-styles-type-1); color: var(--hp-text-muted-default); overflow-wrap: anywhere; }
 .hp-mission-actions { display: flex; flex-wrap: wrap; gap: var(--ds-c-studio-styles-space-2); margin: 0 0 var(--ds-c-studio-styles-space-7); padding: 0; list-style: none; }
 .hp-mission-action { display: flex; }
+/* SX-02 — where one press starts a step, a press must not move a name, and the current step is drawn wider, taller and
+   heavier than the others. So every name always takes the room it needs as the current one: an unseen copy in that form
+   shares the button's cell. Whichever step is current, no name changes its row or its size. */
+.hp-mission-actions[data-one-press] > .hp-mission-action { display: grid; }
+.hp-mission-actions[data-one-press] > .hp-mission-action > button { grid-area: 1 / 1; }
+.hp-mission-actions[data-one-press] > .hp-mission-action::after {
+  content: attr(data-name); grid-area: 1 / 1; visibility: hidden; box-sizing: border-box; min-width: 0; text-align: center; overflow-wrap: anywhere;
+  min-height: var(--hp-control-cta); padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-20); font-weight: var(--ds-c-studio-styles-typography-17);
+  border: var(--ds-c-studio-styles-size-3) solid transparent;
+}
 /* One Primary CTA per screen (SX-04). The accent background exists on this class only. */
 .hp-cta-primary {
   min-height: var(--hp-control-cta); padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-20); font: inherit; font-weight: var(--ds-c-studio-styles-typography-17); cursor: pointer;
