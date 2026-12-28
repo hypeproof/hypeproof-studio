@@ -112,7 +112,7 @@ export function withPrefill(question: string, line: string): string {
   return question.trim() ? `${question.replace(/\s+$/, "")}\n${line}` : line;
 }
 
-export function HelpRequest(props: { view: HelpView | null; post: Post; prefill?: { text: string; nonce: number } | null; onPrefillUsed?: () => void }) {
+export function HelpRequest(props: { view: HelpView | null; post: Post; prefill?: { text: string; nonce: number } | null; onPrefillUsed?: () => void; /** A children's class (the served `minor_cohort`). */ child?: boolean }) {
   const v = props.view, key = v?.draft_key ?? null;
   const [draft, setDraft] = useState<HelpDraft | null>(null), [consent, setConsent] = useState(false), [open, setOpen] = useState(false);
   const drawnFor = useRef<string | null>(null), saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -124,7 +124,7 @@ export function HelpRequest(props: { view: HelpView | null; post: Post; prefill?
   const envSig = v?.envelope ? v.envelope.request_id + ":" + v.envelope.state : "";
   useEffect(() => { setConsent(false); if (v) setDraft(v.draft); }, [envSig]);
   // While open, read again now and then (the instructor's answer arrives without the learner doing anything).
-  useEffect(() => { if (!open) return; props.post({ type: "helpRequest" }); const t = setInterval(() => { if (document.visibilityState !== "hidden") props.post({ type: "helpRequest" }); }, 15000); const stop = () => clearInterval(t); return stop; }, [open]);
+  useEffect(() => { if (!open || props.child) return; props.post({ type: "helpRequest" }); const t = setInterval(() => { if (document.visibilityState !== "hidden") props.post({ type: "helpRequest" }); }, 15000); const stop = () => clearInterval(t); return stop; }, [open, props.child]);
   useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); }, []);
   const edit = (next: HelpDraft) => { setDraft(next); if (!key) return; if (saveTimer.current) clearTimeout(saveTimer.current); saveTimer.current = setTimeout(() => props.post({ type: "helpDraft", key, draft: { question: next.question, turnId: next.turnId, duration: next.duration } }), 400); };
   // CGP-ART-D-008 — "선생님께 알리기" on a blocked link: the host goes into the learner's own draft and the panel opens on it.
@@ -137,6 +137,13 @@ export function HelpRequest(props: { view: HelpView | null; post: Post; prefill?
     props.onPrefillUsed?.(); // consumed once: a remount must not bring a deleted line back
   }, [props.prefill?.nonce, key, !!v?.envelope]);
   if (!v) return null;
+  // Known from the seat's own profile, before any class connection: nothing can be sent here, whatever the host could read.
+  if (props.child) return (
+    <details ref={panel} className="hp-inbox hp-rail-lesson hp-help" data-help-availability="unavailable">
+      <summary>강사에게 도움 요청</summary>
+      <p className="hp-rail-lesson-note" data-help-unavailable="child_class">{REASON_TEXT.child_class}</p>
+    </details>
+  );
   const a = v.availability, answered = v.current.filter((c) => c.status === "answered").length, e = v.envelope, d = draft ?? v.draft;
   const summary = `강사에게 도움 요청${answered ? ` · 강사 답변 ${answered}개 도착` : ""}${e && e.state !== "prepared" ? " · 보냈는지 확인 필요" : ""}`;
   return (
