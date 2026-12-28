@@ -11761,6 +11761,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           // not guess the port" on our behalf.
           previewUrl: this.liveServer.currentUrl(),
           onDelta,
+          // A long message goes out in parts; tell the student what was split.
+          onNotice: (notice) => onDelta(`${notice}\n\n`),
           onRefusal,
           onCitations,
           onAssetScore,
