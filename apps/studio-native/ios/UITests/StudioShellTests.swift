@@ -1206,6 +1206,8 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(original.waitForExistence(timeout: 5))
         XCTAssertEqual(original.label, "원본, 가져온 그대로. 사진2.jpg")
         XCTAssertEqual(extracted.label, "추출 텍스트, 내가 고칠 수 있음. 없음")
+        if !ai.exists { app.collectionViews.firstMatch.swipeUp() }
+        XCTAssertTrue(ai.waitForExistence(timeout: 5))
         XCTAssertEqual(ai.label, "AI 해석, 사람이 쓴 내용이 아님. 없음")
         XCTAssertFalse(app.staticTexts["삼각형 밑변 6 높이 4"].exists)
         // Cancelling returns to the conversation with the draft untouched.

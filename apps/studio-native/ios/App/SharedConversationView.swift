@@ -65,6 +65,7 @@ struct SharedConversationView: View {
     @StateObject private var voice = VoiceController()
     @State private var showQuestions = false
     @State private var quizTask: QuizTaskPresentation?
+    @State private var observationImport: ObservationImportPresentation?
     @State private var showExperience = false
     @State private var showTendencies = false
     @State private var showPush = false
@@ -246,6 +247,9 @@ struct SharedConversationView: View {
         .onChange(of: model.approvalEntryVisible) { _, visible in if !visible { showApprovals = false } }
         .sheet(isPresented: $showApprovals, onDismiss: drainTeamNotifications) { MemberApprovalView(model: model.approvals, push: model.push) }
         .sheet(isPresented: $showQuestions, onDismiss: drainTeamNotifications) { AccountQuestionView(model: model.questions) }
+        .sheet(isPresented: Binding(get: { observationImport != nil }, set: { if !$0 { observationImport = nil } }), onDismiss: drainTeamNotifications) {
+            if let observationImport { ObservationImportView(model: observationImport, onClose: { self.observationImport = nil }) }
+        }
         .sheet(isPresented: Binding(get: { quizTask != nil }, set: { if !$0 { quizTask = nil } }), onDismiss: drainTeamNotifications) {
             if let quizTask { QuizTaskView(model: quizTask, onClose: { self.quizTask = nil }) }
         }
@@ -471,7 +475,7 @@ struct SharedConversationView: View {
         }
         settingsDestination = destination; showSettings = false
     }
-    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || quizTask != nil || showMemory || showApprovals || showExperience || showTendencies || showPush || showContext || showHistory || showNotebook || showPrivacy || showAIConsent || exportURL != nil || notebookAfterHistory || clearCache || deleteAccount }
+    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || quizTask != nil || observationImport != nil || showMemory || showApprovals || showExperience || showTendencies || showPush || showContext || showHistory || showNotebook || showPrivacy || showAIConsent || exportURL != nil || notebookAfterHistory || clearCache || deleteAccount }
     private func drainTeamNotifications() { showPendingTeamDestination(); openPendingNotification() }
     private func showPendingTeamDestination() {
         guard pendingTeamRequest != nil, model.signedIn, !model.loggingOut, !teamNotificationModalOccupied else { return }
@@ -914,6 +918,12 @@ struct SharedConversationView: View {
                         }
                         Button("멈춤") { voice.stop() }.frame(minWidth: 44, minHeight: 44).accessibilityLabel("음성 멈춤").accessibilityIdentifier("sharedVoiceStop")
                     } else {
+                        if model.signedIn {
+                            Button { focused = false; observationImport = ObservationImportPresentation.make(draft: model.draftText) } label: {
+                                Image(systemName: "photo.on.rectangle").font(.system(size: 20)).frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }.accessibilityLabel("관찰 가져오기").accessibilityIdentifier("observationImportEntry")
+                        }
                         Button { beginVoice(.dictation) } label: {
                             Image(systemName: "mic").font(.system(size: 20)).frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
