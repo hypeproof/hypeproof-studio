@@ -13,15 +13,16 @@ async function fault(mode: string) {
 }
 for (const mode of ["401", "429", "503", "timeout", "old-service", "old-client"].filter(m=>!process.env.HPS_NATIVE_CASE||m===process.env.HPS_NATIVE_CASE))
   test("actual Studio handles synthetic gateway " + mode, async () => {
-    // A 503 is retried for 90 s before the turn ends (turnDelay.ts).
-    test.setTimeout(mode === "503" ? 180000 : 90000);
+    // A 503, and a 429 in a class seat without an allowance (this one), is retried for 90 s before the turn ends (turnDelay.ts).
+    const notNow = mode === "503" || mode === "429";
+    test.setTimeout(notNow ? 180000 : 90000);
     await fault(mode);
     const ctx = await launchApp({
       preseedToken: true,
       stayOnStart: true, // with a saved seat the app opens the chat itself, as native-personas expects
       preseedCoach: { name: "코치" },
-      // The pauses between the retries of a 503 are longer than 8 s: the app's own limit there, or the watchdog ends the turn.
-      ...(mode === "503" ? {} : { sdkStallTimeoutMs: 8000 }),
+      // The pauses between the retries of a refused request are longer than 8 s: the app's own limit there, or the watchdog ends the turn.
+      ...(notNow ? {} : { sdkStallTimeoutMs: 8000 }),
     });
     try {
       const chat = await chatFrame(ctx.win);
@@ -42,15 +43,13 @@ for (const mode of ["401", "429", "503", "timeout", "old-service", "old-client"]
           await chat.locator(".hps-btn-stop").click();
         }
         await expect(chat.locator(".hps-btn-stop")).toHaveCount(0, {
-          timeout: mode === "503" ? 120000 : 35000,
+          timeout: notNow ? 120000 : 35000,
         });
         if (mode !== "timeout")
           await expect(chat.locator(".hps-error-banner")).toBeVisible({
             timeout: 10000,
           });
-        if (mode === "429")
-          await expect(chat.locator(".hps-error-banner")).toContainText(mode);
-        if (mode === "503") {
+        if (notNow) {
           await expect(chat.locator(".hps-error-banner")).toContainText("답을 받지 못했어요");
           await expect(chat.locator(".hps-error-banner").getByRole("button", { name: "다시 보내기", exact: true })).toBeEnabled();
         }
