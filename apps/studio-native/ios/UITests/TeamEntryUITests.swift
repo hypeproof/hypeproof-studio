@@ -2,6 +2,7 @@ import XCTest
 
 /// Existing synthetic member fixture; actual account adoption and sheet entry.
 final class TeamEntryUITests: XCTestCase {
+    @MainActor override func setUp() { super.setUp(); disableLockScreenPosterRedraw() }
     @MainActor func testFeedbackDraftIsolationCancelAndReceiptSurviveReopen() throws {
         continueAfterFailure = false
         let app = studioApp()

@@ -11,7 +11,27 @@ import XCTest
     return app
 }
 import AVFoundation
+
+/// Waits out a lock-screen poster re-draw on the simulator (#5271). A re-draw during a run can use up a case's time
+/// budget and leave the previous app running. Environment preparation, like the shard warm-up: it never fails and
+/// never skips. It returns the app to the home screen, then waits for the system UI to answer two quick
+/// accessibility snapshots in a row, and stops at `limit` whether or not it settled. Only each UI test class's
+/// `setUp` calls it (the contract's class parser reads `: XCTestCase` classes, so there is no shared base class);
+/// test cases never do.
+@MainActor func disableLockScreenPosterRedraw(limit: TimeInterval = 10) {
+    let start = Date()
+    XCUIDevice.shared.press(.home)
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    var quick = 0
+    while quick < 2, Date().timeIntervalSince(start) < limit {
+        let began = Date()
+        let ok = (try? springboard.snapshot()) != nil
+        quick = ok && Date().timeIntervalSince(began) < 0.5 ? quick + 1 : 0
+    }
+}
+
 final class StudioShellTests: XCTestCase {
+    @MainActor override func setUp() { super.setUp(); disableLockScreenPosterRedraw() }
     // TC-1097
     @MainActor func testFirstInstallExplainsAccountStorageWithoutASeparateForm() {
         let app = studioApp(); app.launchArguments = ["--verify-account-storage"]; app.launch()
@@ -638,6 +658,7 @@ final class StudioShellTests: XCTestCase {
 /// synthetic; account adoption, persistence, view actions and VoiceTurn are real.
 /// These cases are never physical authentication or microphone evidence.
 final class StudioJourneyTests: XCTestCase {
+    @MainActor override func setUp() { super.setUp(); disableLockScreenPosterRedraw() }
     @MainActor private func launch(_ scenario: String, arguments: [String] = [], classQuestions: [String]? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = studioApp()
@@ -3424,6 +3445,7 @@ final class StudioJourneyTests: XCTestCase {
 /// form POST through the proxy, the callback from Lab and the code exchange are NOT verified
 /// here; scripts/collect-signin-journey.py records them as NOT_RUN.
 final class StudioSignInBoundaryTests: XCTestCase {
+    @MainActor override func setUp() { super.setUp(); disableLockScreenPosterRedraw() }
     @MainActor private func attach(_ name: String, _ app: XCUIApplication) {
         let hierarchy = XCTAttachment(string: app.debugDescription); hierarchy.name = name + "-hierarchy"; hierarchy.lifetime = .keepAlways; add(hierarchy)
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); screenshot.name = name + "-screen"; screenshot.lifetime = .keepAlways; add(screenshot)
@@ -3520,6 +3542,7 @@ final class StudioSignInBoundaryTests: XCTestCase {
 /// the app, the token exchange and the account load. The credentials come only from the runner
 /// environment (TEST_RUNNER_HP_REVIEW_EMAIL / _PASSWORD, CI job `ios-signin`); without them the case skips.
 final class StudioReviewAccountSignInTests: XCTestCase {
+    @MainActor override func setUp() { super.setUp(); disableLockScreenPosterRedraw() }
     @MainActor func testReviewAccountSignsInThroughLabAndLoadsAccount() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let email = environment["HP_REVIEW_EMAIL"], !email.isEmpty,
@@ -3623,6 +3646,7 @@ final class RequestBoundaryPolls: @unchecked Sendable {
 
 /// "Studio가 기억하는 나" (QE1-S05) through the real settings sheet against the synthetic Service.
 final class PersonMemoryUITests: XCTestCase {
+    @MainActor override func setUp() { super.setUp(); disableLockScreenPosterRedraw() }
     private let erased = "지웠어요. 이 내용은 질문에 다시 쓰지 않아요"
     @MainActor private func openMemory(mode: String) -> XCUIApplication {
         let app = studioApp(); app.launchArguments = ["--native-journey"]
@@ -3693,6 +3717,7 @@ final class PersonMemoryUITests: XCTestCase {
 }
 /// Studio가 배운 나의 대화 방식: synthetic Service fixture, real settings entry and sheet.
 final class StudioTendenciesTests: XCTestCase {
+    @MainActor override func setUp() { super.setUp(); disableLockScreenPosterRedraw() }
     @MainActor private func openTendencies(_ mode: String) -> XCUIApplication {
         let app = studioApp(); app.launchArguments = ["--native-journey"]
         app.launchEnvironment["HP_NATIVE_JOURNEY"] = "member-inbox"; app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
