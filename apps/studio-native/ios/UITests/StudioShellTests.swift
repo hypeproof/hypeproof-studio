@@ -1173,6 +1173,49 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(input.value as? String, "계속 쓸게요")
         XCTAssertTrue(app.buttons["sharedSend"].isEnabled)
     }
+    // TC-1092
+    @MainActor func testObservationImportWithoutUploadServiceKeepsMaterialOnDeviceAndCancelKeepsDraft() throws {
+        let app = launch("observation-import")
+        let signIn = app.buttons["linkDesktop"]
+        enabled(signIn); signIn.tap()
+        let input = field(app)
+        input.tap(); input.typeText("삼각형 넓이")
+        let draftBefore = input.value as? String
+        XCTAssertTrue(draftBefore?.hasSuffix("삼각형 넓이") == true)
+        let entry = app.buttons["observationImportEntry"]
+        enabled(entry); entry.tap()
+        XCTAssertTrue(app.navigationBars["관찰 가져오기"].waitForExistence(timeout: 10))
+        // Nothing is chosen on its own, and this build has no upload service: no send control at all.
+        XCTAssertFalse(app.buttons["observationSend"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["observationPreview-original"].firstMatch.exists)
+        let project = app.buttons["observationProject-P1"]
+        enabled(project); project.tap()
+        let material = app.buttons["observationMaterial-M2"]
+        enabled(material); material.tap()
+        XCTAssertFalse(app.buttons["observationSend"].exists)
+        // The material stays on this device; nothing says it was or will be sent.
+        let notice = app.descendants(matching: .any)["observationLocalNotice"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertEqual(notice.label, "고른 자료는 이 기기에 남아 있어요.")
+        XCTAssertFalse(app.descendants(matching: .any)["observationPending"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["observationWaiting"].firstMatch.exists)
+        // Layers come from the picked file; missing extracted text and AI interpretation read as not available.
+        let original = app.descendants(matching: .any)["observationPreview-original"].firstMatch
+        let extracted = app.descendants(matching: .any)["observationPreview-extracted"].firstMatch
+        let ai = app.descendants(matching: .any)["observationPreview-ai"].firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        XCTAssertEqual(original.label, "원본, 가져온 그대로. 사진2.jpg")
+        XCTAssertEqual(extracted.label, "추출 텍스트, 내가 고칠 수 있음. 없음")
+        if !ai.exists { app.collectionViews.firstMatch.swipeUp() }
+        XCTAssertTrue(ai.waitForExistence(timeout: 5))
+        XCTAssertEqual(ai.label, "AI 해석, 사람이 쓴 내용이 아님. 없음")
+        XCTAssertFalse(app.staticTexts["삼각형 밑변 6 높이 4"].exists)
+        // Cancelling returns to the conversation with the draft untouched.
+        app.buttons["observationCancel"].tap()
+        let back = field(app)
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        XCTAssertEqual(back.value as? String, draftBefore)
+    }
     // TC-1056
     // TC-1066
     // TC-1069
@@ -1401,6 +1444,24 @@ final class StudioJourneyTests: XCTestCase {
             object: copy)
         XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The person must be able to choose 답변 복사.")
     }
+    /// Taps 답변 복사 once, when the menu stands still, and checks that the menu closed. In main run 52060387653 the
+    /// menu took the touch but chose no row and stayed open; the case went on and failed at the paste instead.
+    @MainActor private func tapCopyInReplyMenu(_ copy: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        // The menu still moves when its rows appear, and `isHittable` can stay false for a row that takes a tap. So wait until
+        // the row has kept its place between two looks.
+        var place = CGRect.null, still = false
+        for _ in 0..<20 where !still {
+            let pause = XCTestExpectation(description: "menu moves"); pause.isInverted = true
+            _ = XCTWaiter.wait(for: [pause], timeout: 0.25)
+            let now = copy.exists ? copy.frame : .null
+            still = !now.isEmpty && now == place
+            place = now
+        }
+        XCTAssertTrue(still, "The reply menu did not come to rest, so 답변 복사 was not tapped.", file: file, line: line)
+        guard still else { return }
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 3), "The menu stayed open after the tap on 답변 복사, so nothing was copied.", file: file, line: line)
+    }
     // TC-0276
     @MainActor func testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard() throws {
         let app = launch("copy-reply"); signIn(app)
@@ -1413,7 +1474,7 @@ final class StudioJourneyTests: XCTestCase {
         let copy = app.buttons["copyReply"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 답변 복사 in its menu.")
         XCTAssertEqual(copy.label, "답변 복사")
-        copy.tap()
+        tapCopyInReplyMenu(copy)
         // The runner process may not read another app's pasteboard (Operation not authorized), so
         // paste what the app put on UIPasteboard.general into the composer and read it back.
         let composer = field(app)
@@ -1467,7 +1528,7 @@ final class StudioJourneyTests: XCTestCase {
                 predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", label), object: item)
             XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The menu must offer \(label).")
         }
-        copy.tap()
+        tapCopyInReplyMenu(copy)
         XCTAssertFalse(app.textViews["feedbackText"].exists)
         XCTAssertFalse(app.navigationBars["의견·문제 보내기"].exists)
         let composer = field(app)
