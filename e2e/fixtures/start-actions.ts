@@ -13,7 +13,15 @@ import { expect, type FrameLocator, type Locator } from '@playwright/test';
 // timeout, and a detached or replaced button is simply looked up again. Once the form is
 // open it stays open when the offer arrives. The input is addressed by id because its label
 // differs by path.
+//
+// Since #5189 the start page also shows a code field *before* anything is pressed, while the
+// offer is still being read. That early field is replaced by the choices or the free card when
+// the answer comes, so it is not the open form. The form a press opened has a way back
+// ("시작 방법 다시 선택", or "돌아가기" beside the free card); the early field has none. When the offer
+// cannot be read the early field stays for good: it counts once it has outlived the App's own
+// 5 s limit for that read (trialOffer.ts OFFER_TIMEOUT_MS).
 type Start = FrameLocator | Locator;
+const EARLY_FIELD_STAYS_MS = 8000;
 
 /** Opens the code form for `kind` and returns its input and whether the free card led there. */
 export async function openCodeEntry(start: Start, kind: 'trial' | 'classroom', timeout = 45000): Promise<{ input: Locator; free: boolean }> {
@@ -21,9 +29,18 @@ export async function openCodeEntry(start: Start, kind: 'trial' | 'classroom', t
   const choice = start.getByRole('button', { name: kind === 'trial' ? 'AI 체험하기' : '수업에 참여하기', exact: true });
   const input = start.locator('#course-code');
   const label = start.locator('label[for="course-code"]');
+  const back = start.getByRole('button', { name: /^(?:시작 방법 다시 선택|돌아가기)$/ });
   const end = Date.now() + timeout;
-  let free = false;
-  while (!(await input.isVisible().catch(() => false))) {
+  let free = false, early = 0, earlyStays = false;
+  for (;;) {
+    if (await input.isVisible().catch(() => false)) {
+      if (await back.first().isVisible().catch(() => false)) break;
+      early ||= Date.now();
+      if (Date.now() - early >= EARLY_FIELD_STAYS_MS) { earlyStays = true; break; }
+      await back.first().waitFor({ state: 'visible', timeout: 200 }).catch(() => {});
+      continue;
+    }
+    early = 0;
     if (Date.now() > end) throw new Error(`code form did not open within ${timeout} ms (kind ${kind})`);
     for (const [target, isFree] of [[code, true], [choice, false]] as const) {
       if (await target.isVisible().catch(() => false)) {
@@ -33,8 +50,8 @@ export async function openCodeEntry(start: Start, kind: 'trial' | 'classroom', t
     }
     await input.waitFor({ state: 'visible', timeout: 500 }).catch(() => {});
   }
-  // The label is the ground truth: "참여 코드" is drawn only while free start is advertised.
-  if ((await label.textContent().catch(() => null))?.trim() === '참여 코드') free = true;
+  // The label is the ground truth: on the opened form "참여 코드" is drawn only while free start is advertised.
+  if (!earlyStays && (await label.textContent().catch(() => null))?.trim() === '참여 코드') free = true;
   await expect(input).toBeEnabled();
   return { input, free };
 }
