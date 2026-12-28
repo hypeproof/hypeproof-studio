@@ -33,6 +33,10 @@ bash scripts/review-pr.sh <PR번호-또는-브랜치> [--provider claude|codex|s
 
 The review app runs with the in-memory secret store (`--inmemory-secrets`), so macOS shows no keychain prompt. The store is emptied when the app closes, and each review launches a fresh app. To keep the Dev copy's secrets on disk across window reopen (for flows that restart the app), set `HPS_REVIEW_PERSIST_SECRETS=1`. The Dev copy then reads the same `HypeProof Studio Safe Storage` keychain key as the release app, so it creates no new item. Do not delete that item: deleting it stops the release app from reading its saved secrets. When macOS asks, choose "Allow" once, not "Always Allow"; a person enters the login password.
 
+## Instructor seat
+
+Step 4 issues a local instructor token and writes it to a file in the review worktree. The Dev app stores it at startup, so the app opens on the instructor seat with every `--provider` value, the default `service` included (#5347). The seed runs only in the Dev app, against a loopback `http` Service, outside e2e runs and outside a Mac App Store build. Use `--student-session` when the review needs a started class session. The token value is never printed.
+
 ## 사전 조건
 
 - `/Applications/HypeProof Studio.app` 설치돼 있어야 함 (base app)
