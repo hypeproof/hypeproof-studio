@@ -31,7 +31,7 @@ final class ReflectionModel {
     private long epoch;
     private NativeDeviceSignIn.Cancel stopCancel;
     private ResponseFlight responseFlight;
-    private boolean refreshing;
+    boolean refreshing;
     private QueuedSend queuedSend;
     private record QueuedDeletion(String account,Runnable deleted) {}
     /** A confirmed deletion until its request goes out. In memory only: a new start never deletes. */
@@ -58,6 +58,7 @@ final class ReflectionModel {
     NativeDeviceSignIn.Credentials credentials;
     ReflectionState state;
     boolean busy,signing,readOnly,brokenCredentials,guestReadOnly,stoppingResponse;
+    static final String CHECKED="같은 계정의 대화를 확인했어요.";
     String draft="",guestDraft="",error="",notice="";
     /** What the app is doing about a confirmed account deletion; the screen shows it before anything else. */
     String deletion="";
@@ -409,7 +410,7 @@ final class ReflectionModel {
                         // has no queued permission and keeps its original revision.
                         if(continueSend&&!remoteBusy)next.request.put("expected_revision",next.revision);
                     })){
-                        notice="같은 계정의 대화를 확인했어요.";
+                        notice=CHECKED;
                         if(state.request!=null&&state.status().equals("completed")&&Objects.equals(observedRequest,state.request.optString("id"))){observedRequest=null;observed.accept(NativeProductExperience.Kind.REFLECTION_ANSWERED);}
                         if(continueSend&&!remoteBusy){
                             if(credentials.expiresAt()>System.currentTimeMillis()+90000)retry();

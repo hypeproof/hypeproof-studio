@@ -9,29 +9,13 @@ struct StudioRoot: View {
         return nil
     }
     var body: some View {
-        SharedConversationView(classQuestions: classQuestions).tint(ConversationStyle.accent)
+        SharedConversationView(classQuestions: classQuestions).tint(StudioToken.tint)
 #if DEBUG
             // XCTest's AppleInterfaceStyle launch preference does not change
             // iOS appearance reliably. Exercise the real SwiftUI environment.
             .preferredColorScheme(NativeJourneyFixture.enabled && ProcessInfo.processInfo.arguments.contains("--journey-dark") ? .dark : nil)
 #endif
     }
-}
-// Desktop chat uses its host canvas, quiet assistant prose and a rounded composer.
-// Keep those semantic roles with native Dynamic Type and system light/dark surfaces.
-private enum ConversationStyle {
-    static let accent = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 213/255, green: 242/255, blue: 121/255, alpha: 1)
-            : UIColor(red: 32/255, green: 44/255, blue: 36/255, alpha: 1)
-    })
-    static let onAccent = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 24/255, green: 35/255, blue: 28/255, alpha: 1)
-            : UIColor(red: 244/255, green: 246/255, blue: 240/255, alpha: 1)
-    })
-    static let canvas = Color(uiColor: .systemBackground)
-    static let surface = Color(uiColor: .secondarySystemBackground)
 }
 private struct ConversationTimelineLayout: Equatable {
     let generation: UUID
@@ -75,6 +59,7 @@ struct SharedConversationView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     @FocusState private var focused: Bool
+    @State private var choiceWidth: CGFloat = 240
     @State private var showContext = false
     @State private var showApprovals = false
     @State private var voiceRequestID: String?
@@ -107,6 +92,32 @@ struct SharedConversationView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorScheme) private var colorScheme
+    /// The app's own words. They step back when a question card has arrived.
+    @ViewBuilder private var greeting: some View {
+        if model.visibleInlineQuestion == nil {
+            Text(model.displayName.map { "안녕하세요, \($0)님." } ?? "안녕하세요.")
+                .font(.subheadline).accessibilityIdentifier("accountGreeting")
+        }
+    }
+    private var entries: some View {
+        HStack {
+            Button { voice.stop(); focused = false; Task { if !(await model.refreshInlineQuestion(forEntry: true)) { showQuestions = true } } } label: {
+                Label("도착한 질문", systemImage: "text.bubble")
+            }.accessibilityIdentifier("accountQuestionsEntry")
+#if DEBUG
+            if NativeJourneyFixture.quizChange {
+                Button { voice.stop(); focused = false; quizTask = QuizTaskPresentation(taskID: "Q1", shownVersion: "v1", host: NativeJourneyFixture.makeQuizChangeHost(), observations: NativeJourneyFixture.quizObservations) } label: {
+                    Label("퀴즈 과제", systemImage: "checklist").frame(minHeight: 44)
+                }.accessibilityIdentifier("quizTaskEntry")
+            }
+#endif
+            if model.approvalEntryVisible {
+                Button { voice.stop(); focused = false; showApprovals = true } label: {
+                    Label("확인 요청", systemImage: "checkmark.bubble")
+                }.accessibilityIdentifier("accountApprovalsEntry")
+            }
+        }.buttonStyle(.studio(.quiet)).disabled(model.loggingOut)
+    }
     private var navigationContent: some View {
         NavigationStack {
             Group {
@@ -117,58 +128,49 @@ struct SharedConversationView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack {
                     if model.questionDeletionFailed {
-                        Text(QuestionAnswerErasure.failure).font(.callout).foregroundStyle(.red)
+                        Text(QuestionAnswerErasure.failure).font(.callout).foregroundStyle(StudioToken.destructive)
                             .accessibilityIdentifier("questionDeletionError")
-                        Button("다시 시도") { model.retryQuestionDeletion() }.frame(minHeight: 44).accessibilityIdentifier("questionDeletionRetry")
+                        Button("다시 시도") { model.retryQuestionDeletion() }.buttonStyle(.studio(.secondary)).accessibilityIdentifier("questionDeletionRetry")
                     }
                     composer
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if model.signedIn && model.isReflection && !focused && !voice.isActive {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(model.displayName.map { "안녕하세요, \($0)님." } ?? "안녕하세요.")
-                            .font(.subheadline).accessibilityIdentifier("accountGreeting")
-                        HStack {
-                            Button { voice.stop(); focused = false; Task { if !(await model.refreshInlineQuestion(forEntry: true)) { showQuestions = true } } } label: {
-                                Label("도착한 질문", systemImage: "text.bubble").frame(minHeight: 44)
-                            }.accessibilityIdentifier("accountQuestionsEntry")
-#if DEBUG
-                            if NativeJourneyFixture.quizChange {
-                                Button { voice.stop(); focused = false; quizTask = QuizTaskPresentation(taskID: "Q1", shownVersion: "v1", host: NativeJourneyFixture.makeQuizChangeHost(), observations: NativeJourneyFixture.quizObservations) } label: {
-                                    Label("퀴즈 과제", systemImage: "checklist").frame(minHeight: 44)
-                                }.accessibilityIdentifier("quizTaskEntry")
-                            }
-#endif
-                            if model.approvalEntryVisible {
-                                Button { voice.stop(); focused = false; showApprovals = true } label: {
-                                    Label("확인 요청", systemImage: "checkmark.bubble").frame(minHeight: 44)
-                                }.accessibilityIdentifier("accountApprovalsEntry")
-                            }
-                        }.buttonStyle(.bordered).disabled(model.loggingOut)
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, 4)
-                        .background(ConversationStyle.canvas)
+                    // One line when it fits: greeting and entries are not two more beginnings above the question.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { greeting; Spacer(minLength: 0); entries.padding(.trailing, -10) }
+                        VStack(alignment: .leading, spacing: 4) { greeting; entries.padding(.leading, -10) }
+                    }.padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, 4)
+                        .background(StudioToken.canvas).dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 }
             }
-            .background(ConversationStyle.canvas)
+            .foregroundStyle(StudioToken.text)
+            .background(StudioToken.canvas)
             .navigationTitle(!model.signedIn || model.isReflection ? "나의 질문" : model.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { voice.stop(); focused = false; showHistory = true } label: {
-                        Image(systemName: "sidebar.left").frame(minWidth: 44, minHeight: 44)
-                    }.accessibilityLabel("대화 기록").accessibilityIdentifier("conversationHistory")
+                        Image(systemName: "sidebar.left").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("대화 기록").accessibilityIdentifier("conversationHistory")
+                }.withoutCapsule()
+                if !model.signedIn || model.isReflection {
+                    ToolbarItem(placement: .principal) {
+                        StudioMark().frame(height: 22).accessibilityElement(children: .ignore)
+                            .accessibilityLabel("나의 질문").accessibilityAddTraits(.isHeader)
+                    }.withoutCapsule()
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if model.signedIn { Button("팀 알림") { voice.stop(); focused = false; pendingTeamRequest = nil; showTeamInbox = true }.disabled(model.loggingOut).accessibilityIdentifier("teamInboxHomeEntry") }
-                    if model.signedIn { Button("팀 요청") { voice.stop(); focused = false; showTeamRequests = true }.disabled(model.loggingOut).accessibilityIdentifier("teamRequestHomeEntry") }
-                }
+                    if model.signedIn { Button { voice.stop(); focused = false; pendingTeamRequest = nil; showTeamInbox = true } label: { Text("팀 알림").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain).disabled(model.loggingOut).accessibilityIdentifier("teamInboxHomeEntry") }
+                    if model.signedIn { Button { voice.stop(); focused = false; showTeamRequests = true } label: { Text("팀 요청").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain).disabled(model.loggingOut).accessibilityIdentifier("teamRequestHomeEntry") }
+                }.withoutCapsule()
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         settingsDestination = nil; focused = false; showSettings = true
-                    } label: { Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44) }
-                        .accessibilityLabel("대화 설정").accessibilityIdentifier("conversationSettings")
-                }
+                    } label: { Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).accessibilityLabel("대화 설정").accessibilityIdentifier("conversationSettings")
+                }.withoutCapsule()
             }
         }
     }
@@ -563,9 +565,9 @@ struct SharedConversationView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 openingQuestion
-                if !model.accountStorageReady { Button("계정 저장소 다시 확인") { model.restoreAccount() }.accessibilityIdentifier("retryAccountStorage") }
+                if !model.accountStorageReady { Button("계정 저장소 다시 확인") { model.restoreAccount() }.buttonStyle(.studio(.secondary)).accessibilityIdentifier("retryAccountStorage") }
 #if DEBUG
-                if model.accountStorageVerified { Text("계정 저장소 확인됨").font(.caption).accessibilityIdentifier("accountStorageVerified") }
+                if model.accountStorageVerified { Text("계정 저장소 확인됨").font(.subheadline).accessibilityIdentifier("accountStorageVerified") }
 #endif
 #if DEBUG
                 if NativeJourneyFixture.approvalPushEnabled {
@@ -575,17 +577,17 @@ struct SharedConversationView: View {
                 }
 #endif
                 status
-            }.padding(.horizontal, 24).padding(.top, 36).padding(.bottom, 20)
-                .frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity)
+                if textSize.isAccessibilitySize { answerChoices }
+            }.padding(.horizontal, 16).padding(.top, 36).padding(.bottom, 20)
+                .frame(maxWidth: 672, alignment: .leading).frame(maxWidth: .infinity)
         }.scrollDismissesKeyboard(.interactively).accessibilityIdentifier("conversationTimeline")
     }
     private var openingQuestion: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(model.signedIn ? model.opening : "요즘 어떤 일에 시간을 많이 쓰세요?")
-                .font(.title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 20) {
+            StudioQuestionText(text: model.signedIn ? model.opening : "요즘 어떤 일에 시간을 많이 쓰세요?", opening: true, writing: focused)
                 .accessibilityIdentifier(model.signedIn ? "reflectionOpening" : "firstQuestion")
             Text("아직 정리되지 않아도 괜찮아요. 다른 이야기부터 시작해도 좋아요.")
-                .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.body).foregroundStyle(StudioToken.secondaryText).fixedSize(horizontal: false, vertical: true)
         }
     }
     private var waitingForConversation: some View {
@@ -593,9 +595,13 @@ struct SharedConversationView: View {
             VStack(alignment: .leading, spacing: 20) {
                 openingQuestion
                 status
-                if !model.syncing { Button("대화 다시 불러오기") { model.refresh() } }
-            }.padding(24).frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity)
+                if !model.syncing { Button("대화 다시 불러오기") { model.refresh() }.buttonStyle(.studio(.secondary)) }
+            }.padding(.horizontal, 16).padding(.vertical, 24).frame(maxWidth: 672, alignment: .leading).frame(maxWidth: .infinity)
         }
+    }
+    /// The last thing said is Studio's, nothing is on its way, and no question card stands below it.
+    private func waitsForAnswer(_ id: String) -> Bool {
+        model.isReflection && model.cache.messages.last?.id == id && model.visibleInlineQuestion == nil && model.cache.request?.outstanding != true
     }
     private var historySheet: some View {
         NavigationStack {
@@ -625,7 +631,7 @@ struct SharedConversationView: View {
                     if model.isReflection && model.cache.messages.isEmpty {
                         openingQuestion.padding(.top, 16)
                     }
-                    if model.isReflection && model.hasEarlierReflection { Text("최근 대화를 보여줘요. 이전 기록은 계정 내보내기에 남아 있어요.").font(.caption).foregroundStyle(.secondary) }
+                    if model.isReflection && model.hasEarlierReflection { Text("최근 대화를 보여줘요. 이전 기록은 계정 내보내기에 남아 있어요.").font(.subheadline).foregroundStyle(StudioToken.secondaryText) }
                     questionBubbles(after: nil)
                     ForEach(model.cache.messages) { message in
                         if message.role == "user" {
@@ -633,7 +639,7 @@ struct SharedConversationView: View {
                                 Spacer(minLength: 32)
                                 Text(message.content).textSelection(.enabled).lineSpacing(4)
                                     .padding(.horizontal, 16).padding(.vertical, 12)
-                                    .background(ConversationStyle.surface, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18))
+                                    .background(StudioToken.raised, in: CutShape(cut: StudioToken.cutMessage))
                                     .accessibilityIdentifier("sharedMessage")
                                     .accessibilityLabel("내 메시지. \(message.content)")
                             }
@@ -644,10 +650,8 @@ struct SharedConversationView: View {
                                         voice.stop(); model.startEdit(message.id); focused = true
                                     } label: {
                                         Label("메시지 수정", systemImage: "pencil")
-                                            .padding(.horizontal, 12).frame(minHeight: 44)
-                                            .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.studio(.quiet)).padding(.trailing, -10)
                                     .disabled(!model.canEditMessage(message.id))
                                     .accessibilityIdentifier("editMessage")
                                 }
@@ -659,7 +663,7 @@ struct SharedConversationView: View {
                             // and #4091 run 48299159646: isHittable stayed false). "답변 복사"
                             // here copies the whole reply. The person's own message stays selectable.
                             let formatted = CoachReplyFormatter.format(message.content)
-                            Text(formatted).lineSpacing(5)
+                            StudioReplyText(reply: formatted, waiting: waitsForAnswer(message.id))
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
                                 .accessibilityIdentifier("sharedReply")
                                 .accessibilityLabel("HP Studio의 답변. \(String(formatted.characters))")
@@ -682,9 +686,14 @@ struct SharedConversationView: View {
                     if let request = model.cache.request, !model.isReflection || request.status != "completed" {
                         VStack(alignment: .leading, spacing: 8) {
                             if request.status != "completed" && (!model.isReflection || !model.cache.messages.contains(where: { $0.id == request.id && $0.role == "user" && $0.content == request.text })) {
-                                Text(request.text).textSelection(.enabled)
-                                    .accessibilityIdentifier("sharedMessage")
-                                    .accessibilityLabel("내 메시지. \(request.text)")
+                                HStack {
+                                    Spacer(minLength: 32)
+                                    Text(request.text).textSelection(.enabled).lineSpacing(4)
+                                        .padding(.horizontal, 16).padding(.vertical, 12)
+                                        .background(StudioToken.raised, in: CutShape(cut: StudioToken.cutMessage))
+                                        .accessibilityIdentifier("sharedMessage")
+                                        .accessibilityLabel("내 메시지. \(request.text)")
+                                }
                             }
                             // A locally queued Send is already in progress. Terminal
                             // status wins over busy so the answer and spinner never overlap.
@@ -697,56 +706,59 @@ struct SharedConversationView: View {
                                         .frame(width: 24, height: 24)
                                         .accessibilityLabel("답변을 기다리는 중")
                                         .accessibilityIdentifier("sharedResponseProgress")
-                                    Text("답변을 준비하고 있어요").font(.callout).foregroundStyle(.secondary)
+                                    Text("답변을 준비하고 있어요").font(.callout).foregroundStyle(StudioToken.secondaryText)
                                 }
                             } else {
-                                Text(model.isReflection ? request.reflectionStatusLabel : request.statusLabel).font(.caption).foregroundStyle(.secondary)
+                                Text(model.isReflection ? request.reflectionStatusLabel : request.statusLabel).font(.subheadline).foregroundStyle(StudioToken.secondaryText)
                             }
+                            if offersResend { errorText }
                             if request.status == "local" && (!model.isReflection || !model.sendingCurrentRequest) {
                                 Button {
 #if DEBUG
                                     NativeJourneyFixture.recordRetry("touch")
 #endif
                                     model.retryFromUser()
-                                } label: { Text("다시 보내기").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
-                                .buttonStyle(.bordered).disabled(!model.canRetryLocalRequest).accessibilityIdentifier("sharedRetry")
+                                } label: { Text("다시 보내기") }
+                                .buttonStyle(.studio(.primary)).disabled(!model.canRetryLocalRequest).accessibilityIdentifier("sharedRetry")
                             }
                             if model.isReflection && request.status == "failed" {
                                 // A recorded failure needs a fresh explicit Send, never
                                 // replay of its terminal ID. Retry prepares the saved text.
                                 Button { voice.stop(); if model.restoreFailedReflectionDraft() { focused = true } } label: {
-                                    Text("다시 보내기").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                                    Text("다시 보내기")
                                 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.studio(.primary))
                                 .disabled(!model.canRestoreFailedReflectionDraft)
                                 .accessibilityHint("입력란에 가져온 뒤 내용을 확인하고 보내 주세요.")
                                 .accessibilityIdentifier("sharedRetry")
                                 Button { voice.stop(); if model.restoreFailedReflectionDraft() { focused = true } } label: {
-                                    Text("입력란에 가져오기").frame(minHeight: 44)
+                                    Text("입력란에 가져오기")
                                 }
-                                .buttonStyle(.bordered).font(.callout)
+                                .buttonStyle(.studio(.quiet)).padding(.leading, -10)
                                 .disabled(!model.canRestoreFailedReflectionDraft).accessibilityIdentifier("restoreFailedReflectionDraft")
-                                if !model.draftText.isEmpty { Text("작성 중인 글을 먼저 확인해 주세요. 보낸 이야기는 그대로 남아 있어요.").font(.caption).foregroundStyle(.secondary) }
+                                if !model.draftText.isEmpty { Text("작성 중인 글을 먼저 확인해 주세요. 보낸 이야기는 그대로 남아 있어요.").font(.subheadline).foregroundStyle(StudioToken.secondaryText) }
                             }
                             if model.isReflection && request.outstanding {
                                 Button {
                                     voice.stop(); voiceRequestID = nil; voiceCompletionWaitStarted = nil
                                     model.stopReflection()
                                 } label: {
-                                    Label(model.stoppingReflection ? "중지 확인 중" : "답변 중지", systemImage: "stop.fill").frame(minHeight: 44)
+                                    Label(model.stoppingReflection ? "중지 확인 중" : "답변 중지", systemImage: "stop.fill")
                                 }
-                                .buttonStyle(.bordered).disabled(!model.canStopReflection)
+                                .buttonStyle(.studio(offersResend ? .quiet : .secondary)).padding(.leading, offersResend ? -10 : 0).disabled(!model.canStopReflection)
                                 .accessibilityIdentifier("sharedResponseStop")
                             }
-                            if !model.isReflection && request.status == "pending" { Button("대기 중인 요청 취소") { model.cancelPending() }.disabled(model.busy || model.syncing) }
+                            if !model.isReflection && request.status == "pending" { Button("대기 중인 요청 취소") { model.cancelPending() }.buttonStyle(.studio(.secondary)).disabled(model.busy || model.syncing) }
                         if model.isReflection && request.status == "running" && Date().timeIntervalSince1970 * 1000 - request.updated_at > 120000 {
-                                Button("완료되지 않은 요청 정리") { model.recoverReflection() }.disabled(model.busy || model.syncing)
+                                Button("완료되지 않은 요청 정리") { model.recoverReflection() }.buttonStyle(.studio(.secondary)).disabled(model.busy || model.syncing)
                             }
                         }.padding(.vertical, 8)
                     }
                     status
+                    // Not below a send that needs attention: there the way out must stay in view.
+                    if textSize.isAccessibilitySize && (model.cache.request == nil || model.cache.request?.status == "completed") { answerChoices }
                     Color.clear.frame(height: 1).id("sharedBottom")
-                }.padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity)
+                }.padding(.horizontal, 16).padding(.vertical, 20).frame(maxWidth: 672).frame(maxWidth: .infinity)
                     .background {
                         GeometryReader { content in
                             Color.clear.preference(key: ConversationTimelinePreference.self, value: ConversationTimelineLayout(
@@ -775,11 +787,11 @@ struct SharedConversationView: View {
                     timelineFollowing = timelineLayout?.atLatest == true
                 })
                 .overlay(alignment: .bottomTrailing) {
-                    if !timelineFollowing, timelineLayout?.atLatest == false {
+                    if !startsWithQuestion, !timelineFollowing, timelineLayout?.atLatest == false {
                         Button { latestTimeline(scroll, animated: true) } label: {
-                            Label("최신 메시지", systemImage: "arrow.down").frame(minHeight: 44)
-                        }.buttonStyle(.borderedProminent).font(.callout).accessibilityLabel("최신 메시지로")
-                            .padding(.trailing, 20).padding(.bottom, 12).accessibilityIdentifier("conversationLatest")
+                            Label("최신 메시지", systemImage: "arrow.down")
+                        }.buttonStyle(.studio(.secondary)).accessibilityLabel("최신 메시지로")
+                            .padding(.trailing, 16).padding(.bottom, 12).accessibilityIdentifier("conversationLatest")
                     }
                 }
         }
@@ -796,7 +808,7 @@ struct SharedConversationView: View {
                 Spacer(minLength: 32)
                 Text(answer.text).textSelection(.enabled).lineSpacing(4)
                     .padding(.horizontal, 16).padding(.vertical, 12)
-                    .background(ConversationStyle.surface, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18))
+                    .background(StudioToken.raised, in: CutShape(cut: StudioToken.cutMessage))
                     .accessibilityIdentifier("questionAnswer-" + answer.key)
                     .accessibilityLabel("내 메시지. \(answer.text)")
             }
@@ -831,6 +843,7 @@ struct SharedConversationView: View {
             }
         }
     }
+    private var startsWithQuestion: Bool { model.isReflection && model.cache.messages.isEmpty && model.cache.request == nil }
     private func positionTimeline(_ next: ConversationTimelineLayout, scroll: ScrollViewProxy) {
         guard next.generation == timelineGeneration, next.conversation == model.selected,
               next.viewportHeight > 0, next.content.height > 0 else { return }
@@ -847,6 +860,8 @@ struct SharedConversationView: View {
         let moved = old.map { abs($0.content.minY - next.content.minY) > 0.5 } ?? false
         guard changedConversation || sent || changedContent || moved || old?.atLatest != next.atLatest else { return }
         timelineLayout = next
+        // A conversation without messages starts at its question, also when the page is longer than the screen.
+        guard !startsWithQuestion else { return }
         guard !timelineDragging else { return }
         let decision = ConversationPosition.decide(previous: old.map(anchor), next: anchor(next), reading: !timelineFollowing, ownSend: sent)
         if changedConversation || (sent && decision == .showLatest) { latestTimeline(scroll); return }
@@ -856,49 +871,56 @@ struct SharedConversationView: View {
         timelineFollowing = after.state.following; timelineProgrammatic = after.state.programmatic
         if after.showLatest { latestTimeline(scroll) }
     }
+    /// Above the message box. With the accessibility text sizes they scroll with the conversation instead,
+    /// because the fixed part of the screen would push the question away.
+    @ViewBuilder private var answerChoices: some View {
+        if !voice.isActive && !focused && model.draftText.isEmpty {
+            if model.cache.messages.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 8) {
+                        ForEach(Array(model.starterQuestions.enumerated()), id: \.element) { index, question in
+                            AtMost(width: choiceWidth) { Button(question) { insert(question) } }
+                                .accessibilityIdentifier("emptyStartQuestion\(index)")
+                        }
+                    }.buttonStyle(.studio(.choice))
+                }
+                .contentMargins(.horizontal, 16, for: .scrollContent).padding(.horizontal, -16)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { choiceWidth = max(StudioToken.touchTarget, $0 * 0.72) }
+                .accessibilityIdentifier("emptyStartQuestions")
+                .disabled(!model.canEditDraft)
+                .onAppear { model.markEmptyStartPresented() }
+                .onDisappear { model.finishEmptyStartPresentation() }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Button("다른 질문") { insert("다른 관점에서 생각할 수 있는 질문을 해 주세요.") }
+                        Button("작게 해보기") { insert("내가 원하는 변화를 확인할 수 있는 가장 작은 실험을 함께 정해 주세요.") }
+                    }.buttonStyle(.studio(.choice))
+                }.contentMargins(.horizontal, 16, for: .scrollContent).padding(.horizontal, -16).disabled(!model.canEditDraft)
+            }
+        }
+    }
     private var composer: some View {
         VStack(alignment: .leading, spacing: 10) {
             if model.pendingGuestDraft != nil && model.signedIn {
                 HStack(alignment: .top) {
-                    Text("로그인 전에 쓴 글도 이 기기에 남아 있어요.").font(.caption).foregroundStyle(.secondary)
+                    Text("로그인 전에 쓴 글도 이 기기에 남아 있어요.").font(.subheadline).foregroundStyle(StudioToken.secondaryText)
                     Spacer()
-                    Button("가져오기") { voice.stop(); if model.restoreGuestDraft() { focused = true } }
+                    Button("가져오기") { voice.stop(); if model.restoreGuestDraft() { focused = true } }.buttonStyle(.studio(.secondary))
                         .disabled(!model.canRestoreGuestDraft).accessibilityIdentifier("restoreGuestDraft")
                 }
             }
-            if !voice.isActive && !focused && model.draftText.isEmpty {
-                if model.cache.messages.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(Array(model.starterQuestions.enumerated()), id: \.element) { index, question in
-                                Button(question) { insert(question) }
-                                    .accessibilityIdentifier("emptyStartQuestion\(index)")
-                            }
-                        }.buttonStyle(.bordered).font(.callout).controlSize(.large)
-                    }
-                    .accessibilityIdentifier("emptyStartQuestions")
-                    .disabled(!model.canEditDraft)
-                    .onAppear { model.markEmptyStartPresented() }
-                    .onDisappear { model.finishEmptyStartPresentation() }
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            Button("다른 질문") { insert("다른 관점에서 생각할 수 있는 질문을 해 주세요.") }
-                            Button("작게 해보기") { insert("내가 원하는 변화를 확인할 수 있는 가장 작은 실험을 함께 정해 주세요.") }
-                        }.buttonStyle(.bordered).font(.callout).controlSize(.large)
-                    }.disabled(!model.canEditDraft)
-                }
-            }
+            if !textSize.isAccessibilitySize { answerChoices }
             if model.cache.messageEdit != nil {
                 HStack {
-                    Text("보낸 메시지 수정 중").font(.caption).foregroundStyle(.secondary)
+                    Text("보낸 메시지 수정 중").font(.subheadline).foregroundStyle(StudioToken.secondaryText)
                     Spacer()
-                    Button("수정 취소") { voice.stop(); model.cancelEdit(); focused = true }
+                    Button("수정 취소") { voice.stop(); model.cancelEdit(); focused = true }.buttonStyle(.studio(.quiet))
                         .disabled(model.busy || model.syncing).accessibilityIdentifier("cancelMessageEdit")
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
-                TextField("메시지를 입력하세요", text: Binding(get: { model.draftText }, set: { model.editDraft($0) }), axis: .vertical)
+                TextField("메시지를 입력하세요", text: Binding(get: { model.draftText }, set: { model.editDraft($0) }), prompt: Text(textSize.isAccessibilitySize ? "메시지 입력" : "메시지를 입력하세요").foregroundStyle(StudioToken.secondaryText), axis: .vertical)
                     .font(.body).lineLimit(1...(textSize.isAccessibilitySize ? 2 : 5)).padding(.horizontal, 4).padding(.top, 4)
                     .focused($focused).disabled(voice.isCapturing || !model.canEditDraft).accessibilityIdentifier("sharedInput")
                     .accessibilityLabel("메시지")
@@ -906,7 +928,7 @@ struct SharedConversationView: View {
                     .onChange(of: focused) { _, now in NativeJourneyFixture.focusChanged(now) }
 #endif
                 if let notice = SharedRequest.lengthNotice(for: model.draftText) {
-                    Text(notice).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    Text(notice).font(.subheadline).foregroundStyle(StudioToken.destructive).fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4).accessibilityIdentifier("draftLengthNotice")
                 }
                 HStack(spacing: 4) {
@@ -938,53 +960,55 @@ struct SharedConversationView: View {
                         Spacer(minLength: 0)
                         if model.signedIn {
                             Button { journeySendAction(); focused = false; voice.stop(); sendWithConsent() } label: {
-                                Image(systemName: "arrow.up").font(.body.weight(.semibold)).frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                                    .background(model.canSend && !model.draftText.isEmpty ? ConversationStyle.accent : ConversationStyle.surface, in: Circle())
-                                    .foregroundStyle(model.canSend && !model.draftText.isEmpty ? ConversationStyle.onAccent : Color.secondary)
-                            }.disabled(!model.canSend || (try? SharedRequest.checkedText(model.draftText)) == nil)
+                                Image(systemName: "arrow.up").font(.body.weight(.bold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            }.buttonStyle(.studio(.primary, icon: true)).disabled(!model.canSend || (try? SharedRequest.checkedText(model.draftText)) == nil)
                                 .accessibilityLabel("대화 보내기").accessibilityIdentifier("sharedSend")
                         } else if model.busy {
                             ProgressView().padding(.horizontal, 8)
                             Button("취소") { model.cancelLogin() }.frame(minHeight: 44).accessibilityLabel("로그인 취소").accessibilityIdentifier("accountCancel")
                         } else {
                             Button { startLogin() } label: {
-                                Text("로그인").font(.callout.weight(.semibold))
-                                    .padding(.horizontal, 16).frame(minHeight: 44)
-                                    .contentShape(Capsule())
+                                Text("로그인")
                             }
-                                .background(ConversationStyle.accent, in: Capsule()).foregroundStyle(ConversationStyle.onAccent)
+                                .buttonStyle(.studio(.primary))
                                 .disabled(!model.accountStorageReady).accessibilityLabel("로그인하고 대화하기").accessibilityIdentifier("linkDesktop")
                         }
                     }
                 }.buttonStyle(.plain)
-            }.padding(12).background(ConversationStyle.surface, in: RoundedRectangle(cornerRadius: 20))
+            }.padding(12).background {
+                RoundedRectangle(cornerRadius: StudioToken.corner).fill(StudioToken.panel)
+                    .strokeBorder(colorScheme == .dark ? Color.clear : StudioToken.outline, lineWidth: 1.5)
+            }
             if !model.signedIn {
+                Group {
                 if !focused || model.busy {
                     Text(model.busy ? (model.loginStatus.isEmpty ? "로그인을 마무리하고 있어요. 쓴 글은 남아 있어요." : model.loginStatus) : "먼저 적어도 좋아요. 로그인 후 직접 보내면 AI가 답해요.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(.subheadline).foregroundStyle(StudioToken.secondaryText).fixedSize(horizontal: false, vertical: true)
                 }
                 // The disclosure is visible before editing; while the keyboard
                 // is up it remains in Settings, leaving space for the thought.
                 if !focused {
                     Button { voice.stop(); focused = false; showPrivacy = true } label: {
-                        Text("보낸 대화는 계정에 저장되고 AI에 전달돼요. 자세히").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                        Text("보낸 대화는 계정에 저장되고 AI에 전달돼요. 자세히").font(.subheadline).foregroundStyle(StudioToken.secondaryText).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                            .frame(minHeight: StudioToken.touchTarget).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("conversationPrivacy")
                 }
+                // These lines do not scroll: they stop growing here, so that they are never cut off and leave room for the question.
+                }.dynamicTypeSize(...DynamicTypeSize.accessibility1)
             }
             if let phase = voice.sessionLabel {
-                Text(phase).font(.caption.weight(.semibold)).accessibilityIdentifier("sharedVoicePhase")
+                Text(phase).font(.subheadline.weight(.semibold)).accessibilityIdentifier("sharedVoicePhase")
             }
             if !voice.pendingConfirmation.isEmpty {
                 // The speaker of this question is unknown: nothing is sent until the person confirms it.
                 HStack {
                     Text(voice.pendingConfirmation).font(.callout).accessibilityIdentifier("sharedVoiceConfirmationText")
                     Spacer()
-                    Button("확인") { voice.confirmPendingSpeech() }.buttonStyle(.bordered).frame(minHeight: 44)
+                    Button("확인") { voice.confirmPendingSpeech() }.buttonStyle(.studio(.secondary))
                         .accessibilityLabel("내가 한 말 확인하고 보내기").accessibilityIdentifier("sharedVoiceConfirm")
                 }
             }
-            if !voice.status.isEmpty { Text(voice.status).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("sharedVoiceStatus") }
+            if !voice.status.isEmpty { Text(voice.status).font(.subheadline).foregroundStyle(StudioToken.secondaryText).accessibilityIdentifier("sharedVoiceStatus") }
 #if DEBUG
             if NativeJourneyFixture.enabled {
                 // The text VoiceController is reading now; empty when nothing is read.
@@ -994,15 +1018,15 @@ struct SharedConversationView: View {
                 journeyDiagnostic("nativeVoiceV1State", label: "Voice V1 state", value: voice.fixtureV1Diagnostics)
             }
 #endif
-            if reviewRecording { Text("원음은 최대 30초만 메모리에 담아요. 파일이나 서버에 저장하지 않으며 화면을 나가거나 다음 녹음을 시작하면 지워요.").font(.caption2).foregroundStyle(.secondary) }
+            if reviewRecording { Text("원음은 최대 30초만 메모리에 담아요. 파일이나 서버에 저장하지 않으며 화면을 나가거나 다음 녹음을 시작하면 지워요.").font(.subheadline).foregroundStyle(StudioToken.secondaryText) }
             if voice.canReplayOwnVoice {
                 HStack {
-                    Button("내 목소리 다시 듣기") { voice.replayOwnVoice() }.disabled(voice.isActive)
-                    Spacer(); Button("녹음 지우기") { voice.stop() }
+                    Button("내 목소리 다시 듣기") { voice.replayOwnVoice() }.buttonStyle(.studio(.quiet)).disabled(voice.isActive)
+                    Spacer(); Button("녹음 지우기") { voice.stop() }.buttonStyle(.studio(.quiet))
                 }
             }
         }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 8)
-            .frame(maxWidth: 672).frame(maxWidth: .infinity).background(ConversationStyle.canvas)
+            .frame(maxWidth: 672).frame(maxWidth: .infinity).background(StudioToken.canvas)
     }
     private var contextSheet: some View {
         NavigationStack {
@@ -1035,6 +1059,14 @@ struct SharedConversationView: View {
             TextField("비워 두어도 괜찮아요", text: Binding(get: { model.cache.context?[key] ?? "" }, set: { model.editContext(key, value: $0) }), axis: .vertical).lineLimit(2...5).accessibilityIdentifier("context-" + key)
         }
     }
+    /// "다시 보내기" is on the screen: it leads, directly under what happened, and the other actions step back.
+    private var offersResend: Bool {
+        guard model.signedIn, model.selected != nil, let request = model.cache.request else { return false }
+        return model.isReflection ? (request.status == "local" && !model.sendingCurrentRequest) || request.status == "failed" : request.status == "local"
+    }
+    @ViewBuilder private var errorText: some View {
+        if let error = model.error { Text(error).font(.callout).foregroundStyle(StudioToken.destructive).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("sharedError") }
+    }
     @ViewBuilder private var status: some View {
         #if DEBUG
         if model.signedIn && NativeJourneyFixture.approvalPushEnabled {
@@ -1043,19 +1075,19 @@ struct SharedConversationView: View {
             }.buttonStyle(.bordered).accessibilityIdentifier("approvalPushFixtureRegister")
         }
         #endif
-        if model.loggingOut { ProgressView("계정 확인을 마치고 로그아웃하는 중이에요.").font(.caption).accessibilityIdentifier("sharedLoggingOut") }
-        if let error = model.error { Text(error).font(.callout).foregroundStyle(.red).accessibilityIdentifier("sharedError") }
+        if model.loggingOut { ProgressView("계정 확인을 마치고 로그아웃하는 중이에요.").font(.subheadline).accessibilityIdentifier("sharedLoggingOut") }
+        if !offersResend { errorText }
         // A quiet periodic read (no sync progress) keeps this button in place and only
         // disables it. Removing it moved every row above it by its height each poll, so a
         // tap meant for "다시 보내기" could land on "답변 중지" (#4432, run 45011755448).
         if model.signedIn && model.error != nil && !model.showsSyncProgress && !model.loggingOut {
             Button { voice.stop(); model.checkAgain() } label: {
-                Label("대화 다시 확인", systemImage: "arrow.clockwise").frame(minHeight: 44)
+                Label("대화 다시 확인", systemImage: "arrow.clockwise")
             }
-            .buttonStyle(.bordered).disabled(model.busy || model.syncing)
+            .buttonStyle(.studio(offersResend ? .quiet : .secondary)).padding(.leading, offersResend ? -10 : 0).disabled(model.busy || model.syncing)
             .accessibilityIdentifier("retryConversationSync")
         }
-        if !model.notice.isEmpty { Text(model.notice).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("sharedStatus") }
+        if !model.notice.isEmpty { Text(model.notice).font(.subheadline).foregroundStyle(StudioToken.secondaryText).accessibilityIdentifier("sharedStatus") }
     }
 #if DEBUG
     // Overlay diagnostics never participate in transcript/composer measurement.

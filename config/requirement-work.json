@@ -1033,7 +1033,7 @@
       "inline_prefixes": [
         "MENT"
       ],
-      "sha256": "4cb230bb27f0da85a00199df59281a33cc4a9bcc251dd075b351834032be8713",
+      "sha256": "c96a41cf9ad7bebd5c1cb58d234421dd107ca9fb5a6bee27845295b5e9fbcb0c",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/mobile-growth-roadmap.md",
