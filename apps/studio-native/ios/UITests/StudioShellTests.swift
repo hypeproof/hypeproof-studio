@@ -1173,6 +1173,49 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(input.value as? String, "계속 쓸게요")
         XCTAssertTrue(app.buttons["sharedSend"].isEnabled)
     }
+    // TC-1092
+    @MainActor func testObservationImportWithoutUploadServiceKeepsMaterialOnDeviceAndCancelKeepsDraft() throws {
+        let app = launch("observation-import")
+        let signIn = app.buttons["linkDesktop"]
+        enabled(signIn); signIn.tap()
+        let input = field(app)
+        input.tap(); input.typeText("삼각형 넓이")
+        let draftBefore = input.value as? String
+        XCTAssertTrue(draftBefore?.hasSuffix("삼각형 넓이") == true)
+        let entry = app.buttons["observationImportEntry"]
+        enabled(entry); entry.tap()
+        XCTAssertTrue(app.navigationBars["관찰 가져오기"].waitForExistence(timeout: 10))
+        // Nothing is chosen on its own, and this build has no upload service: no send control at all.
+        XCTAssertFalse(app.buttons["observationSend"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["observationPreview-original"].firstMatch.exists)
+        let project = app.buttons["observationProject-P1"]
+        enabled(project); project.tap()
+        let material = app.buttons["observationMaterial-M2"]
+        enabled(material); material.tap()
+        XCTAssertFalse(app.buttons["observationSend"].exists)
+        // The material stays on this device; nothing says it was or will be sent.
+        let notice = app.descendants(matching: .any)["observationLocalNotice"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertEqual(notice.label, "고른 자료는 이 기기에 남아 있어요.")
+        XCTAssertFalse(app.descendants(matching: .any)["observationPending"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["observationWaiting"].firstMatch.exists)
+        // Layers come from the picked file; missing extracted text and AI interpretation read as not available.
+        let original = app.descendants(matching: .any)["observationPreview-original"].firstMatch
+        let extracted = app.descendants(matching: .any)["observationPreview-extracted"].firstMatch
+        let ai = app.descendants(matching: .any)["observationPreview-ai"].firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        XCTAssertEqual(original.label, "원본, 가져온 그대로. 사진2.jpg")
+        XCTAssertEqual(extracted.label, "추출 텍스트, 내가 고칠 수 있음. 없음")
+        if !ai.exists { app.collectionViews.firstMatch.swipeUp() }
+        XCTAssertTrue(ai.waitForExistence(timeout: 5))
+        XCTAssertEqual(ai.label, "AI 해석, 사람이 쓴 내용이 아님. 없음")
+        XCTAssertFalse(app.staticTexts["삼각형 밑변 6 높이 4"].exists)
+        // Cancelling returns to the conversation with the draft untouched.
+        app.buttons["observationCancel"].tap()
+        let back = field(app)
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        XCTAssertEqual(back.value as? String, draftBefore)
+    }
     // TC-1056
     // TC-1066
     // TC-1069
