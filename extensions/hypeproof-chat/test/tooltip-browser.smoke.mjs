@@ -136,7 +136,11 @@ const measure = async ({ classic = false, extraCss = classic ? CLASSIC : '', tra
     await b.evaluate(tipScript);
     // Let the resize / focus events a media or viewport emulation queued for the next frame arrive now, not after the
     // first focus: a late window `resize` or `blur` rightly dismisses a hint and would read as a missing one.
-    await b.evaluate(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`).catch(() => {});
+    // `evaluate` does not await a promise, so the page raises a flag after two frames at the new width and the test reads it.
+    await b.evaluate(`(() => { window.__settled = false; const at = (n) => requestAnimationFrame(() => innerWidth !== ${width} ? at(2) : n > 1 ? at(n - 1) : (window.__settled = true)); at(2); return 0; })()`);
+    for (const end = Date.now() + 2000; !(await b.evaluate('window.__settled')); await sleep(10)) if (Date.now() > end) throw new Error(`${key} ${width}px: the page did not settle at this width within 2 s`);
+    // The hint appears in the same turn as the focus, so a missing one was taken away: note what could have done it.
+    await b.evaluate(`(() => { window.__taken = []; const note = (e) => window.__taken.push(e.type); for (const t of ['resize', 'blur']) window.addEventListener(t, note); for (const t of ['focusin', 'focusout', 'scroll', 'mouseover', 'mouseout', 'pointerdown']) document.addEventListener(t, note, true); return 0; })()`);
     return b.evaluate(`window.scrollTo(0, 0), 0`);
   };
   // A control that already holds focus (showModal focuses the first one) must lose it first, or no focusin fires.
@@ -152,7 +156,7 @@ const measure = async ({ classic = false, extraCss = classic ? CLASSIC : '', tra
       await b.evaluate(focusFresh(sel));
       await sleep(60);
       const t = await b.evaluate(tipState);
-      if (!t || t.hidden) { bad.push(`${at}: focus on ${sel} shows no hint ${JSON.stringify(await b.evaluate(`(() => { const d = document.querySelector('dialog'); const a = document.activeElement; const r = a.getBoundingClientRect(); return { active: a.outerHTML.slice(0, 80), focus: document.hasFocus(), y: scrollY, dlg: d && { top: d.scrollTop, sh: d.scrollHeight, ch: d.clientHeight, ow: d.offsetWidth, cw: d.clientWidth }, chip: { l: r.left, t: r.top, w: r.width, h: r.height }, vw: innerWidth, vh: innerHeight }; })()`))}`); continue; }
+      if (!t || t.hidden) { bad.push(`${at}: focus on ${sel} shows no hint ${JSON.stringify(await b.evaluate(`(() => { const d = document.querySelector('dialog'); const a = document.activeElement; const r = a.getBoundingClientRect(); return { events: window.__taken, active: a.outerHTML.slice(0, 80), focus: document.hasFocus(), y: scrollY, dlg: d && { top: d.scrollTop, sh: d.scrollHeight, ch: d.clientHeight, ow: d.offsetWidth, cw: d.clientWidth }, chip: { l: r.left, t: r.top, w: r.width, h: r.height }, vw: innerWidth, vh: innerHeight }; })()`))}`); continue; }
       if (t.font !== '14px') bad.push(`${at}: font-size ${t.font} not 14px`);
       if (t.radius.some((r) => r !== '8px')) bad.push(`${at}: border-radius ${t.radius.join('/')} not 8px`);
       if (t.padding.join(' ') !== '4px 8px 4px 8px') bad.push(`${at}: padding ${t.padding.join(' ')} not 4px 8px`);
