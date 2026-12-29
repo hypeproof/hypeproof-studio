@@ -1505,7 +1505,7 @@ collection contract.
 | `extensions/hypeproof-chat/test/help-request-decision.test.tsx` W1·D1·D2·A1 | 실제 `HelpRequest`를 mini-dom에 올려: 철회는 카드 안 확인 뒤 한 번만, 결정 양식은 제공·답변 가능할 때만, 보내기 전 확인(받는 강사·바이트·제외 문구) 전에는 아무것도 안 보냄, 열람 기록은 그 카드에만 | 심은 결함 4개(첫 누름에 철회, 키 없이 결정 제공, 다른 학습자에게 열람 기록, 확인 없이 결정 전송)가 각각 W1·D1·A2·D2에서 실패 |
 | `extensions/hypeproof-chat/test/help-request-decision.test.tsx` C1 (2026-12-29) | 아동 수업 자리: 연결 안 됨·거절·확인 불가·연결됨 네 경우 모두 제목과 손을 들라는 두 문장뿐이고 코드·동의·입력칸·버튼이 없으며 열어도 요청 0건. 같은 상태의 성인 자리는 바뀌지 않음(대조: 연결 코드 안내 유지) |
 | `extensions/hypeproof-chat/test/help-child-seat.test.tsx` (2026-12-29) | 실제 `ChatPanel` 전체에 내려온 프로필과 ‘연결 안 됨’ 상태를 넣음: 14세 미만·13~15세(둘 다 `minor_cohort: true`) → 손을 들라는 문장만, 성인·값 없음 → 이전 카드 그대로. ‘공유가 허용된 미성년’ 자리는 Service에 없다 |
-| `extensions/hypeproof-chat/test/help-light.smoke.mjs` · `help-light-draw.test.tsx` · `help-light-layout.smoke.mjs` (2026-12-29) | 아동 수업 자리의 ‘선생님, 도와주세요’ 단추(REQ-STUDIO-HELP-LIGHT): 저장된 뒤에만 ‘알렸어요’, 오프라인·거절은 ‘보내지 못했어요’와 노란 카드, 늦게 온 옛 상태가 불을 끄거나 켜지 않음, 다른 아이가 앉으면 꺼진 상태로 시작. 크기 네 가지·밝은/어두운 화면에서 단추가 온전하고, 접힌 줄에서는 대화 높이를 빼앗지 않음 | 음성: 404·403·성인 → 단추 없음 |
+| `extensions/hypeproof-chat/test/help-light.smoke.mjs` · `help-light-draw.test.tsx` · `help-light-layout.smoke.mjs` (2026-12-29) | 아동 수업 자리의 ‘선생님 조용히 부르기’ 단추(REQ-STUDIO-HELP-LIGHT): 저장된 뒤에만 ‘알렸어요’, 오프라인·거절은 ‘보내지 못했어요’와 노란 카드, 늦게 온 옛 상태가 불을 끄거나 켜지 않음, 다른 아이가 앉으면 꺼진 상태로 시작. 크기 네 가지·밝은/어두운 화면에서 단추가 온전하고, 접힌 줄에서는 대화 높이를 빼앗지 않음 | 음성: 404·403·성인 → 단추 없음 |
 
 **NOT RUN**(이 기록 시점): Dev 앱 실물 확인. 로컬 Service testkit에는 `shares/:id/response`·`shares/:id/audit` 경로가 있다.
 

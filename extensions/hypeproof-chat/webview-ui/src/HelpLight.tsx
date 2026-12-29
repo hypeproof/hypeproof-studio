@@ -20,7 +20,7 @@ export function HelpLight({ view, post, folded = false }: { view: HelpLightView 
   return (
     <div className="hps-help-light" data-help-light={view.phase} data-folded={folded && !lit ? "" : undefined}>
       <p role="status">{view.phase === "failed" && <span className="hps-help-light-warning"><ChatIcon kind="alert" size={16} /></span>}{text}{view.clearFailed ? ` ${TEXT.clearFailed}` : ""}</p>
-      {!lit && <button type="button" className="hp-cta-quiet" data-help-press="" disabled={view.resting} onClick={() => post({ type: "helpLightPress" })}>선생님, 도와주세요</button>}
+      {!lit && <button type="button" className="hp-cta-quiet" data-help-press="" disabled={view.resting} onClick={() => post({ type: "helpLightPress" })}>선생님 조용히 부르기</button>}
       {view.phase === "failed" && <button type="button" className="hp-cta-quiet" data-help-press="" onClick={() => post({ type: "helpLightPress" })}>다시 보내기</button>}
       {lit && view.phase !== "sending" && <button type="button" className="hp-cta-quiet" data-help-clear="" onClick={() => post({ type: "helpLightClear" })}>{FINE}</button>}
     </div>

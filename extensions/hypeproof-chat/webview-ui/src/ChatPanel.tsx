@@ -1057,8 +1057,11 @@ export function ChatPanel(props: Props) {
   }, []);
   // The help light of a children's class: the host holds the state, this only draws it.
   const [helpLight, setHelpLight] = useState<HelpLightView | null>(null);
+  // A lit help light takes a row from the conversation. Whoever stood at its end stays there; whoever read further up does too.
+  const helpLightAtEnd = useRef(false);
+  const atConversationEnd = () => { const node = scrollRef.current; return !!node && node.scrollHeight - node.scrollTop - node.clientHeight <= 48; };
   useEffect(() => {
-    const off = onHostMessage((msg) => { if (msg.type === "helpLight") setHelpLight(msg.view); });
+    const off = onHostMessage((msg) => { if (msg.type === "helpLight") { helpLightAtEnd.current = atConversationEnd(); setHelpLight(msg.view); } });
     postToHost({ type: "helpLightRequest" });
     return off;
   }, []);
@@ -1320,6 +1323,12 @@ export function ChatPanel(props: Props) {
     panelEnd.current = end >= title ? end : 0;
     panel.scrollTop = panelEnd.current;
   };
+  useLayoutEffect(() => {
+    if (!helpLightAtEnd.current || !scrollRef.current) return;
+    helpLightAtEnd.current = false;
+    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    uncoverConversation(false);
+  }, [helpLight]);
   // Outside the personal workspace: a reader who scrolled up stays there until the next own message or "최신 메시지".
   // Up is a step back by the reader's own hand (wheel, touch, scroll bar, key), also while an answer grows, or any step back in a
   // conversation of the same height; when only its height changes the browser moves the place itself.

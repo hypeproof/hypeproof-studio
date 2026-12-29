@@ -18,7 +18,7 @@ const callbacks = Object.entries(props).filter(([, v]) => typeof v === 'function
 const data = Object.fromEntries(Object.entries(props).filter(([, v]) => typeof v !== 'function'));
 const css = (await build({ entryPoints: [`${root}/webview-ui/src/main.tsx`], bundle: true, write: false, outdir: 'out', loader: { '.svg': 'dataurl' }, logLevel: 'silent' })).outputFiles.find((f) => f.path.endsWith('.css')).text;
 const js = (await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import{ChatPanel}from'./src/ChatPanel';
-const root=createRoot(document.getElementById('root'));window.mount=(config)=>root.render(<ChatPanel {...${JSON.stringify(data)}} {...{${callbacks}}} config={config}/>);`, loader: 'tsx', resolveDir: `${root}/webview-ui` }, bundle: true, write: false, loader: { '.svg': 'dataurl', '.css': 'empty' }, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent' })).outputFiles[0].text;
+const root=createRoot(document.getElementById('root'));window.mount=(config,more={})=>root.render(<ChatPanel {...${JSON.stringify(data)}} {...{${callbacks}}} config={config} {...more}/>);`, loader: 'tsx', resolveDir: `${root}/webview-ui` }, bundle: true, write: false, loader: { '.svg': 'dataurl', '.css': 'empty' }, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent' })).outputFiles[0].text;
 
 const bin = findChromium();
 if (!bin) throw Error('Chromium required: the help light was not checked');
@@ -77,6 +77,18 @@ try {
     await browser.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:{type:'helpLight',view:${JSON.stringify(states.dark)}}}))`); await delay(80);
     await browser.evaluate(`posted.length=0;document.querySelector('[data-help-press]').click()`);
     assert.deepEqual((await browser.evaluate(`posted`)).filter((x) => x.type.startsWith('helpLight')), [{ type: 'helpLightPress' }], `${seat}: one press, one message`);
+  }
+  // The row of a lit light must not push the end of the coach's answer under the composer, and must not move a child who reads further up.
+  const talk = ['고양이가 별을 피하는 게임을 만들고 싶어. 하나씩 물어봐 줘.', '좋아요. 별에 몇 번 닿으면 끝날까요?', '세 번', '다 됐어요! 옆 화면에서 고양이를 움직여 보세요.'].concat('빨라', '별을 천천히 내렸어요. 한 판 해 보세요.').map((content, i) => ({ id: `t${i}`, role: i % 2 ? 'assistant' : 'user', content, createdAt: i + 1 }));
+  const place = `(()=>{const m=document.querySelector('.hps-messages'),w=document.createTreeWalker(m,4);let n,last;while(n=w.nextNode())if(n.data.includes('한 판 해 보세요'))last=n.parentElement;return {top:Math.round(m.scrollTop),under:Math.round(last.getBoundingClientRect().bottom-Math.min(m.getBoundingClientRect().bottom,document.querySelector('.hps-input-area').getBoundingClientRect().top)),panel:Math.round(document.querySelector('.hps-shell').scrollTop)}})()`;
+  const light = async (v) => { await browser.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:{type:'helpLight',view:${JSON.stringify(v)}}}))`); await delay(80); return browser.evaluate(place); };
+  for (const [width, height] of [[472, 533], [643, 701]]) for (const seat of ['folded', 'rows']) {
+    const tag = `${width}x${height} ${seat}`;
+    await browser.load(`<html><style>${css}</style><body style="margin:0"><div id="root"></div><script>window.acquireVsCodeApi=()=>({postMessage(){},getState:()=>({}),setState(){}});</script><script>${js}</script></body></html>`, { width, height, dark: false });
+    await browser.evaluate(`mount(${JSON.stringify(seats[seat])},${JSON.stringify({ messages: talk })})`); await delay(300);
+    for (const state of ['dark', 'sending', 'sent', 'seen', 'long', 'failed', 'dark']) { const p = await light(states[state]); assert.ok(p.top > 0 && p.under <= 0, `${tag} ${state}: the end of the last answer stays in view: ${JSON.stringify(p)}`); cases++; }
+    await browser.evaluate(`document.querySelector('.hps-messages').scrollTop=10`); await delay();
+    for (const state of ['sending', 'sent', 'dark']) { const p = await light(states[state]); assert.equal(p.top, 10, `${tag} ${state}: a child who reads further up stays there: ${JSON.stringify(p)}`); cases++; }
   }
 } finally { await browser.close?.(); }
 console.log(`help-light-layout: ${cases} drawings checked`);
