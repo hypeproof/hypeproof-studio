@@ -133,6 +133,7 @@ export const MAS_GATES = [
   "sdkCoachHelpers.resolveSdkBinary → unavailable (setting, HPS_SDK_BINARY, seeded, node_modules)",
   "sdkSeedHelpers.sdkSeedOnDemandEnabled → false; sdkSeedFetch.fetchSdkSeed → refused",
   "localRuntime.localRuntimeConfig / instructorLocalRuntime / releaseCliRuntime → closed",
+  "devIssuerSeed.devIssuerSeedAllowed → false (no Dev instructor token seed)",
   "chatPanelProvider.openPersonalClaude → not opened",
   "updateChecker: autoUpdateEnabled false; checkForUpdates, runUpdate, stageUpdateInBackground, installStagedUpdate, applyStagedUpdateNow → refused",
   "extension.activate: no update scheduling or announce; update and publish commands refuse",

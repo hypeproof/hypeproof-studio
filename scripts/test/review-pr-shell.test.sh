@@ -1051,6 +1051,108 @@ else
 fi
 rm -rf "$RS_TMP"
 
+# 87–91. --ops (#5355): opt-in only, refused without a session, token step routed, every use guarded.
+# 87. --ops without --student-session stops after argument parsing, before the port check or any work.
+RC=0
+OUT="$(HYPEPROOF_API_URL= bash "$SCRIPT" 1 --ops 2>&1)" || RC=$?
+if [[ $RC -eq 1 ]] && grep -q -F -- '--ops needs --student-session' <<<"$OUT" && ! grep -q 'already in use\|=== \[' <<<"$OUT"; then
+  ok "87: --ops without --student-session exits 1 before any step"
+else
+  fail "87: --ops guard (rc=$RC)"
+fi
+
+# 88. Every OPS reference in review-pr.sh is the default, the flag, or a guard. No unguarded --ops work.
+OPS_REFS="$(grep -n 'OPS' "$SCRIPT" | grep -v 'OPS_MIGRATIONS\|HPS_CLASSROOM_OPS\|^[0-9]*:#' || true)"
+OPS_BAD="$(grep -v -E 'OPS=0$|--ops\) OPS=1; shift ;;|if \[\[ "\$OPS" -eq 1 \]\]|\[\[ "\$OPS" -eq 0 \]\]' <<<"$OPS_REFS" || true)"
+if [[ -n "$OPS_REFS" && -z "$OPS_BAD" ]]; then
+  ok "88: every OPS use in review-pr.sh is the default, the flag or a guard"
+else
+  fail "88: unguarded OPS use: $OPS_BAD"
+fi
+
+# 89. HPS_CLASSROOM_OPS, HPS_LESSON_BINDINGS, the classroom migrations, the ops class run and --review-ops appear only inside an --ops block.
+OPS_GUARD_OK="$(python3 - "$SCRIPT" <<'PY'
+import re, sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+needles = ['HPS_CLASSROOM_OPS="enabled"', 'HPS_LESSON_BINDINGS="enforce"', 'review-pr-ops.mjs" migrations', 'review-pr-ops.mjs" setup', '_ISSUE_ARGS+=(--review-ops)']
+# Stack of open if-blocks: True when the block is an --ops guard.
+stack, found, ok = [], set(), True
+for line in lines:
+    code = line.strip()
+    if re.match(r'^if\b', code):
+        stack.append('"$OPS" -eq 1' in code)
+    for n in needles:
+        if n in line:
+            found.add(n)
+            ok = ok and any(stack)
+    if re.match(r'^fi\b', code) and stack:
+        stack.pop()
+print(1 if ok and found == set(needles) else 0)
+PY
+)"
+if [[ $OPS_GUARD_OK -eq 1 ]]; then
+  ok "89: ops-only lines sit inside if [[ \$OPS -eq 1 ]] blocks"
+else
+  fail "89: an ops-only line is outside its --ops block"
+fi
+
+# 90. The token helper: without --review-ops it runs the testkit CLI with the same arguments; with it, the
+# Studio ops script gets the worker dir first and never sees --review-ops. Nothing is printed either way.
+OP_TMP="$(mktemp -d)"
+mkdir -p "$OP_TMP/bin" "$OP_TMP/pkg/test/harness" "$OP_TMP/pkg/scripts"
+cp "$TOKEN_HELPER" "$OP_TMP/bin/review-pr-issue-token.sh"
+printf 'export {};\n' > "$OP_TMP/pkg/test/harness/loader.mjs"
+cat > "$OP_TMP/pkg/scripts/issue-issuer-token.ts" <<'TS'
+require('node:fs').writeFileSync(process.env.ARGS_OUT, JSON.stringify(['testkit', ...process.argv.slice(2)]));
+console.log(JSON.stringify({ type: 'issuer-token', token: 'fixture-token-value-000000' }));
+TS
+cat > "$OP_TMP/bin/review-pr-ops-issuer.mjs" <<'JS'
+import { writeFileSync } from 'node:fs';
+writeFileSync(process.env.ARGS_OUT, JSON.stringify(['ops', ...process.argv.slice(2)]));
+console.log(JSON.stringify({ type: 'issuer-token', token: 'fixture-token-value-000000' }));
+JS
+RC1=0; RC2=0
+OUT1="$(ARGS_OUT="$OP_TMP/a1" HPS_SIGNING_SECRET="$TK_SECRET" bash "$OP_TMP/bin/review-pr-issue-token.sh" "$OP_TMP/pkg" "$OP_TMP/1.json" "$OP_TMP/1.err" --instructor t --cohorts c --profiles p --max-hours 4 --days 1 2>&1)" || RC1=$?
+OUT2="$(ARGS_OUT="$OP_TMP/a2" HPS_SIGNING_SECRET="$TK_SECRET" bash "$OP_TMP/bin/review-pr-issue-token.sh" "$OP_TMP/pkg" "$OP_TMP/2.json" "$OP_TMP/2.err" --instructor t --cohorts c --profiles p --max-hours 4 --days 1 --review-ops 2>&1)" || RC2=$?
+A1="$(cat "$OP_TMP/a1" 2>/dev/null || true)"; A2="$(cat "$OP_TMP/a2" 2>/dev/null || true)"
+if [[ $RC1 -eq 0 && $RC2 -eq 0 && -z "$OUT1$OUT2" ]] \
+   && [[ "$A1" == '["testkit","--instructor","t","--cohorts","c","--profiles","p","--max-hours","4","--days","1"]' ]] \
+   && [[ "$A2" == "[\"ops\",\"$OP_TMP/pkg\",\"--instructor\",\"t\",\"--cohorts\",\"c\",\"--profiles\",\"p\",\"--max-hours\",\"4\",\"--days\",\"1\"]" ]] \
+   && grep -q 'fixture-token-value' "$OP_TMP/2.json"; then
+  ok "90: token helper keeps the default call and routes --review-ops to the Studio ops issuer"
+else
+  fail "90: token helper routing (rc=$RC1/$RC2 a1=$A1 a2=$A2)"
+fi
+rm -rf "$OP_TMP"
+
+# 91. The ops helpers never print a token: their only outputs are file paths and the one summary line.
+OPS_HELPER="$(cd "$(dirname "$0")/../.." && pwd)/scripts/review-pr-ops.mjs"
+if grep -q 'console.log(summaryLine(result))' "$OPS_HELPER" && ! grep -n 'console.log(.*token' "$OPS_HELPER" | grep -v summaryLine >/dev/null; then
+  ok "91: review-pr-ops.mjs prints only migration paths and the summary line"
+else
+  fail "91: review-pr-ops.mjs may print a token"
+fi
+
+# 92. #5378: an issuer that exits 0 without a token must stop the review in the helper, with an error and
+# without printing what it wrote. Both modes: empty output (the old symlink no-op) and JSON with no token.
+NT_TMP="$(mktemp -d)"
+mkdir -p "$NT_TMP/bin" "$NT_TMP/pkg/test/harness" "$NT_TMP/pkg/scripts"
+cp "$TOKEN_HELPER" "$NT_TMP/bin/review-pr-issue-token.sh"
+printf 'export {};\n' > "$NT_TMP/pkg/test/harness/loader.mjs"
+printf '// exits 0 and prints nothing\n' > "$NT_TMP/bin/review-pr-ops-issuer.mjs"
+printf 'console.log(JSON.stringify({ type: "issuer-token", jti: "fixture-jti-value-000000" }));\n' > "$NT_TMP/pkg/scripts/issue-issuer-token.ts"
+RC1=0; RC2=0
+OUT1="$(HPS_SIGNING_SECRET="$TK_SECRET" bash "$NT_TMP/bin/review-pr-issue-token.sh" "$NT_TMP/pkg" "$NT_TMP/1.json" "$NT_TMP/1.err" --instructor t --cohorts c --profiles p --max-hours 4 --days 1 --review-ops 2>&1)" || RC1=$?
+OUT2="$(HPS_SIGNING_SECRET="$TK_SECRET" bash "$NT_TMP/bin/review-pr-issue-token.sh" "$NT_TMP/pkg" "$NT_TMP/2.json" "$NT_TMP/2.err" --instructor t --cohorts c --profiles p --max-hours 4 --days 1 2>&1)" || RC2=$?
+if [[ $RC1 -eq 1 && $RC2 -eq 1 ]] \
+   && grep -q 'wrote no token JSON' <<<"$OUT1" && grep -q 'wrote no token JSON' <<<"$OUT2" \
+   && ! grep -q 'fixture-jti-value' <<<"$OUT2"; then
+  ok "92: token helper fails when the issuer exits 0 without a token (empty output and tokenless JSON)"
+else
+  fail "92: token helper accepted an issuer run with no token (rc=$RC1/$RC2)"
+fi
+rm -rf "$NT_TMP"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $WARN warnings"
 [[ $FAIL -eq 0 ]]

@@ -1,0 +1,53 @@
+[
+  {"id": 50683886598, "url": "https://github.com/hypeproof/hypeproof-studio/actions/runs/50683886598", "status": "completed", "conclusion": "failure", "attempt": 1, "createdAt": "2026-12-20T21:43:23Z", "endedAt": "2026-12-20T22:31:21Z", "headSha": "c81ebc539a8c502cd81a6c8795a3f7e350094121", "jobs": [
+    {"name": "iOS build (nightly set)", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000099663", "run_attempt": 1, "steps": 8},
+    {"name": "iOS UI nightly shard 4", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000099667", "run_attempt": 1, "steps": 11},
+    {"name": "iOS UI nightly shard 1", "labels": ["xcode-27"], "status": "completed", "conclusion": "failure", "runner_name": "GitHub Actions 1000099665", "run_attempt": 1, "steps": 11},
+    {"name": "iOS UI nightly shard 2", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000099666", "run_attempt": 1, "steps": 11},
+    {"name": "iOS UI nightly shard 6", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000099668", "run_attempt": 1, "steps": 11},
+    {"name": "iOS UI nightly shard 5", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000099664", "run_attempt": 1, "steps": 11},
+    {"name": "iOS UI nightly shard 3", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000099670", "run_attempt": 1, "steps": 11},
+    {"name": "iOS nightly set", "labels": ["ubuntu-24.04"], "status": "completed", "conclusion": "failure", "runner_name": "GitHub Actions 1000099704", "run_attempt": 1, "steps": 9},
+    {"name": "Record a nightly failure", "labels": ["ubuntu-24.04"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000099705", "run_attempt": 1, "steps": 5}
+  ]},
+  {"id": 50937980175, "url": "https://github.com/hypeproof/hypeproof-studio/actions/runs/50937980175", "status": "completed", "conclusion": "success", "attempt": 1, "createdAt": "2026-12-22T00:44:42Z", "endedAt": "2026-12-22T01:36:04Z", "headSha": "53eb60522d8c6e161ee1fff076765aba0fac192f", "jobs": [
+    {"name": "iOS build (nightly set)", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000101521", "run_attempt": 1, "steps": 8},
+    {"name": "iOS UI nightly shard 3", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000101554", "run_attempt": 1, "steps": 11},
+    {"name": "iOS UI nightly shard 5", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000101560", "run_attempt": 1, "steps": 11},
+    {"name": "iOS UI nightly shard 4", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000101526", "run_attempt": 1, "steps": 11},
+    {"name": "iOS UI nightly shard 2", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000101559", "run_attempt": 1, "steps": 11},
+    {"name": "iOS UI nightly shard 6", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000101558", "run_attempt": 1, "steps": 11},
+    {"name": "iOS UI nightly shard 1", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000101523", "run_attempt": 1, "steps": 11},
+    {"name": "iOS nightly set", "labels": ["ubuntu-24.04"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000101569", "run_attempt": 1, "steps": 9},
+    {"name": "Record a nightly failure", "labels": ["ubuntu-24.04"], "status": "completed", "conclusion": "skipped", "runner_name": null, "run_attempt": 1, "steps": 0}
+  ]},
+  {"id": 51195185719, "url": "https://github.com/hypeproof/hypeproof-studio/actions/runs/51195185719", "status": "completed", "conclusion": "failure", "attempt": 1, "createdAt": "2026-12-22T23:14:08Z", "endedAt": "2026-12-22T23:29:31Z", "headSha": "8313110760981c7c69d40a676a04883a524afc78", "jobs": [
+    {"name": "iOS build (nightly set)", "labels": ["xcode-27"], "status": "completed", "conclusion": "cancelled", "runner_name": "", "run_attempt": 1, "steps": 0},
+    {"name": "iOS nightly set", "labels": ["ubuntu-24.04"], "status": "completed", "conclusion": "failure", "runner_name": "GitHub Actions 1000102282", "run_attempt": 1, "steps": 9},
+    {"name": "iOS UI nightly shard ${{ matrix.shard }}", "labels": ["xcode-27"], "status": "completed", "conclusion": "skipped", "runner_name": null, "run_attempt": 1, "steps": 0},
+    {"name": "Record a nightly failure", "labels": ["ubuntu-24.04"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000102283", "run_attempt": 1, "steps": 5}
+  ]},
+  {"id": 51460349086, "url": "https://github.com/hypeproof/hypeproof-studio/actions/runs/51460349086", "status": "completed", "conclusion": "failure", "attempt": 1, "createdAt": "2026-12-23T23:08:41Z", "endedAt": "2026-12-23T23:24:04Z", "headSha": "c42146fa91de789c0e53139aae7d516e9f4dd94b", "jobs": [
+    {"name": "iOS build (nightly set)", "labels": ["xcode-27"], "status": "completed", "conclusion": "cancelled", "runner_name": "", "run_attempt": 1, "steps": 0},
+    {"name": "iOS nightly set", "labels": ["ubuntu-24.04"], "status": "completed", "conclusion": "failure", "runner_name": "GitHub Actions 1000104365", "run_attempt": 1, "steps": 9},
+    {"name": "iOS UI nightly shard ${{ matrix.shard }}", "labels": ["xcode-27"], "status": "completed", "conclusion": "skipped", "runner_name": null, "run_attempt": 1, "steps": 0},
+    {"name": "Record a nightly failure", "labels": ["ubuntu-24.04"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000104366", "run_attempt": 1, "steps": 5}
+  ]},
+  {"id": 51682819257, "url": "https://github.com/hypeproof/hypeproof-studio/actions/runs/51682819257", "status": "completed", "conclusion": "failure", "attempt": 1, "createdAt": "2026-12-24T23:01:40Z", "endedAt": "2026-12-24T23:36:44Z", "headSha": "b820a05e8eaea3696fb4c783a4e6df338b1ca8fc", "jobs": [
+    {"name": "iOS build (nightly set)", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000109048", "run_attempt": 1, "steps": 8},
+    {"name": "iOS UI nightly shard 4", "labels": ["xcode-27"], "status": "completed", "conclusion": "cancelled", "runner_name": "", "run_attempt": 1, "steps": 0},
+    {"name": "iOS UI nightly shard 6", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000109050", "run_attempt": 1, "steps": 11},
+    {"name": "iOS UI nightly shard 2", "labels": ["xcode-27"], "status": "completed", "conclusion": "cancelled", "runner_name": "", "run_attempt": 1, "steps": 0},
+    {"name": "iOS UI nightly shard 3", "labels": ["xcode-27"], "status": "completed", "conclusion": "cancelled", "runner_name": "", "run_attempt": 1, "steps": 0},
+    {"name": "iOS UI nightly shard 5", "labels": ["xcode-27"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000109049", "run_attempt": 1, "steps": 11},
+    {"name": "iOS UI nightly shard 1", "labels": ["xcode-27"], "status": "completed", "conclusion": "cancelled", "runner_name": "", "run_attempt": 1, "steps": 0},
+    {"name": "iOS nightly set", "labels": ["ubuntu-24.04"], "status": "completed", "conclusion": "failure", "runner_name": "GitHub Actions 1000109076", "run_attempt": 1, "steps": 9},
+    {"name": "Record a nightly failure", "labels": ["ubuntu-24.04"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000109077", "run_attempt": 1, "steps": 5}
+  ]},
+  {"id": 51729331422, "url": "https://github.com/hypeproof/hypeproof-studio/actions/runs/51729331422", "status": "completed", "conclusion": "failure", "attempt": 1, "createdAt": "2026-12-25T05:06:59Z", "endedAt": "2026-12-25T05:22:22Z", "headSha": "d14bf4087b853139a3aa690b61108cf8de1fa463", "jobs": [
+    {"name": "iOS build (nightly set)", "labels": ["xcode-27"], "status": "completed", "conclusion": "cancelled", "runner_name": "", "run_attempt": 1, "steps": 0},
+    {"name": "iOS nightly set", "labels": ["ubuntu-24.04"], "status": "completed", "conclusion": "failure", "runner_name": "GitHub Actions 1000110021", "run_attempt": 1, "steps": 9},
+    {"name": "iOS UI nightly shard ${{ matrix.shard }}", "labels": ["xcode-27"], "status": "completed", "conclusion": "skipped", "runner_name": null, "run_attempt": 1, "steps": 0},
+    {"name": "Record a nightly failure", "labels": ["ubuntu-24.04"], "status": "completed", "conclusion": "success", "runner_name": "GitHub Actions 1000110022", "run_attempt": 1, "steps": 5}
+  ]}
+]

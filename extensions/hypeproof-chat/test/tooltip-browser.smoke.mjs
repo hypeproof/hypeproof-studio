@@ -115,6 +115,22 @@ const tipState = `(() => {
 const rectOf = (selector) => `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }; })()`;
 
 const CLASSIC = '*::-webkit-scrollbar{width:15px;height:15px}*::-webkit-scrollbar-thumb{background:#888}*::-webkit-scrollbar-track{background:#ddd}';
+// Waits for two frames at the asked width. `evaluate` does not await a promise, so the page raises a flag and the test reads it.
+// The limit only ends a wait that will never succeed: a page settles in about 30 ms, yet one CI run stood still for 2 s
+// (#5368) and the message did not say what was missing. So the numbers are in the error, and in a note when it took over 2 s.
+const settle = async (b, what, width, limit = 15000) => {
+  await b.evaluate(`(() => { window.__settled = false; window.__frames = 0; const at = (n) => requestAnimationFrame(() => { window.__frames++; if (innerWidth !== ${width}) at(2); else if (n > 1) at(n - 1); else window.__settled = true; }); at(2); return 0; })()`);
+  const start = Date.now();
+  const seen = async () => { const s = await b.evaluate(`({ w: innerWidth, frames: window.__frames, vis: document.visibilityState })`); return `innerWidth ${s.w}, ${s.frames} frames, page ${s.vis}`; };
+  let slow = '';
+  while (!(await b.evaluate('window.__settled'))) {
+    const ms = Date.now() - start;
+    if (ms > limit) throw new Error(`${what}: the page did not settle at width ${width} within ${limit} ms (${await seen()}${slow && `; after 2 s: ${slow}`})`);
+    if (ms > 2000 && !slow) slow = await seen();
+    await sleep(10);
+  }
+  if (slow) console.log(`  note ${what}: the page took ${Date.now() - start} ms to settle (after 2 s: ${slow})`);
+};
 const measure = async ({ classic = false, extraCss = classic ? CLASSIC : '', transformMarkup = (_k, html) => html, tipScript = script } = {}) => {
   const bad = [];
   const b = await launch(bin);
@@ -136,7 +152,9 @@ const measure = async ({ classic = false, extraCss = classic ? CLASSIC : '', tra
     await b.evaluate(tipScript);
     // Let the resize / focus events a media or viewport emulation queued for the next frame arrive now, not after the
     // first focus: a late window `resize` or `blur` rightly dismisses a hint and would read as a missing one.
-    await b.evaluate(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`).catch(() => {});
+    await settle(b, `${key} ${width}px`, width);
+    // The hint appears in the same turn as the focus, so a missing one was taken away: note what could have done it.
+    await b.evaluate(`(() => { window.__taken = []; const note = (e) => window.__taken.push(e.type); for (const t of ['resize', 'blur']) window.addEventListener(t, note); for (const t of ['focusin', 'focusout', 'scroll', 'mouseover', 'mouseout', 'pointerdown']) document.addEventListener(t, note, true); return 0; })()`);
     return b.evaluate(`window.scrollTo(0, 0), 0`);
   };
   // A control that already holds focus (showModal focuses the first one) must lose it first, or no focusin fires.
@@ -152,7 +170,7 @@ const measure = async ({ classic = false, extraCss = classic ? CLASSIC : '', tra
       await b.evaluate(focusFresh(sel));
       await sleep(60);
       const t = await b.evaluate(tipState);
-      if (!t || t.hidden) { bad.push(`${at}: focus on ${sel} shows no hint ${JSON.stringify(await b.evaluate(`(() => { const d = document.querySelector('dialog'); const a = document.activeElement; const r = a.getBoundingClientRect(); return { active: a.outerHTML.slice(0, 80), focus: document.hasFocus(), y: scrollY, dlg: d && { top: d.scrollTop, sh: d.scrollHeight, ch: d.clientHeight, ow: d.offsetWidth, cw: d.clientWidth }, chip: { l: r.left, t: r.top, w: r.width, h: r.height }, vw: innerWidth, vh: innerHeight }; })()`))}`); continue; }
+      if (!t || t.hidden) { bad.push(`${at}: focus on ${sel} shows no hint ${JSON.stringify(await b.evaluate(`(() => { const d = document.querySelector('dialog'); const a = document.activeElement; const r = a.getBoundingClientRect(); return { events: window.__taken, active: a.outerHTML.slice(0, 80), focus: document.hasFocus(), y: scrollY, dlg: d && { top: d.scrollTop, sh: d.scrollHeight, ch: d.clientHeight, ow: d.offsetWidth, cw: d.clientWidth }, chip: { l: r.left, t: r.top, w: r.width, h: r.height }, vw: innerWidth, vh: innerHeight }; })()`))}`); continue; }
       if (t.font !== '14px') bad.push(`${at}: font-size ${t.font} not 14px`);
       if (t.radius.some((r) => r !== '8px')) bad.push(`${at}: border-radius ${t.radius.join('/')} not 8px`);
       if (t.padding.join(' ') !== '4px 8px 4px 8px') bad.push(`${at}: padding ${t.padding.join(' ')} not 4px 8px`);
@@ -234,6 +252,17 @@ for (const classic of [false, true]) {
 const baseline = await measure({ classic });
 assert.deepEqual(baseline, [], `tooltip browser (${classic ? 'classic 15px scrollbars' : 'overlay scrollbars'}):\n${baseline.slice(0, 15).join('\n')}`);
 console.log(`  ok   ${classic ? '[classic scrollbars] ' : ''}${Object.keys(markup).length} real surfaces x ${Object.keys(MODES).length} modes x ${WIDTHS.length} widths: 14px, radius 8px, padding 4px 8px; hover 500 ms, focus, Escape, wheel, focus-scroll`);
+}
+
+// ---------- a page that never gets the asked width still fails, and says what was missing ----------
+{
+  const b = await launch(bin);
+  try {
+    await b.load('<!doctype html><body></body>', { width: 1420 });
+    await assert.rejects(settle(b, 'control', 1421, 400), /control: the page did not settle at width 1421 within 400 ms \(innerWidth 1420, [1-9]\d* frames, page visible\)/);
+    await settle(b, 'control', 1420);
+  } finally { await b.close(); }
+  console.log('  ok   a page that never gets the asked width fails with its width, frames and visibility');
 }
 
 // ---------- the guard must fail on the defects the declaration-level tests missed ----------

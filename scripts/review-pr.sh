@@ -16,6 +16,9 @@
 # --chalk-pr <N>   the same, from pull request N of hypeproof-chalk.
 # --no-chalk       do not install Chalk into the Dev app. --with-chalk: a missing checkout fails.
 #                  Use for automated pre-flight checks (set_inputs → save_plan flow) without a GUI.
+# --ops            (needs --student-session) review instructor ops surfaces: the instructor token carries
+#                  classroom operations scopes, the local D1 gets the classroom migrations, and a class run
+#                  with two synthetic seats is configured on the review session (#5355). Local only.
 set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -34,6 +37,7 @@ CHALK_FLAG=""
 CHALK_WT=""
 DEV_APP_PID=""
 STUDENT_SESSION=0
+OPS=0
 
 if [[ -z "$INPUT" ]]; then
   echo "Usage: bash scripts/review-pr.sh <PR-number-or-branch> [--provider claude|codex|service] [--vault <path>] [--profile <id>] [--cohort <id>] [--no-app] [--student-session] [--chalk-ref <branch> | --chalk-pr <N>] [--with-chalk | --no-chalk]" >&2
@@ -49,6 +53,7 @@ while [[ $# -gt 0 ]]; do
     --no-app) NO_APP=1; shift ;;
     --after) AFTER_SCRIPT="$2"; shift 2 ;;
     --student-session) STUDENT_SESSION=1; shift ;;
+    --ops) OPS=1; shift ;;
     --chalk-ref) CHALK_REF_ARG="$2"; shift 2 ;;
     --chalk-pr)
       [[ "$2" =~ ^[0-9]+$ ]] || { echo "--chalk-pr needs a PR number: $2" >&2; exit 1; }
@@ -58,6 +63,11 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
+
+if [[ "$OPS" -eq 1 ]] && [[ "$STUDENT_SESSION" -ne 1 ]]; then
+  echo "ERROR: --ops needs --student-session: the class run is configured on the review session." >&2
+  exit 1
+fi
 
 # ── Pre-flight checks (before any network calls) ──────────────────────────────
 if lsof -iTCP:"$WRANGLER_PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
@@ -295,6 +305,12 @@ ENVIRONMENT="dev"
 LLM_PROVIDER="anthropic"
 EOF
 echo "Created $DEV_VARS with local random signing secret."
+if [[ "$OPS" -eq 1 ]]; then
+  echo 'HPS_CLASSROOM_OPS="enabled"' >> "$DEV_VARS"
+  # Lesson settings are refused (503 lesson_bindings_not_enforced) unless the Service enforces bindings (#5380).
+  echo 'HPS_LESSON_BINDINGS="enforce"' >> "$DEV_VARS"
+  echo "--ops: classroom operations and lesson bindings enabled in the local .dev.vars."
+fi
 
 # Worker deps
 
@@ -302,6 +318,20 @@ echo "Created $DEV_VARS with local random signing secret."
 # Init D1 (idempotent: schema uses CREATE TABLE IF NOT EXISTS)
 echo "Initialising local D1..."
 (cd "$WORKER_DIR" && npx wrangler d1 execute hypeproof-studio --local --file schema.sql 2>&1 | grep -v "^$\|Reading\|Executing" || true)
+if [[ "$OPS" -eq 1 ]]; then
+  # The classroom migrations newer than schema.sql, as the Service test harness lists them. Each is
+  # CREATE ... IF NOT EXISTS, so a re-run on the same local D1 succeeds.
+  OPS_MIGRATIONS="$(node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings \
+    "$REPO/scripts/review-pr-ops.mjs" migrations "$WORKER_DIR")"
+  while IFS= read -r _MIGRATION; do
+    [[ -n "$_MIGRATION" ]] || continue
+    if ! (cd "$WORKER_DIR" && npx wrangler d1 execute hypeproof-studio --local --file "$_MIGRATION" >/dev/null 2>&1); then
+      echo "ERROR: --ops: classroom migration failed: $(basename "$_MIGRATION")" >&2
+      exit 1
+    fi
+    echo "--ops: applied $(basename "$_MIGRATION")"
+  done <<< "$OPS_MIGRATIONS"
+fi
 
 # Migrations are NOT applied here: schema.sql is the cumulative snapshot and
 # AT-33 asserts schema.sql == applying all migrations in order (same DDL).
@@ -441,6 +471,9 @@ _ISSUE_ARGS=()
 if [[ "${STUDENT_SESSION:-0}" -eq 1 ]]; then
   _ISSUE_ARGS+=(--can-start-session --max-session-hours 3)
 fi
+if [[ "$OPS" -eq 1 ]]; then
+  _ISSUE_ARGS+=(--review-ops)
+fi
 TOKEN_JSON_TMP="$(umask 077; mktemp "$WORKTREE_DIR/.issuer-token-XXXXXX")"
 TOKEN_ERR_TMP="$(umask 077; mktemp "$WORKTREE_DIR/.issuer-token-err-XXXXXX")"
 # The helper comes from this checkout ($REPO), not the PR worktree: older PR branches lack it.
@@ -500,6 +533,23 @@ if ! [[ "$DRAFT_HTTP_STATUS" =~ ^2 ]]; then
 fi
 rm -f "$DRAFT_RESP_FILE"
 echo "Draft created: cohort=${COHORT_ID} course=${DRAFT_COURSE}"
+
+# ── Step 4.6: class run for ops surfaces (--ops only) ─────────────────────────
+# Opens the review session here instead of after the Dev app launch, because the run is configured on it.
+if [[ "$OPS" -eq 1 ]]; then
+  echo ""
+  echo "=== [4.6/6] Class run (--ops) ==="
+  if [[ -z "${ISSUER_TOKEN_FILE:-}" ]]; then
+    echo "ERROR: --ops: no instructor token file; the class run cannot be configured." >&2
+    exit 1
+  fi
+  node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings \
+    "$REPO/scripts/review-pr-ops.mjs" setup "$WORKER_DIR" "http://127.0.0.1:${WRANGLER_PORT}" \
+    "$ISSUER_TOKEN_FILE" "$COHORT_ID" "$PROFILE_ID" "${WORKTREE_DIR}/student-token.txt"
+  if [[ -s "${WORKTREE_DIR}/student-token.txt" ]]; then
+    echo "[+] Student token written to ${WORKTREE_DIR}/student-token.txt"
+  fi
+fi
 
 # ── Step 5: Dev app (skipped when --no-app) ───────────────────────────────────
 if [[ "$NO_APP" -eq 1 ]]; then
@@ -610,7 +660,7 @@ print(hashlib.sha256(str(Path(sys.argv[1]).resolve()).encode()).hexdigest()[:12]
   echo "When done reviewing, press Ctrl+C to clean up."
 
   # ── Student session (--student-session only) ─────────────────────────────────
-  if [[ "$STUDENT_SESSION" -eq 1 ]] && [[ -n "${ISSUER_TOKEN_FILE:-}" ]]; then
+  if [[ "$STUDENT_SESSION" -eq 1 ]] && [[ "$OPS" -eq 0 ]] && [[ -n "${ISSUER_TOKEN_FILE:-}" ]]; then
     echo ""
     echo "[+] Opening student session..."
     _STUDENT_RESP_TMP="$(mktemp "$WORKTREE_DIR/.student-resp-XXXXXX.json")"

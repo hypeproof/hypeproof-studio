@@ -63,7 +63,7 @@ import {
 } from "./rehearsalSeat";
 import { getRehearsalSeatHost, setRehearsalSeatHost } from "./rehearsalSeatHost";
 import { looksLikeIssuerTokenUnverified, testStateCandidates } from "./chatPanelHelpers";
-import { localRuntimeConfig } from "./localRuntime";
+import { devIssuerSeedAllowed } from "./devIssuerSeed";
 import {
   scheduleUpdateChecks,
   checkForUpdates,
@@ -1591,16 +1591,11 @@ async function applyTestBackdoors(
   if (issuerToken && issuerToken.length > 0) {
     await context.secrets.store(ISSUER_TOKEN_KEY, issuerToken);
   }
-  // Dev-only issuer token auto-seed: only when localRuntimeConfig returns non-null (Dev app + dev
-  // setting on) and HPS_TEST_E2E is unset. Release builds and Dev app with runtime off both skip.
-  // localRuntimeConfig throws when Dev app has a remote proxyUrl or missing env — catch and skip.
-  // Token value is never logged.
+  // Dev-only issuer token auto-seed (#5347): Dev app, loopback http proxyUrl, not MAS, HPS_TEST_E2E
+  // unset. It does not depend on the coach runtime, so `--provider service` reviews seed too.
+  // Release builds and a remote proxyUrl skip. Token value is never logged.
   const _devProxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
-  let _devRuntimeActive = false;
-  try {
-    _devRuntimeActive = localRuntimeConfig(vscode.env.appName, _devProxyUrl) !== null;
-  } catch { console.log("[hypeproof-chat] dev issuer seed skipped"); }
-  if (_devRuntimeActive && !process.env.HPS_TEST_E2E) {
+  if (devIssuerSeedAllowed(vscode.env.appName, _devProxyUrl)) {
     const devIssuerTokenFile = process.env.HPS_DEV_ISSUER_TOKEN_FILE;
     if (devIssuerTokenFile) {
       try {

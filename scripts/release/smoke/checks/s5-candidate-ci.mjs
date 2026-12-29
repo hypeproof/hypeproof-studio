@@ -8,7 +8,8 @@
 // release-auto run attaches to main's head, and its stop on an older release PR turned the next candidate
 // red (v2026.1116.0-rc.4, #4315), so they are left out by workflow file. The daily nightly staleness alert
 // (studio-native-nightly-stale.yml, #4868) is left out the same way: it tells #alerts what S5 itself reads, and a webhook
-// failure on main's head must not stop a cut (review g172).
+// failure on main's head must not stop a cut (review g172). So is release-mac-rerun.yml, which only starts
+// jobs without a Mac again; the runs it starts are judged as before.
 // S5 also reads the latest completed nightly run on main, whatever commit it ran on (#4838): the iOS nightly set
 // was red every day from 12-09 and nobody saw it, because a candidate the nightly never ran on had nothing red on it.
 // A red nightly, or none completed on main within NIGHTLY_MAX_AGE_H, is a FAIL of the candidate's CI.
@@ -19,7 +20,7 @@ import {execFileSync} from 'node:child_process';
 
 const BAD = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure']);
 export const RELEASE_MACHINERY = new Set(['release-auto.yml', 'release-promote.yml', 'release-cut.yml', 'verify-unified-release.yml',
-  'studio-native-nightly-stale.yml']);
+  'studio-native-nightly-stale.yml', 'release-mac-rerun.yml']);
 const machinery = path => typeof path === 'string' && RELEASE_MACHINERY.has(path.replace(/@.*$/, '').split('/').pop());
 
 const runIdOf = run => (typeof run?.url === 'string' && run.url.match(/\/actions\/runs\/(\d+)\//)?.[1]) || null;
