@@ -262,6 +262,10 @@ await t("default review profile: the run is set up, the help seed is SKIPPED (mi
     assert.match(summaryLine(result), /; help seed: SKIPPED \(minor_profile: .*--profile.*\)\.$/);
     const status = await ask("GET", `/admin/cohorts/${cohort}/classroom/runs/${result.runId}/status`);
     for (const s of status.json.seats) { assert.equal(s.connection, null, `${s.seat_id} not connected`); assert.equal(s.token, null, `${s.seat_id} no learner token`); }
+    // #5395 docs: the lesson setting picker works on the default profile too.
+    const picker = await ask("GET", `/admin/cohorts/${cohort}/classroom/runs/${result.runId}/setting-options`);
+    assert.equal(picker.status, 200, `setting-options ${picker.status} ${picker.json?.reason ?? ""}`);
+    assert.equal(picker.json.options.filter((o) => o.selectable).length, 2, "both lesson versions are selectable");
     // The pre-check follows the Service: a learner of this profile is refused when it really tries.
     const learner = await ask("POST", `/admin/cohorts/${cohort}/authoring/${REVIEW_OPS_COURSE}/versions/${REVIEW_OPS_VERSION}/participants`, { user: REVIEW_SEATS[0].student_id, hours: 1 });
     assert.equal(learner.status, 200);
@@ -316,6 +320,32 @@ await t("review profile: the default IDs and name pass the customer-name check; 
   assert.equal(customerNames([kids.id, kids.session.cohort_id, kids.display_name ?? ""]), 0, "no customer name in the review IDs");
   const old = getProfile(serviceProfile("kids-lower"));
   assert.equal(customerNames([old.id, old.session.cohort_id]), 1, "the check does flag the earlier customer-derived IDs");
+});
+
+// #5395 — `--profile adult`: a neutral adult template where sharing and the help request flow are on.
+await t("review profile adult: one neutral adult template; its IDs and name pass the customer-name check", async () => {
+  const adult = await reviewProfile(workerDir, "adult");
+  assert.equal(adult.execution_template, true);
+  assert.ok(!adult.synthetic && !adult.session?.requires_open_session);
+  assert.deepEqual(await helpSharingAllowed(workerDir, adult.id), { allowed: true });
+  assert.equal(customerNames([adult.id, adult.session.cohort_id, adult.display_name ?? ""]), 0);
+});
+
+await t("review profile adult: --ops on a fresh store seeds the help request, which the instructor opens and answers", async () => {
+  const adult = await reviewProfile(workerDir, "adult"), cohort = adult.session.cohort_id, profile = adult.id;
+  const { db, ask } = await reviewStore(cohort, profile);
+  try {
+    const result = await setupReviewRun({ request: ask, cohort, profile, flags: await opsFlags(workerDir), student: "review-student-1", helpSharing: await helpSharingAllowed(workerDir, profile) });
+    assert.deepEqual(result.help, { state: "OK", requests: 1 });
+    assert.match(summaryLine(result), /; help seed: OK \(1 open help request\)\.$/);
+    const shares = `/admin/cohorts/${cohort}/classroom/shares`;
+    const open = await ask("GET", `${shares}?session_id=${encodeURIComponent(result.runId)}&kind=help&status=open`);
+    assert.equal(open.json.shares.length, 1);
+    const one = await ask("GET", `${shares}/${open.json.shares[0].id}`);
+    assert.equal(one.json.content?.question, REVIEW_HELP_QUESTION);
+    const saved = await ask("PUT", `${shares}/${one.json.id}`, { expected_revision: one.json.revision, status: "answered", feedback: "검수용 합성 답변", next_action: "검수용 합성 다음 할 일" });
+    assert.equal(saved.status, 200);
+  } finally { db.close(); }
 });
 
 await t("negative: an instructor without ops scopes cannot configure the run", async () => {

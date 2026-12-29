@@ -8,6 +8,8 @@
 #                  Falls back to CHALK_VAULT_PATH env var, then auto-detects sibling repo paths.
 # --profile <id>   override the default review profile (default: the Service's neutral kids workshop
 #                  template, grades 3-4, chosen by scripts/review-pr-profiles.mjs; no customer ID).
+#                  A role name selects a neutral template instead of an ID: `kids` (the default) or
+#                  `adult` (sharing and help requests on; #5395).
 # --cohort <id>    override the default review cohort (default: derived from --profile's file).
 #                  If --profile is given without --cohort the cohort is read from that profile file.
 # --no-app         stop before launching the Dev app (step 5); keep the local server running.
@@ -451,6 +453,15 @@ echo "=== [4/6] Instructor token ==="
 review_profile() { node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings "$REPO/scripts/review-pr-profiles.mjs" "$WORKER_DIR" "$1" "$2"; }
 DEFAULT_PROFILE="$(review_profile kids profile)"
 DEFAULT_COHORT="$(review_profile kids cohort)"
+# --profile kids|adult (#5395): a review role name instead of a profile ID. The role gives the profile and, unless
+# --cohort is given, its cohort; both are neutral execution templates.
+REVIEW_ROLE_NAMES="$(node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings "$REPO/scripts/review-pr-profiles.mjs" "$WORKER_DIR" roles)"
+if [[ -n "$REVIEW_PROFILE_ARG" ]] && grep -qxF -- "$REVIEW_PROFILE_ARG" <<<"$REVIEW_ROLE_NAMES"; then
+  REVIEW_ROLE="$REVIEW_PROFILE_ARG"
+  REVIEW_PROFILE_ARG="$(review_profile "$REVIEW_ROLE" profile)"
+  [[ -n "$REVIEW_COHORT_ARG" ]] || REVIEW_COHORT_ARG="$(review_profile "$REVIEW_ROLE" cohort)"
+  echo "Review role: $REVIEW_ROLE"
+fi
 
 if [[ -n "$REVIEW_PROFILE_ARG" ]]; then
   PROFILE_ID="$REVIEW_PROFILE_ARG"

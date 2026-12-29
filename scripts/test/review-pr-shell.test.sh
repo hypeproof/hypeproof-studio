@@ -1164,6 +1164,23 @@ else
   fail "93: default review profile or instructor ID is not the neutral one"
 fi
 
+# 94. #5395: `--profile kids|adult` is a role name. Run the script's own role block with stub lookups: a role gives the
+# profile and (unless --cohort is given) the cohort; any other value is left as a profile ID.
+ROLE_BLOCK="$(awk '/^# --profile kids\|adult \(#5395\)/{f=1} f{print} f&&/^fi$/{exit}' "$SCRIPT")"
+run_role() { bash -c 'set -Eeuo pipefail; node() { printf "kids\nadult\n"; }; review_profile() { echo "$1-$2"; }; WORKER_DIR=w; REPO=r; REVIEW_PROFILE_ARG="$1"; REVIEW_COHORT_ARG="$2"; '"$ROLE_BLOCK"'
+echo "R=$REVIEW_PROFILE_ARG|$REVIEW_COHORT_ARG"' _ "$1" "$2" 2>&1 | grep '^R='; }
+if [[ -n "$ROLE_BLOCK" ]] \
+   && [[ "$(run_role adult '')" == "R=adult-profile|adult-cohort" ]] \
+   && [[ "$(run_role kids '')" == "R=kids-profile|kids-cohort" ]] \
+   && [[ "$(run_role adult c-given)" == "R=adult-profile|c-given" ]] \
+   && [[ "$(run_role some-profile-id '')" == "R=some-profile-id|" ]] \
+   && [[ "$(run_role adul '')" == "R=adul|" ]] \
+   && [[ "$(run_role '' '')" == "R=|" ]]; then
+  ok "94: --profile accepts the review role names kids and adult; other values stay profile IDs"
+else
+  fail "94: --profile role handling (adult='$(run_role adult '')' id='$(run_role some-profile-id '')')"
+fi
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $WARN warnings"
 [[ $FAIL -eq 0 ]]

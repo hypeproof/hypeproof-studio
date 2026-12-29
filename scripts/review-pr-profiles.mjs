@@ -3,6 +3,8 @@
 //   node --import <worker-dir>/test/harness/loader.mjs --experimental-strip-types --no-warnings \
 //     scripts/review-pr-profiles.mjs <worker-dir> <role> <profile|cohort>
 //       prints the profile ID or its cohort ID for the role, one line
+//   node … scripts/review-pr-profiles.mjs <worker-dir> roles
+//       prints the role names, one per line (review-pr.sh --profile accepts a role name, #5395)
 //
 // A review shows the cohort and profile on screen (cohort picker, course setting picker, status bar) and in the
 // log, so every capture would carry them. Customer profiles name a customer. The Service also ships reviewed,
@@ -20,8 +22,10 @@ const tier = (p) => p.game?.template_tier;
 
 // `kids` mirrors the earlier default review profile: the lower-grade kids quest on the SDK runtime, minor, no
 // open-session requirement.
+// `adult` (#5395) is the adult website track: sharing and the help request flow are on there.
 export const REVIEW_ROLES = {
   kids: (p, minor) => tier(p) === "kids-quest" && minor && (p.audience?.age_range?.[1] ?? 99) <= 10,
+  adult: (p, minor) => tier(p) === "website" && !minor,
 };
 
 export async function reviewProfile(workerDir, role) {
@@ -38,7 +42,8 @@ export async function reviewProfile(workerDir, role) {
 if (isMainModule(import.meta.url)) {
   const [workerDir, role, what] = process.argv.slice(2);
   try {
-    if (!workerDir || !role || !["profile", "cohort"].includes(what)) throw new Error("usage: review-pr-profiles.mjs <worker-dir> <role> <profile|cohort>");
+    if (workerDir && role === "roles" && what === undefined) { for (const r of Object.keys(REVIEW_ROLES)) console.log(r); process.exit(0); }
+    if (!workerDir || !role || !["profile", "cohort"].includes(what)) throw new Error("usage: review-pr-profiles.mjs <worker-dir> <role> <profile|cohort> | <worker-dir> roles");
     const p = await reviewProfile(workerDir, role);
     console.log(what === "profile" ? p.id : p.session.cohort_id);
   } catch (e) {
