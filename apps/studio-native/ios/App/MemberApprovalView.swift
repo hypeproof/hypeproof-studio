@@ -27,8 +27,8 @@ struct MemberApprovalView: View {
                 if NativePushCenter.configured && model.state.status == "ready" && push.controller?.enabled == false {
                     Section {
                         Text("새 승인 요청이 오면 휴대폰 알림으로 알려드릴까요? 알림을 열어도 승인은 자동으로 전송되지 않아요.")
-                        Button { Task { await push.enable() } } label: { Text("알림 켜기").frame(minHeight: 44) }
-                            .buttonStyle(.borderedProminent).disabled(push.state.busy).accessibilityIdentifier("approvalEnablePush")
+                        Button { Task { await push.enable() } } label: { Text("알림 켜기") }
+                            .buttonStyle(.studio(.secondary)).disabled(push.state.busy).accessibilityIdentifier("approvalEnablePush")
                     }
                 }
                 ForEach(focusedTestCard.map { [$0] } ?? model.state.cards) { card in
@@ -49,10 +49,10 @@ struct MemberApprovalView: View {
                                     let allowed = model.state.status == "ready" && !model.state.busy && !model.state.pending.contains(where: { $0.cardID == card.id }) && card.canDecide(now: clock.date.timeIntervalSince1970)
                                     VStack(alignment: .leading, spacing: 8) {
                                         HStack {
-                                            Button { model.decide(card, .approve) } label: { Text("승인").frame(minHeight: 44) }.accessibilityIdentifier("approvalApprove-" + card.id)
-                                            Button { model.decide(card, .reject) } label: { Text("보류").frame(minHeight: 44) }.accessibilityIdentifier("approvalHold-" + card.id)
-                                            Button { model.decide(card, .question) } label: { Text("설명 요청").frame(minHeight: 44) }.accessibilityIdentifier("approvalQuestion-" + card.id)
-                                        }.buttonStyle(.bordered).disabled(!allowed)
+                                            Button { model.decide(card, .approve) } label: { Text("승인") }.accessibilityIdentifier("approvalApprove-" + card.id)
+                                            Button { model.decide(card, .reject) } label: { Text("보류") }.accessibilityIdentifier("approvalHold-" + card.id)
+                                            Button { model.decide(card, .question) } label: { Text("설명 요청") }.accessibilityIdentifier("approvalQuestion-" + card.id)
+                                        }.buttonStyle(.studio(.secondary)).disabled(!allowed)
                                         if !allowed && card.decision == nil && card.review == nil && card.state != "resolved" { Text("지금은 답할 수 없어요. 새로고침해 주세요.").font(.caption) }
                                     }
                                 }

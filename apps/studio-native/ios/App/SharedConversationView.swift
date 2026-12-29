@@ -332,11 +332,11 @@ struct SharedConversationView: View {
                             showAIConsent = false
                             model.send()
                         } label: {
-                            Text("동의하고 보내기").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
-                        }.buttonStyle(.borderedProminent).disabled(!model.canSend).accessibilityIdentifier("aiConsentAccept")
+                            Text("동의하고 보내기")
+                        }.buttonStyle(.studio(.primary, wide: true)).disabled(!model.canSend).accessibilityIdentifier("aiConsentAccept")
                         Button { showAIConsent = false } label: {
-                            Text("보내지 않기").frame(maxWidth: .infinity, minHeight: 44)
-                        }.buttonStyle(.bordered).accessibilityIdentifier("aiConsentDecline")
+                            Text("보내지 않기")
+                        }.buttonStyle(.studio(.secondary, wide: true)).accessibilityIdentifier("aiConsentDecline")
                     }.padding(16).background(.bar)
                 }
         }
@@ -950,9 +950,9 @@ struct SharedConversationView: View {
                         Label(voice.activityLabel, systemImage: voice.isCapturing ? "waveform" : "speaker.wave.2").font(.callout)
                         Spacer()
                         if voice.turn.mode == .conversation {
-                            Button("음소거") { voice.mute() }.frame(minWidth: 44, minHeight: 44).accessibilityLabel("음성 음소거").accessibilityIdentifier("sharedVoiceMute")
+                            Button("음소거") { voice.mute() }.buttonStyle(.studio(.quiet)).accessibilityLabel("음성 음소거").accessibilityIdentifier("sharedVoiceMute")
                         }
-                        Button("멈춤") { voice.stop() }.frame(minWidth: 44, minHeight: 44).accessibilityLabel("음성 멈춤").accessibilityIdentifier("sharedVoiceStop")
+                        Button("멈춤") { voice.stop() }.buttonStyle(.studio(.secondary)).accessibilityLabel("음성 멈춤").accessibilityIdentifier("sharedVoiceStop")
                     } else {
                         if model.signedIn {
                             Button { focused = false; observationImport = ObservationImportPresentation.make(draft: model.draftText) } label: {
@@ -979,7 +979,7 @@ struct SharedConversationView: View {
                                 .accessibilityLabel("대화 보내기").accessibilityIdentifier("sharedSend")
                         } else if model.busy {
                             ProgressView().padding(.horizontal, 8)
-                            Button("취소") { model.cancelLogin() }.frame(minHeight: 44).accessibilityLabel("로그인 취소").accessibilityIdentifier("accountCancel")
+                            Button("취소") { model.cancelLogin() }.buttonStyle(.studio(.quiet)).accessibilityLabel("로그인 취소").accessibilityIdentifier("accountCancel")
                         } else {
                             Button { startLogin() } label: {
                                 Text("로그인")
