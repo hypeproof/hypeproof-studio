@@ -71,6 +71,24 @@ extension ButtonStyle where Self == StudioButtonStyle {
     }
 }
 
+/// A problem: what happened, and the one button that helps. The words are the caller's.
+struct StudioNotice<Action: View>: View {
+    let text: String
+    let identifier: String
+    @ViewBuilder let action: Action
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(StudioToken.warning).accessibilityHidden(true)
+                Text(text).foregroundStyle(StudioToken.text).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier(identifier)
+            }.font(.callout)
+            action
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background { CutShape(cut: StudioToken.cutMessage).fill(StudioToken.panel).overlay { CutShape(cut: StudioToken.cutMessage).strokeBorder(StudioToken.outline, lineWidth: 1) } }
+    }
+}
+
 /// The official HP mark (docs/brand/hp-studio/hp-studio-mark.svg, 335 x 303): letters in the text colour, the shard in lime.
 struct StudioMark: View {
     private struct Outline: Shape {

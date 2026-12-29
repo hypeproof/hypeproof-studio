@@ -67,6 +67,9 @@ public final class QuestionActivity extends Activity {
     private LinearLayout root,messages,actions,guestRestoreActions,voiceActions,body;
     private EditText composer;
     private TextView heading,hint,status,voiceStatus,voiceHint;
+    private LinearLayout notice;
+    private ImageView noticeSign;
+    private Button again;
     private Button send,latest,guestRestore,regenerate;
     private ConversationScroll timeline;
     private ImageButton dictate,talk,voiceStop;
@@ -173,8 +176,14 @@ public final class QuestionActivity extends Activity {
         // The scroll area is 10 dp wider on both sides than its content: the label of a quiet button stands on the left edge
         // of the text, so its touch area reaches further out. Rows take the 10 dp back with row().
         LinearLayout.LayoutParams wide=new LinearLayout.LayoutParams(-1,0,1);wide.setMargins(-dp(10),0,-dp(10),0);root.setClipToPadding(false);root.addView(history,wide);
-        status=text("",14,false);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(status);
-        actions=column();actions.setPadding(0,0,0,dp(8));root.addView(actions);
+        // The line and its buttons share one box. Only a problem draws it: see showNotice().
+        notice=column();LinearLayout line=new LinearLayout(this);noticeSign=new ImageView(this);noticeSign.setImageResource(R.drawable.ic_notice);
+        noticeSign.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);LinearLayout.LayoutParams sign=new LinearLayout.LayoutParams(dp(20),dp(20));sign.setMargins(0,dp(6),dp(10),0);line.addView(noticeSign,sign);
+        status=text("",14,false);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);line.addView(status,new LinearLayout.LayoutParams(0,-2,1));notice.addView(line);
+        actions=column();actions.setPadding(0,0,0,dp(8));notice.addView(actions);
+        // Not made anew at every redraw: a button that is removed while it is pressed loses the press.
+        again=button(StudioButtons.Rank.SECONDARY,"대화 다시 확인",this::checkConversation);notice.addView(again,new LinearLayout.LayoutParams(-2,-2));
+        LinearLayout.LayoutParams box=new LinearLayout.LayoutParams(-1,-2);box.setMargins(0,0,0,dp(8));root.addView(notice,box);
         // Preserve this touch target across focus/save/poll redraws. Removing a
         // pressed button before ACTION_UP discards the person's explicit choice.
         guestRestoreActions=column();guestRestoreActions.setPadding(0,0,0,dp(8));guestRestoreActions.addView(text("로그인 전 글도 남아 있어요. 입력창을 비운 뒤 가져올 수 있어요.",14,false));
@@ -192,7 +201,7 @@ public final class QuestionActivity extends Activity {
         voiceActions.addView(dictate);voiceActions.addView(talk);voiceActions.addView(voiceStop);tools.addView(voiceActions,new LinearLayout.LayoutParams(0,-2,1));
         send=button(StudioButtons.Rank.PRIMARY,"보내기",()->{stopVoice();if(model.account()==null)signIn();else withAIConsent(()->{if(model.send())timeline.showLatest();});});
         tools.addView(send);compose.addView(tools);root.addView(compose);
-        voiceHint=text("음성 대화는 말이 끝나면 보내고 계속 들어요.",14,false);voiceHint.setTextColor(muted);voiceHint.setPadding(0,dp(8),0,0);limit(voiceHint);if(oneLine)root.addView(voiceHint);else body.addView(row(voiceHint));
+        voiceHint=text("음성 대화는 말이 끝나면 보내고 계속 들어요.",14,false);voiceHint.setTextColor(muted);voiceHint.setPadding(0,dp(8),0,0);limit(voiceHint);body.addView(row(voiceHint));
         setContentView(root);root.requestApplyInsets();
     }
     private String voiceScope(){return model.account()==null?"guest-local-draft":model.account();}
@@ -222,6 +231,15 @@ public final class QuestionActivity extends Activity {
     private String lastMessage(){
         try{JSONArray shown=model.state==null?new JSONArray():model.state.visibleMessages();return shown.length()==0?"":shown.getJSONObject(shown.length()-1).getString("id");}
         catch(Exception e){return "";}
+    }
+    /** A problem stands in a box with a warning sign and the button that helps; every other line stays plain. */
+    private void showNotice(boolean problem,boolean canAsk){
+        problem&=status.getVisibility()==View.VISIBLE;noticeSign.setVisibility(problem?View.VISIBLE:View.GONE);status.setTextColor(problem?ink:muted);
+        again.setVisibility(problem&&canAsk?View.VISIBLE:View.GONE);again.setEnabled(canPress());
+        if(problem==(notice.getBackground()!=null))return;
+        notice.setBackground(problem?StudioButtons.box(this,R.color.studio_panel,R.dimen.studio_cut_message,0):null);
+        notice.setForeground(problem?StudioButtons.box(this,R.color.studio_outline,R.dimen.studio_cut_message,1):null);
+        int side=problem?dp(14):0,end=problem?dp(8):0;notice.setPadding(side,end,side,problem?dp(12):0);
     }
     private void update(){
         if(isDestroyed()||model==null)return;
@@ -263,7 +281,7 @@ public final class QuestionActivity extends Activity {
         boolean waiting=s!=null&&!model.stoppingResponse&&(s.status().equals("pending")||s.status().equals("running")||(s.status().equals("local")&&model.canStopResponse()));
         String words=shownStatus(!model.deletion.isEmpty()?model.deletion:!visibleError.isEmpty()?visibleError:model.signing?"브라우저에서 로그인을 완료해 주세요.":model.stoppingResponse?"답변 중지를 확인하고 있어요. 보낸 글은 남아 있어요.":waiting&&(model.busy||model.notice.equals(ReflectionModel.CHECKED))?ConversationStatus.WAITING:model.busy?"대화를 확인하고 있어요.":model.notice,!model.deletion.isEmpty()||!visibleError.isEmpty(),waiting);
         // The same words are not set again: TalkBack would read the line at every redraw.
-        if(!words.contentEquals(status.getText()))status.setText(words);status.setTextColor(muted);status.setVisibility(status.length()==0||(composer.hasFocus()&&visibleError.isEmpty()&&(!model.busy||model.refreshing)&&!waiting)?View.GONE:View.VISIBLE);
+        if(!words.contentEquals(status.getText()))status.setText(words);status.setVisibility(status.length()==0||(composer.hasFocus()&&visibleError.isEmpty()&&(!model.busy||model.refreshing)&&!waiting)?View.GONE:View.VISIBLE);
         actions.removeAllViews();
         if(s==null){
             if(model.brokenCredentials)actions.addView(button(StudioButtons.Rank.SECONDARY,"로그인 복구",()->new AlertDialog.Builder(this).setTitle("로그인 복구").setMessage("읽지 못한 로그인 정보는 이 기기에 보존하고 다시 로그인해요. 대화 파일은 그대로 남아요.").setNegativeButton("취소",null).setPositiveButton("보존 후 다시 로그인",(d,w)->{try{storage.preserveBrokenCredentials();model.brokenCredentials=false;model.error="";update();}catch(Exception e){model.error="연결 정보를 보존하지 못했어요.";update();}}).show()));
@@ -279,6 +297,7 @@ public final class QuestionActivity extends Activity {
             if(!model.draft.isEmpty())actions.addView(text("작성 중인 글을 먼저 확인해 주세요. 보낸 이야기는 그대로 남아 있어요.",14,false));
         }
         actions.setVisibility(actions.getChildCount()==0?View.GONE:View.VISIBLE);
+        showNotice(!model.deletion.isEmpty()||!visibleError.isEmpty(),s!=null&&model.deletion.isEmpty()&&actions.getChildCount()==0);
         guestRestoreActions.setVisibility(s!=null&&!model.guestDraft.isEmpty()?View.VISIBLE:View.GONE);
         guestRestore.setEnabled(model.canRestoreGuest());
         // Keep the actual touch targets stable while focus/model updates arrive.
