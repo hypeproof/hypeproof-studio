@@ -2488,7 +2488,10 @@ final class StudioJourneyTests: XCTestCase {
         // What happened, then the way out, then the quieter actions; all on the edge of the message box.
         let failed = [app.staticTexts["sharedError"], app.buttons["sharedRetry"], app.buttons["sharedResponseStop"], app.buttons["retryConversationSync"]].map(\.frame)
         XCTAssertEqual(failed.map(\.minY), failed.map(\.minY).sorted(), "order of a failed send: \(failed)")
-        XCTAssertEqual(failed[0].minX, 16, accuracy: 1); XCTAssertEqual(failed[1].minX, 16, accuracy: 1)
+        // The notice holds the words and the one button, 14 pt inside its edge; the sign stands before the words.
+        XCTAssertEqual(failed[1].minX, 30, accuracy: 1); XCTAssertGreaterThan(failed[0].minX, failed[1].minX)
+        // Nothing runs here: the press gives the words back, so it does not promise to stop an answer.
+        XCTAssertEqual(app.buttons["sharedResponseStop"].label, "입력란에 가져오기")
         let pendingWords = app.scrollViews["conversationTimeline"].staticTexts.matching(NSPredicate(
             format: "identifier == 'sharedMessage' AND label == %@", "내 메시지. Keep my unfinished question"
         )).firstMatch

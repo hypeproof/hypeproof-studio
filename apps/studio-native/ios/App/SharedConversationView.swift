@@ -128,9 +128,9 @@ struct SharedConversationView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack {
                     if model.questionDeletionFailed {
-                        Text(QuestionAnswerErasure.failure).font(.callout).foregroundStyle(StudioToken.destructive)
-                            .accessibilityIdentifier("questionDeletionError")
-                        Button("다시 시도") { model.retryQuestionDeletion() }.buttonStyle(.studio(.secondary)).accessibilityIdentifier("questionDeletionRetry")
+                        StudioNotice(text: QuestionAnswerErasure.failure, identifier: "questionDeletionError") {
+                            Button("다시 시도") { model.retryQuestionDeletion() }.buttonStyle(.studio(.secondary)).accessibilityIdentifier("questionDeletionRetry")
+                        }.padding(.horizontal, 16)
                     }
                     composer
                 }
@@ -440,12 +440,12 @@ struct SharedConversationView: View {
                     Toggle("음성 대화의 답변 읽기", isOn: $speakAnswers)
                     Toggle("내 목소리 다시 듣기", isOn: $reviewRecording)
                     if model.signedIn {
-                        Button { leaveSettings(for: .push) } label: { Label("질문 알림 설정", systemImage: "bell").frame(minHeight: 44) }.accessibilityIdentifier("openAccountPush")
-                        Button { leaveSettings(for: .experience) } label: { Label("사용 경험 공유 설정", systemImage: "hand.raised").frame(minHeight: 44) }
+                        Button { leaveSettings(for: .push) } label: { Label("질문 알림 설정", systemImage: "bell").frame(minHeight: 44) }.tint(StudioToken.text).accessibilityIdentifier("openAccountPush")
+                        Button { leaveSettings(for: .experience) } label: { Label("사용 경험 공유 설정", systemImage: "hand.raised").frame(minHeight: 44) }.tint(StudioToken.text)
                             .accessibilityIdentifier("productExperienceSettings")
                     }
                     if !voice.timeline.entries.isEmpty {
-                        ShareLink(item: voice.timeline.export) { Label("음성 문제 확인 기록 공유", systemImage: "square.and.arrow.up") }
+                        ShareLink(item: voice.timeline.export) { Label("음성 문제 확인 기록 공유", systemImage: "square.and.arrow.up") }.tint(StudioToken.text)
                     }
                 }
             }
@@ -467,7 +467,7 @@ struct SharedConversationView: View {
     private func settingsButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-        }.listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        }.tint(StudioToken.text).listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     }
     private func leaveSettings(for destination: SettingsDestination) {
         switch destination {
@@ -715,26 +715,29 @@ struct SharedConversationView: View {
                             } else {
                                 Text(model.isReflection ? request.reflectionStatusLabel : request.statusLabel).font(.subheadline).foregroundStyle(StudioToken.secondaryText)
                             }
-                            if offersResend { errorText }
                             if request.status == "local" && (!model.isReflection || !model.sendingCurrentRequest) {
-                                Button {
+                                problem {
+                                    Button {
 #if DEBUG
-                                    NativeJourneyFixture.recordRetry("touch")
+                                        NativeJourneyFixture.recordRetry("touch")
 #endif
-                                    model.retryFromUser()
-                                } label: { Text("다시 보내기") }
-                                .buttonStyle(.studio(.primary)).disabled(!model.canRetryLocalRequest).accessibilityIdentifier("sharedRetry")
+                                        model.retryFromUser()
+                                    } label: { Text("다시 보내기") }
+                                    .buttonStyle(.studio(.primary)).disabled(!model.canRetryLocalRequest).accessibilityIdentifier("sharedRetry")
+                                }
                             }
                             if model.isReflection && request.status == "failed" {
                                 // A recorded failure needs a fresh explicit Send, never
                                 // replay of its terminal ID. Retry prepares the saved text.
-                                Button { voice.stop(); if model.restoreFailedReflectionDraft() { focused = true } } label: {
-                                    Text("다시 보내기")
+                                problem {
+                                    Button { voice.stop(); if model.restoreFailedReflectionDraft() { focused = true } } label: {
+                                        Text("다시 보내기")
+                                    }
+                                    .buttonStyle(.studio(.primary))
+                                    .disabled(!model.canRestoreFailedReflectionDraft)
+                                    .accessibilityHint("입력란에 가져온 뒤 내용을 확인하고 보내 주세요.")
+                                    .accessibilityIdentifier("sharedRetry")
                                 }
-                                .buttonStyle(.studio(.primary))
-                                .disabled(!model.canRestoreFailedReflectionDraft)
-                                .accessibilityHint("입력란에 가져온 뒤 내용을 확인하고 보내 주세요.")
-                                .accessibilityIdentifier("sharedRetry")
                                 Button { voice.stop(); if model.restoreFailedReflectionDraft() { focused = true } } label: {
                                     Text("입력란에 가져오기")
                                 }
@@ -747,7 +750,9 @@ struct SharedConversationView: View {
                                     voice.stop(); voiceRequestID = nil; voiceCompletionWaitStarted = nil
                                     model.stopReflection()
                                 } label: {
-                                    Label(model.stoppingReflection ? "중지 확인 중" : "답변 중지", systemImage: "stop.fill")
+                                    // Nothing runs after a failed send: this press only puts the words back into the message box.
+                                    if offersResend && !model.stoppingReflection { Text("입력란에 가져오기") }
+                                    else { Label(model.stoppingReflection ? "중지 확인 중" : "답변 중지", systemImage: "stop.fill") }
                                 }
                                 .buttonStyle(.studio(offersResend ? .quiet : .secondary)).padding(.leading, offersResend ? -10 : 0).disabled(!model.canStopReflection)
                                 .accessibilityIdentifier("sharedResponseStop")
@@ -1073,8 +1078,16 @@ struct SharedConversationView: View {
         guard model.signedIn, model.selected != nil, let request = model.cache.request else { return false }
         return model.isReflection ? (request.status == "local" && !model.sendingCurrentRequest) || request.status == "failed" : request.status == "local"
     }
-    @ViewBuilder private var errorText: some View {
-        if let error = model.error { Text(error).font(.callout).foregroundStyle(StudioToken.destructive).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("sharedError") }
+    /// What went wrong around the one button that helps; without a message only the button.
+    @ViewBuilder private func problem<Action: View>(@ViewBuilder action: () -> Action) -> some View {
+        if let error = model.error { StudioNotice(text: error, identifier: "sharedError", action: action) } else { action() }
+    }
+    private var checkAgain: some View {
+        Button { voice.stop(); model.checkAgain() } label: {
+            Label("대화 다시 확인", systemImage: "arrow.clockwise")
+        }
+        .buttonStyle(.studio(offersResend ? .quiet : .secondary)).padding(.leading, offersResend ? -10 : 0).disabled(model.busy || model.syncing)
+        .accessibilityIdentifier("retryConversationSync")
     }
     @ViewBuilder private var status: some View {
         #if DEBUG
@@ -1085,16 +1098,13 @@ struct SharedConversationView: View {
         }
         #endif
         if model.loggingOut { ProgressView("계정 확인을 마치고 로그아웃하는 중이에요.").font(.subheadline).accessibilityIdentifier("sharedLoggingOut") }
-        if !offersResend { errorText }
         // A quiet periodic read (no sync progress) keeps this button in place and only
         // disables it. Removing it moved every row above it by its height each poll, so a
         // tap meant for "다시 보내기" could land on "답변 중지" (#4432, run 45011755448).
         if model.signedIn && model.error != nil && !model.showsSyncProgress && !model.loggingOut {
-            Button { voice.stop(); model.checkAgain() } label: {
-                Label("대화 다시 확인", systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(.studio(offersResend ? .quiet : .secondary)).padding(.leading, offersResend ? -10 : 0).disabled(model.busy || model.syncing)
-            .accessibilityIdentifier("retryConversationSync")
+            if offersResend { checkAgain } else { problem { checkAgain } }
+        } else if !offersResend, model.error != nil {
+            problem { EmptyView() }
         }
         if !model.notice.isEmpty { Text(model.notice).font(.subheadline).foregroundStyle(StudioToken.secondaryText).accessibilityIdentifier("sharedStatus") }
     }
