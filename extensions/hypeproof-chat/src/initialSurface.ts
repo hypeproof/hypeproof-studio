@@ -9,7 +9,10 @@ export function resolveActivateBranch(storedIssuer: string | undefined, resume: 
   return 'show';
 }
 
-/** Initial host surface only: no credential mutation, folder transition or AI turn. */
+/**
+ * Initial host surface only: no folder transition or AI turn. It mutates no credential itself; the seat decision on the
+ * skip branch is the same decision a chat view runs (a rejected issuer is removed there, as on that path).
+ */
 export async function restoreInitialSurface(host: {
   getStoredIssuer(): PromiseLike<string | undefined>;
   decision: ReturnType<typeof resumeDecision>;
@@ -19,6 +22,11 @@ export async function restoreInitialSurface(host: {
   showStart(options?: { deferProfileUntilEntry: true }): PromiseLike<unknown>;
   ensureProfile(): PromiseLike<unknown>;
   openChat(): PromiseLike<unknown>;
+  /**
+   * chalk#193 — the seat decision with no chat view, for the 'skip' branch only (a stored issuer and no learner resume).
+   * It opens the Chalk panel only when the decision is the instructor seat; a learner start never calls it.
+   */
+  decideInstructorSeat?(): PromiseLike<unknown>;
 }): Promise<void> {
   const storedIssuer = await host.getStoredIssuer();
   const decision = host.decision;
@@ -31,7 +39,11 @@ export async function restoreInitialSurface(host: {
     await host.showStart();
     // Revalidate the saved credential before resuming. This never dispatches an AI turn.
     if (await host.ensureProfile()) await host.openChat();
-  } else if (branch !== 'skip') {
+  } else if (branch === 'skip') {
+    // chalk#193 — the skip branch shows no surface, and the seat was decided only when a chat view resolved later.
+    // A failed decision leaves the start as it was before (nothing shown); the background refresh still decides.
+    try { await host.decideInstructorSeat?.(); } catch { /* the next refresh decides */ }
+  } else {
     await host.showStart(decision === 'expired' || decision === 'mismatch' ? { deferProfileUntilEntry: true } : undefined);
   }
 }
