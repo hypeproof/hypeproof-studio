@@ -12,5 +12,5 @@ logsAdmin.get("/cohorts/:id/logs/:seat", (c) =>
 logsAdmin.get("/cohorts/:id/logs/:seat/:day/:session/:filename", (c) =>
   forwardServiceRead(c, ["logs", "seat", "day", "session", "filename"].map((part, i) =>
     i === 0 ? part : encodeURIComponent(c.req.param(part) ?? ""),
-  ).join("/"), { operator: true, retrieval: true }),
+  ).join("/"), { operator: true }),
 );

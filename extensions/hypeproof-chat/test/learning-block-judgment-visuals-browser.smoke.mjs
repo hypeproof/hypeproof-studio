@@ -22,9 +22,9 @@ const data = Object.fromEntries(Object.entries(props).filter(([, v]) => typeof v
 delete data.messages; delete data.config;
 const asset = await build({ entryPoints: [`${root}/webview-ui/src/main.tsx`], bundle: true, write: false, outdir: 'out', loader: { '.svg': 'dataurl' }, logLevel: 'silent' });
 const css = asset.outputFiles.find((f) => f.path.endsWith('.css')).text;
-const js = (await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import{ChatPanel}from'./src/ChatPanel';
+const js = (await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';window.now=flushSync;import{ChatPanel}from'./src/ChatPanel';
 const root=createRoot(document.getElementById('root'));
-window.mount=(config)=>root.render(<ChatPanel {...${JSON.stringify(data)}} {...{${callbacks}}} config={config} messages={[]}/>);`, resolveDir: root + '/webview-ui', loader: 'tsx' }, bundle: true, write: false, outdir: 'fixture-assets', format: 'iife', platform: 'browser', loader: { '.svg': 'dataurl' }, logLevel: 'silent' })).outputFiles.find((f) => f.path.endsWith('.js')).text;
+window.mount=(config)=>root.render(<ChatPanel {...${JSON.stringify(data)}} {...{${callbacks}}} config={window.config=config} messages={window.sent??[]}/>);`, resolveDir: root + '/webview-ui', loader: 'tsx' }, bundle: true, write: false, outdir: 'fixture-assets', format: 'iife', platform: 'browser', loader: { '.svg': 'dataurl' }, logLevel: 'silent' })).outputFiles.find((f) => f.path.endsWith('.js')).text;
 
 // Week 3 with every one of the seven kinds: expect = criterion_form, build = decision_form, then the five kinds this Studio
 // cannot draw yet (each still shows its 자료 card): test = canvas_preview, diff = evidence_note, fix = coach_request,
@@ -55,14 +55,28 @@ const waitFor = async (expr, what, ms = 5000) => {
   const end = Date.now() + ms;
   for (;;) { if (await browser.evaluate(`!!(${expr})`)) return; if (Date.now() > end) throw Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 16)); }
 };
-const settle = () => browser.evaluate('new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
+// evaluate() does not await a promise, so the page counts its frames and this side asks for the count.
+const settle = async () => { await browser.evaluate('window.frames2=0;requestAnimationFrame(()=>requestAnimationFrame(()=>{window.frames2=1}));1'); await waitFor('window.frames2', 'two frames'); };
 
 const HELPERS = `
 window.typeInto=(sel,value)=>{const el=document.querySelector(sel);const proto=el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}))};
 window.hostSaved=(work)=>window.postMessage({type:'lessonWorkState',sha256:${JSON.stringify(SHA)},work},'*');
-window.pickStep=(id)=>document.querySelector('button[data-step-id="'+id+'"]').click();
-window.running=()=>document.getAnimations().filter((a)=>a.playState==='running').length;`;
+// Three names are drawn, and they move on when the learner's message goes out (SX-02): one goes out when the step is not among them.
+window.stepName=(id)=>document.querySelector('button[data-step-id="'+id+'"]');
+window.reachStep=(id)=>{if(window.stepName(id))return;window.sent=[...(window.sent??[]),{id:'sent-before-'+id,role:'user',content:'다음 단계로 갈게요',createdAt:1}];window.now(()=>window.mount(window.config));};
+window.pickStep=(id)=>{window.reachStep(id);window.stepName(id).click();};
+// What starts to move between watch() and started(): looked at after every page change and in every frame, so an animation that
+// is short, late or gone again is seen too. An animation that ran before watch() does not count.
+window.nameOf=(a)=>{const e=a.effect?.target;return (a.transitionProperty||a.animationName||a.id||'script')+' on '+(e?e.localName+(e.getAttribute('class')?'.'+e.getAttribute('class').trim().split(/\\s+/).join('.'):''):'?')+(a.effect?.pseudoElement||'')};
+// The one movement that is not about the learner's work: the "최신 메시지" button fades in when the conversation is not at its end.
+// Whether it comes during a step press depends on timing, because the conversation still scrolls then (CI, rc.3).
+window.isScrollHint=(a)=>a.animationName==='chat-feedback'&&!!a.effect?.target?.matches('.hps-catchup > button');
+window.look=()=>{if(window.old)for(const a of document.getAnimations())if(!window.old.has(a)&&!window.isScrollHint(a))window.moved.add(window.nameOf(a))};
+window.watch=()=>{window.old=new Set(document.getAnimations());window.moved=new Set();return 1};
+window.started=()=>{window.look();return [...window.moved]};
+new MutationObserver(()=>window.look()).observe(document.documentElement,{subtree:true,childList:true,attributes:true});
+(function frame(){window.look();requestAnimationFrame(frame)})();`;
 
 // Everything one block state draws, read from the live page. `learner` is the learner's own words, removed before numerals are read.
 const MEASURE = (learner) => `(()=>{const sec=[...document.querySelectorAll('[data-hps-material]')];if(sec.length!==1)return {count:sec.length};const b=sec[0];
@@ -135,10 +149,22 @@ try {
     await browser.evaluate(`mount(${JSON.stringify(lessonConfig(seat))})`);
     await waitFor(`document.querySelector('[data-hps-material="criterion_form"]')`, `${tag} criterion block`);
 
+    // Controls on the live page: a celebration outside the block is seen when it starts at once, a frame later, or is gone again
+    // before anyone asks; so is a second fade of the kind the scroll hint uses. The scroll hint itself is not one.
+    if (!cases) {
+      const party = (late, gone, cls = 'party') => `watch();window.setTimeout(()=>{const d=document.createElement('div');d.className='${cls}';d.innerHTML='<button>party</button>';d.firstChild.style.animation='chat-feedback 160ms';document.body.append(d);${gone ? 'requestAnimationFrame(()=>d.remove())' : 'window.setTimeout(()=>d.remove(),400)'}},${late})`;
+      for (const [what, act, seen] of [['at once', party(0, false), 1], ['late', party(16, false), 1], ['gone again', party(0, true), 1], ['scroll hint', party(0, false, 'hps-catchup'), 0]]) {
+        await browser.evaluate(`${act};1`);
+        await new Promise((r) => setTimeout(r, 150));
+        assert.equal((await browser.evaluate('started()')).length, seen, `control: an animation that starts ${what}`);
+        await waitFor(`!document.querySelector('.party, body > .hps-catchup')`, 'the control to be gone');
+      }
+    }
     // One state: measured in colour, then with the colour removed from the whole page.
     const seen = {};
-    const state = async (kind, name, act) => {
-      const before = await browser.evaluate('running()');
+    // `watched`: the step press before this state is part of it, so what the press started counts as well.
+    const state = async (kind, name, act, watched = false) => {
+      if (!watched) await browser.evaluate('watch()');
       if (act) await browser.evaluate(act);
       await settle();
       const m = await browser.evaluate(MEASURE(LEARNER));
@@ -146,7 +172,7 @@ try {
       assert.equal(m.count, 1, `${t}: one block on screen`);
       assert.equal(m.kind, kind, `${t}: the step's block`);
       assert.deepEqual(judgmentVisuals(m), [], `${t}: no judgment visual`);
-      assert.ok(await browser.evaluate('running()') <= before, `${t}: the change started no animation on the page (celebration)`);
+      assert.deepEqual(await browser.evaluate('started()'), [], `${t}: the change started no animation on the page (celebration)`);
       await browser.evaluate(`document.documentElement.style.filter='grayscale(1)'`); await settle();
       const g = await browser.evaluate(MEASURE(LEARNER));
       assert.equal(g.signature, m.signature, `${t}: removing colour changes no word`);
@@ -172,19 +198,19 @@ try {
     await state('criterion_form', 'edited', `typeInto(${JSON.stringify(crit)},${JSON.stringify(LEARNER[1])})`);
     await state('criterion_form', 'cleared', `typeInto(${JSON.stringify(crit)},'')`);
 
-    await browser.evaluate(`pickStep('build')`);
+    await browser.evaluate(`watch();pickStep('build')`);
     await waitFor(`document.querySelector('[data-hps-material="decision_form"]')`, `${tag} decision block`);
     const what = '[data-surface="decision_form"] input', why = '[data-surface="decision_form"] textarea';
-    await state('decision_form', 'empty');
+    await state('decision_form', 'empty', undefined, true);
     await state('decision_form', 'what-only', `typeInto(${JSON.stringify(what)},${JSON.stringify(LEARNER[2])})`);
     await state('decision_form', 'both', `typeInto(${JSON.stringify(why)},${JSON.stringify(LEARNER[3])})`);
     await state('decision_form', 'why-only', `typeInto(${JSON.stringify(what)},'')`);
     await state('decision_form', 'saved', `typeInto(${JSON.stringify(what)},${JSON.stringify(LEARNER[2])});hostSaved({expect:{kind:'criterion',text:${JSON.stringify(LEARNER[0])},savedAt:1},build:{kind:'decision',text:${JSON.stringify(LEARNER[2])},reason:${JSON.stringify(LEARNER[3])},savedAt:2}})`);
 
     for (const [id, kind] of UNDRAWN) {
-      await browser.evaluate(`pickStep(${JSON.stringify(id)})`);
+      await browser.evaluate(`watch();pickStep(${JSON.stringify(id)})`);
       await waitFor(`document.querySelector('[data-hps-material="${kind}"]')`, `${tag} ${kind} block`);
-      await state(kind, 'unavailable');
+      await state(kind, 'unavailable', undefined, true);
     }
     eq7(Object.keys(seen), tag);
 

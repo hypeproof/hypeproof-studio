@@ -275,7 +275,7 @@ console.log("✓ #403: sdk stall watchdog — silent/retry-storm turns abort wit
   // The busy clock works with the stall watchdog switched off (stallMs: 0).
   {
     const { h } = handlers({ stallMs: 0, busy: busy(30) });
-    const err = await consumeSdkStream(silentAfter([apiRetry(529)]), h).then(() => null, (e) => e);
+    const err = await consumeSdkStream(silentAfter([apiRetry(429)]), h).then(() => null, (e) => e);
     assert.ok(err instanceof SdkBusyAbortError, "the busy bound does not depend on the stall budget");
   }
 

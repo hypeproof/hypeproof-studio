@@ -301,3 +301,18 @@ export async function decideSeatForRefresh(input: Omit<SeatInput, "choice"> & {
     input.seat,
   );
 }
+
+/** chalk#193 — 강사 모드 열기 while account sign-in is off: the reason and the next step (the instructor token). */
+export const ACCOUNT_OFF_SENTENCE = "계정 로그인을 쓸 수 없습니다. 받은 강사 토큰으로 여세요.";
+export const ENTER_INSTRUCTOR_TOKEN_ACTION = "강사 토큰 입력";
+export const SET_INSTRUCTOR_TOKEN_COMMAND = "hypeproof-chat.chalk.setInstructorToken";
+
+/** Shows the notice with its one button; the button runs the token entry command. A dismiss does nothing. */
+export async function showAccountOffNotice(ui: {
+  warn(message: string, action: string): PromiseLike<string | undefined>;
+  run(command: string): PromiseLike<unknown>;
+}): Promise<void> {
+  if ((await ui.warn(ACCOUNT_OFF_SENTENCE, ENTER_INSTRUCTOR_TOKEN_ACTION)) === ENTER_INSTRUCTOR_TOKEN_ACTION) {
+    await ui.run(SET_INSTRUCTOR_TOKEN_COMMAND);
+  }
+}

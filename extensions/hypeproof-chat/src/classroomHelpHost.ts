@@ -6,8 +6,8 @@
 import * as vscode from "vscode";
 import { randomUUID } from "crypto";
 import {
-  bindingOf, buildContent, classifyPost, cleanDraft, draftKey, emptyDraft, helpDuration, makeEnvelope, requestBody, sendKey, sendable,
-  splitShares, turnContent, turnsOf, turnsSince, type Assignment, type Availability, type HelpBinding, type HelpDraft, type HelpEnvelope, type HelpStore, type HelpView, type ShareRecord,
+  auditOf, bindingOf, buildContent, classifyPost, cleanDraft, decisionBody, decisionOutcome, draftKey, emptyDraft, helpDuration, makeEnvelope, requestBody, sendKey, sendable,
+  shareFailureText, splitShares, turnContent, turnsOf, turnsSince, type Assignment, type Availability, type HelpAudit, type HelpBinding, type HelpDraft, type HelpEnvelope, type HelpStore, type HelpView, type ShareRecord,
 } from "./classroomHelp";
 import { HelpRecordStore, type HelpStoreHooks } from "./classroomHelpStore";
 
@@ -34,6 +34,8 @@ type Note = { text: string; for: string | null; share?: string };
 export class ClassroomHelpHost {
   private generation = 0;
   private note: Note | null = null;
+  /** #5294 — the last "누가 열람했는지 확인" answer, drawn only for the learner-in-connection (`for`) who asked. */
+  private audit: { for: string; a: HelpAudit } | null = null;
   private lastGood = new Map<string, { shares: ShareRecord[]; at: number }>();
   private lastAssignment: { sk: string; a: Assignment } | null = null;
   private busy = false;
@@ -107,12 +109,13 @@ export class ClassroomHelpHost {
     const shown = (sk: string | null) => (this.note && (this.note.for === null || this.note.for === sk) ? this.note.text : null);
     if (!w.binding) {
       if (gen !== this.generation) return;
-      this.lastAssignment = null; if (this.note?.for) this.note = null;
-      this.deps.post({ generation: gen, draft_key: null, availability: { state: "unavailable", reason: w.reason ?? "not_paired" }, seat: null, draft: emptyDraft(), turns: [], envelope: null, current: [], history: [], refresh: { state: "never", at: null }, note: shown(null) });
+      this.lastAssignment = null; this.audit = null; if (this.note?.for) this.note = null;
+      this.deps.post({ generation: gen, draft_key: null, availability: { state: "unavailable", reason: w.reason ?? "not_paired" }, seat: null, draft: emptyDraft(), turns: [], envelope: null, current: [], history: [], refresh: { state: "never", at: null }, note: shown(null), audit: null });
       return;
     }
     const b = w.binding, dk = draftKey(b), sk = sendKey(b);
     if (this.note?.for && this.note.for !== sk) this.note = null; // a note is never carried to another learner or connection
+    if (this.audit && this.audit.for !== sk) this.audit = null; // nor is who opened their share
     if (Date.now() - this.lastSweep > SWEEP_EVERY_MS) { this.lastSweep = Date.now(); await this.records.sweep(dk).catch(() => 0); }
     // The current class is read with the Service's class filter (never cut off by older history); history separately.
     const [availability, cur, all] = await Promise.all([this.assignment(w.token), this.call("shares?session_id=" + encodeURIComponent(b.run), w.token), this.call("shares", w.token)]);
@@ -140,6 +143,7 @@ export class ClassroomHelpHost {
       generation: gen, draft_key: dk, availability, seat: b.seat, draft: draft ?? emptyDraft(), turns: turnsOf(this.deps.history(), since),
       envelope, current: split.current, history: split.history,
       refresh: shares ? { state: "ok", at: Date.now() } : { state: good ? "failed" : "never", at: good?.at ?? null }, note: shown(sk),
+      audit: this.audit ? this.audit.a : null,
     });
   }
 
@@ -229,6 +233,27 @@ export class ClassroomHelpHost {
     const w = await this.who(); if (!w.binding || draftKey(w.binding) !== key || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return;
     const r = await this.call(`shares/${encodeURIComponent(id)}`, w.token, { method: "DELETE" });
     await this.refresh(r.status === 200 ? "공유를 철회했습니다. 강사는 더 이상 이 내용을 열 수 없습니다." : r.status === 404 ? "이미 철회됐거나 만료된 공유입니다." : "철회하지 못했습니다. 다시 시도해 주세요.", sendKey(w.binding));
+  }
+  /**
+   * #5294 — the learner's decision on a person's feedback (#1013 AE-43), the web sharing page's form. The webview has already
+   * shown what leaves and to whom; the Service checks the revision, the feedback and that the answer is the first for that text.
+   */
+  async decide(key: string, id: string, raw: { revision?: unknown; decision?: unknown; reason?: unknown }): Promise<void> {
+    const w = await this.who(); if (!w.binding || draftKey(w.binding) !== key || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return;
+    const sk = sendKey(w.binding), body = decisionBody(raw ?? {});
+    if (!body) { await this.refresh("결정과 이유를 함께 적어 주세요.", sk); return; }
+    const r = await this.call(`shares/${encodeURIComponent(id)}/response`, w.token, { method: "POST", body: JSON.stringify(body) });
+    if (!(await this.still(sk))) { await this.refresh(); return; }
+    await this.refresh(decisionOutcome(r.status, r.json?.reason).text, sk);
+  }
+  /** #5294 — "누가 열람했는지 확인": the Service's view record of one share. A failed read says so; it never shows "no views". */
+  async readAudit(key: string, id: string): Promise<void> {
+    const w = await this.who(); if (!w.binding || draftKey(w.binding) !== key || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return;
+    const sk = sendKey(w.binding), r = await this.call(`shares/${encodeURIComponent(id)}/audit`, w.token);
+    if (!(await this.still(sk))) { await this.refresh(); return; }
+    const entries = auditOf(r.status, r.json);
+    if (entries) { this.audit = { for: sk, a: { id, entries } }; await this.refresh(null, sk); return; }
+    await this.refresh(shareFailureText(r.status), sk);
   }
   /** A lost-answer request the learner no longer wants: dropped here AND withdrawn on the Service if it exists there. */
   async discard(key: string, requestId: string): Promise<void> {

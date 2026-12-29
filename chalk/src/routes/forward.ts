@@ -16,8 +16,7 @@
 // (src/lib/connect.ts), never a header the request brought: a request carrying
 // its own Authorization is refused, so a pasted issuer has no way in. Student
 // share/profile routes keep forwarding the student's own Bearer. Basic is never
-// forwarded (Chalk is never a path to the admin password), and neither is
-// `cf-access-authenticated-user-email`, which the Service's admin middleware trusts.
+// forwarded (Chalk is never a path to the admin password).
 
 import type { Context } from "hono";
 import { resolveChalkVersion, resolveLabOrigin, resolveServiceOrigin, type ChalkEnv } from "../env.ts";

@@ -40,7 +40,7 @@
         "US-19"
       ],
       "inline_prefixes": [],
-      "sha256": "81bbfb00a8ebe5ea48bee74729f5072dc64bd66306ee078cb9c65416730251f5",
+      "sha256": "d4a72da8fdf9777384b912df730b25d7e2c6c4908c20173f4f7392007c844979",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/design/unified-studio-experience.md",
@@ -298,7 +298,7 @@
         "WEB-09"
       ],
       "inline_prefixes": [],
-      "sha256": "b01fc84de3edb09632d2717acd968a024a220b88dd27a499c231fc2c6bafa2bf",
+      "sha256": "e158e1af527584f116b04244cd27bd26937735b221885dbadc732164f9f69a7e",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/chalk-authoring.md",
@@ -398,7 +398,7 @@
         "ADM-CMT-06"
       ],
       "inline_prefixes": [],
-      "sha256": "5dff00518d1456e7925df23b1bab381f58ef1136d964fa4c801a43d1358ae6e6",
+      "sha256": "9749dec1e597929bdf9c43aa9f9b04079aeab8d54d0d26beade52263e7535c0d",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/classroom-admin.md",
@@ -487,7 +487,7 @@
       "inline_prefixes": [
         "TUX-COPY"
       ],
-      "sha256": "9de20cd161ac6980a81fd1448ba2259e6f83296081edca30d4f81d26013cf4a6",
+      "sha256": "319c0e842f1efbb64241dace4d9d5e710cb2509ddce7740c552e9ff8983ed7cf",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/design/trial-conversation-experience.md",
@@ -518,7 +518,7 @@
         "INV-01"
       ],
       "inline_prefixes": [],
-      "sha256": "15f590726ae90922e66dc9b3b893a9d35bdd0bcf371e9045362b0c19183131eb",
+      "sha256": "40ff759b5673f72cd724bb81e90b7e069c22fe8da3cbc71025322d1e120bc21d",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/invite-seat.md",
@@ -694,7 +694,7 @@
       "inline_prefixes": [
         "SX"
       ],
-      "sha256": "e4a2ea61ebd41f51b147ccb76186b9d0c530da5e40eef3aeeb53fa2531e0f797",
+      "sha256": "6dd81c43ade2595083d6964bc0b90fad401a22b938295ba7986b79adcf66f864",
       "owner": "jayleekr",
       "intent": "docs/intents/studio-learning-experience.md",
       "design": "docs/design/studio-learning-experience.md",
@@ -850,7 +850,7 @@
         "GRD-24"
       ],
       "inline_prefixes": [],
-      "sha256": "2b13a39c8c915373efa68dfe3ff34a71b4b204f208a14d3a59196b2100bb8c6b",
+      "sha256": "82db4eeb5ac80fd1306c1079157789507dce7a890376f5ef14a4efe7848690ca",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/guardian-child-profile.md",
@@ -1033,7 +1033,7 @@
       "inline_prefixes": [
         "MENT"
       ],
-      "sha256": "4cb230bb27f0da85a00199df59281a33cc4a9bcc251dd075b351834032be8713",
+      "sha256": "9fe99dc5ab87586df4cbb87cb4f6ab431c6f62868ee46c7b562a89fb88a46fdb",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/mobile-growth-roadmap.md",

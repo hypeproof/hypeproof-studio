@@ -32,6 +32,7 @@ NIGHTLY = ROOT / '.github/workflows/studio-native-mobile-nightly.yml'
 GATE = ROOT / '.github/workflows/studio-native-mobile.yml'
 
 RUNNER = 'runner-launch-49715168513-shard-3'
+STALLED = 'runner-stalled-52222391500-shard-6'
 PAIR_BOOT = 'devicepair-boot-49715168513-shard-5'
 PAIR_WARM = 'devicepair-warmup-probe-49635483285'
 TIMEOUT = 'timeout-then-terminate-49715168513-shard-1'
@@ -80,6 +81,13 @@ class RealShards(unittest.TestCase):
         result = judge(*fixture(RUNNER))
         self.assertEqual((result['retry'], result['signature']), (True, 'test-runner-launch'))
         self.assertIn('Mach error -308 - (ipc/mig) server died', result['reason'])
+
+    def test_the_test_runner_that_stalled_before_the_first_test_is_retried(self):
+        log, summary, tests = fixture(STALLED)
+        self.assertIn('Running tests...', log)
+        result = judge(log, summary, tests)
+        self.assertEqual((result['retry'], result['signature']), (True, 'test-runner-stalled'))
+        self.assertEqual(result['reason'], 'the test runner stalled while it prepared to run tests; no test ran')
 
     def test_simctl_devicepair_crash_of_the_boot_step_is_retried(self):
         log, summary, _ = fixture(PAIR_BOOT)
@@ -178,6 +186,68 @@ class Controls(unittest.TestCase):
             with self.subTest(exits=exits):
                 result = self.assertNoRetry(log, summary, tests, tool_exits=exits)
                 self.assertIn('xcresulttool did not read the result bundle', result['reason'])
+
+    def test_stalled_runner_controls_in_the_log(self):
+        log, summary, tests = fixture(STALLED)
+        error = next(line for line in log.splitlines(keepends=True) if 'encountered an error' in line)
+        running = next(line for line in log.splitlines(keepends=True) if 'Running tests...' in line)
+        case = "Test Case '-[HPStudioUITests.StudioJourneyTests testOther]' "
+        for name, changed in {
+            'a test had started': log.replace(running, running + case + 'started.\n'),
+            'a test had passed': log.replace(running, running + case + 'started.\n' + case + 'passed (3.0 seconds).\n'),
+            'a test failed as well': log.replace(running, running + case + 'started.\n' + case + 'failed (3.0 seconds).\n'),
+            'a suite had started': log.replace(running, running + "Test Suite 'StudioJourneyTests' started at 2026-12-28 04:38:10.000.\n"),
+            'the test run was restarted': log + retry.RESTARTED + '; summary will include totals from previous launches.\n',
+            'another place in the runner': log.replace('XCTWaiter(StallHandling) handleStalledWait:', 'StudioJourneyTests setUp'),
+            'the message goes on': log.replace(error, error.replace('handleStalledWait:])', 'handleStalledWait:] and more)')),
+            'the app crashed': log.replace(error, error.replace('HPStudioUITests-Runner', 'HPStudio')),
+            'another process': log.replace(error, error.replace('(12007)', '(12008)')),
+            'the message came twice': log.replace(error, error * 2),
+            'another error': log + '/x/StudioShellTests.swift:9: error: XCTAssertTrue failed\n',
+            'no such line': log.replace(error, ''),
+            'an empty log': ''}.items():
+            with self.subTest(name):
+                self.assertNotEqual(changed, log)
+                self.assertNoRetry(changed, summary, tests)
+
+    def test_stalled_runner_controls_in_the_result_bundle(self):
+        log, summary, tests = fixture(STALLED)
+        row = summary['testFailures'][0]
+        assertion = {'testName': 'testX()', 'testIdentifierString': 'StudioJourneyTests/testX()', 'failureText': 'XCTAssertTrue failed'}
+        for name, changed in {
+            'a test failed as well': dict(summary, failedTests=2, testFailures=[row, assertion]),
+            'a failure the list does not describe': dict(summary, failedTests=2),
+            'a test passed': dict(summary, passedTests=1),
+            'a test was skipped': dict(summary, skippedTests=1),
+            'another message': dict(summary, testFailures=[dict(row, failureText=row['failureText'] + ' and more')]),
+            'the short message': dict(summary, testFailures=[dict(row, failureText='The test runner crashed while preparing to run tests')]),
+            'a test has the failure': dict(summary, testFailures=[dict(row, testName='testX()')]),
+            'another process': dict(summary, testFailures=[dict(row, testName=row['testName'].replace('12007', '12008'))])}.items():
+            with self.subTest(name):
+                self.assertNoRetry(log, changed, tests)
+
+        def suites(tree):
+            return tree['testNodes'][0]['children'][0]['children']
+
+        def runner_case(tree):
+            return suites(tree)[0]['children'][0]
+        begun = {'name': 'testY()', 'nodeIdentifier': 'StudioJourneyTests/testY()', 'nodeType': 'Test Case'}
+        suite = {'name': 'StudioJourneyTests', 'nodeType': 'Test Suite'}
+        for name, change in {
+            'a test began': lambda tree: suites(tree).append(dict(suite, children=[begun])),
+            'a suite failed': lambda tree: suites(tree).append(dict(suite, result='Failed')),
+            'a suite passed': lambda tree: suites(tree).append(dict(suite, result='Passed')),
+            'a second message': lambda tree: runner_case(tree)['children'].append({'name': 'XCTAssertTrue failed', 'nodeType': 'Failure Message'}),
+            'another message': lambda tree: runner_case(tree)['children'][0].update(name='Test crashed with signal kill'),
+            'the entry passed': lambda tree: runner_case(tree).update(result='Passed'),
+            'another suite holds it': lambda tree: suites(tree)[0].update(name='StudioJourneyTests')}.items():
+            with self.subTest(name):
+                changed = copy.deepcopy(tests)
+                change(changed)
+                self.assertNoRetry(log, summary, changed)
+        for exits in ((1, 0), (0, 1)):
+            self.assertNoRetry(log, summary, tests, tool_exits=exits)
+        self.assertNoRetry(log)
 
     def test_terminate_controls_in_the_log(self):
         log, summary, tests = fixture(TERMINATE)
@@ -405,6 +475,20 @@ class Shell(unittest.TestCase):
         kept = sorted(p.name for p in (evidence / 'infra-retry-1').iterdir())
         self.assertEqual(kept, ['Studio.xcresult', 'shard-exit.txt', 'shard-output.log', 'xcresult-summary.json', 'xcresult-tests.json'])
         self.assertFalse((evidence / 'Studio.xcresult').exists(), 'the retry needs a free -resultBundlePath')
+
+    def test_a_runner_that_stalls_again_keeps_the_shard_red_and_the_summary_names_the_retry(self):
+        evidence = self.native / 'evidence'
+        self.verify(STALLED, 65, bundle=True)
+        self.assertEqual(self.run_step('run', '6').returncode, 65)
+        self.assertEqual(self.run_step('classify', '6').returncode, 0)
+        self.assertIn('retry=yes\nsignature=test-runner-stalled\n', self.out.read_text())
+        self.assertIn('infra retry: test-runner-stalled. the test runner stalled', self.summary.read_text())
+        # The workflow runs the shard once more and does not judge that run: its result stands.
+        self.assertEqual(self.run_step('run', '6').returncode, 65)
+        shard = self.root / 'artifacts/shard-6'
+        shutil.copytree(evidence, shard)
+        self.assertEqual([retry.line(row) for row in retry.collect(shard.parent)],
+                         ['Shard 6: infra retry: test-runner-stalled; the retry failed (exit 65)'])
 
     def test_an_app_that_hangs_again_when_it_quits_keeps_the_shard_red(self):
         evidence = self.native / 'evidence'

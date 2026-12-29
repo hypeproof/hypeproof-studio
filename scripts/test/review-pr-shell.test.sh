@@ -172,8 +172,8 @@ fi
 
 # 21. Default profile hardcoded (not from grep on all *.ts)
 # Old pattern: grep -h -m1 ... worker/src/profiles/*.ts (multiline)
-# New pattern: DEFAULT_PROFILE from one registry lookup (scripts/service-profile.mjs)
-if grep -q 'DEFAULT_PROFILE="$(service_profile ' "$SCRIPT"; then
+# New pattern: DEFAULT_PROFILE from one registry lookup (scripts/review-pr-profiles.mjs, #5394)
+if grep -q 'DEFAULT_PROFILE="$(review_profile adult profile)"' "$SCRIPT" && grep -q 'DEFAULT_COHORT="$(review_profile adult cohort)"' "$SCRIPT"; then
   ok "DEFAULT_PROFILE comes from one registry lookup (not grep on all *.ts)"
 else
   fail "DEFAULT_PROFILE registry lookup not found"
@@ -1050,6 +1050,136 @@ else
   fail "76: resolve placement wrong (refresh=$RS_REFRESH wait=$RS_WAIT remove=$RS_REMOVE)"
 fi
 rm -rf "$RS_TMP"
+
+# 87–91. --ops (#5355): opt-in only, refused without a session, token step routed, every use guarded.
+# 87. --ops without --student-session stops after argument parsing, before the port check or any work.
+RC=0
+OUT="$(HYPEPROOF_API_URL= bash "$SCRIPT" 1 --ops 2>&1)" || RC=$?
+if [[ $RC -eq 1 ]] && grep -q -F -- '--ops needs --student-session' <<<"$OUT" && ! grep -q 'already in use\|=== \[' <<<"$OUT"; then
+  ok "87: --ops without --student-session exits 1 before any step"
+else
+  fail "87: --ops guard (rc=$RC)"
+fi
+
+# 88. Every OPS reference in review-pr.sh is the default, the flag, or a guard. No unguarded --ops work.
+OPS_REFS="$(grep -n 'OPS' "$SCRIPT" | grep -v 'OPS_MIGRATIONS\|HPS_CLASSROOM_OPS\|^[0-9]*:#' || true)"
+OPS_BAD="$(grep -v -E 'OPS=0$|--ops\) OPS=1; shift ;;|if \[\[ "\$OPS" -eq 1 \]\]|\[\[ "\$OPS" -eq 0 \]\]' <<<"$OPS_REFS" || true)"
+if [[ -n "$OPS_REFS" && -z "$OPS_BAD" ]]; then
+  ok "88: every OPS use in review-pr.sh is the default, the flag or a guard"
+else
+  fail "88: unguarded OPS use: $OPS_BAD"
+fi
+
+# 89. HPS_CLASSROOM_OPS, HPS_LESSON_BINDINGS, the classroom migrations and their record (#5402), the ops class run and --review-ops appear only inside an --ops block.
+OPS_GUARD_OK="$(python3 - "$SCRIPT" <<'PY'
+import re, sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+needles = ['HPS_CLASSROOM_OPS="enabled"', 'HPS_LESSON_BINDINGS="enforce"', 'ledger-sql create', 'ledger-sql select', 'pending "$WORKER_DIR" "$_MIG_APPLIED_JSON"', 'ledger-sql record "$_NAME"', '_mig_d1 --file "$_MIGRATION"', 'review-pr-ops.mjs" setup', '_ISSUE_ARGS+=(--review-ops)']
+# Stack of open if-blocks: True when the block is an --ops guard.
+stack, found, ok = [], set(), True
+for line in lines:
+    code = line.strip()
+    if re.match(r'^if\b', code):
+        stack.append('"$OPS" -eq 1' in code)
+    for n in needles:
+        if n in line:
+            found.add(n)
+            ok = ok and any(stack)
+    if re.match(r'^fi\b', code) and stack:
+        stack.pop()
+print(1 if ok and found == set(needles) else 0)
+PY
+)"
+if [[ $OPS_GUARD_OK -eq 1 ]]; then
+  ok "89: ops-only lines sit inside if [[ \$OPS -eq 1 ]] blocks"
+else
+  fail "89: an ops-only line is outside its --ops block"
+fi
+
+# 90. The token helper: without --review-ops it runs the testkit CLI with the same arguments; with it, the
+# Studio ops script gets the worker dir first and never sees --review-ops. Nothing is printed either way.
+OP_TMP="$(mktemp -d)"
+mkdir -p "$OP_TMP/bin" "$OP_TMP/pkg/test/harness" "$OP_TMP/pkg/scripts"
+cp "$TOKEN_HELPER" "$OP_TMP/bin/review-pr-issue-token.sh"
+printf 'export {};\n' > "$OP_TMP/pkg/test/harness/loader.mjs"
+cat > "$OP_TMP/pkg/scripts/issue-issuer-token.ts" <<'TS'
+require('node:fs').writeFileSync(process.env.ARGS_OUT, JSON.stringify(['testkit', ...process.argv.slice(2)]));
+console.log(JSON.stringify({ type: 'issuer-token', token: 'fixture-token-value-000000' }));
+TS
+cat > "$OP_TMP/bin/review-pr-ops-issuer.mjs" <<'JS'
+import { writeFileSync } from 'node:fs';
+writeFileSync(process.env.ARGS_OUT, JSON.stringify(['ops', ...process.argv.slice(2)]));
+console.log(JSON.stringify({ type: 'issuer-token', token: 'fixture-token-value-000000' }));
+JS
+RC1=0; RC2=0
+OUT1="$(ARGS_OUT="$OP_TMP/a1" HPS_SIGNING_SECRET="$TK_SECRET" bash "$OP_TMP/bin/review-pr-issue-token.sh" "$OP_TMP/pkg" "$OP_TMP/1.json" "$OP_TMP/1.err" --instructor t --cohorts c --profiles p --max-hours 4 --days 1 2>&1)" || RC1=$?
+OUT2="$(ARGS_OUT="$OP_TMP/a2" HPS_SIGNING_SECRET="$TK_SECRET" bash "$OP_TMP/bin/review-pr-issue-token.sh" "$OP_TMP/pkg" "$OP_TMP/2.json" "$OP_TMP/2.err" --instructor t --cohorts c --profiles p --max-hours 4 --days 1 --review-ops 2>&1)" || RC2=$?
+A1="$(cat "$OP_TMP/a1" 2>/dev/null || true)"; A2="$(cat "$OP_TMP/a2" 2>/dev/null || true)"
+if [[ $RC1 -eq 0 && $RC2 -eq 0 && -z "$OUT1$OUT2" ]] \
+   && [[ "$A1" == '["testkit","--instructor","t","--cohorts","c","--profiles","p","--max-hours","4","--days","1"]' ]] \
+   && [[ "$A2" == "[\"ops\",\"$OP_TMP/pkg\",\"--instructor\",\"t\",\"--cohorts\",\"c\",\"--profiles\",\"p\",\"--max-hours\",\"4\",\"--days\",\"1\"]" ]] \
+   && grep -q 'fixture-token-value' "$OP_TMP/2.json"; then
+  ok "90: token helper keeps the default call and routes --review-ops to the Studio ops issuer"
+else
+  fail "90: token helper routing (rc=$RC1/$RC2 a1=$A1 a2=$A2)"
+fi
+rm -rf "$OP_TMP"
+
+# 91. The ops helpers never print a token: their only outputs are file paths and the one summary line.
+OPS_HELPER="$(cd "$(dirname "$0")/../.." && pwd)/scripts/review-pr-ops.mjs"
+if grep -q 'console.log(summaryLine(result))' "$OPS_HELPER" && ! grep -n 'console.log(.*token' "$OPS_HELPER" | grep -v summaryLine >/dev/null; then
+  ok "91: review-pr-ops.mjs prints only migration paths and the summary line"
+else
+  fail "91: review-pr-ops.mjs may print a token"
+fi
+
+# 92. #5378: an issuer that exits 0 without a token must stop the review in the helper, with an error and
+# without printing what it wrote. Both modes: empty output (the old symlink no-op) and JSON with no token.
+NT_TMP="$(mktemp -d)"
+mkdir -p "$NT_TMP/bin" "$NT_TMP/pkg/test/harness" "$NT_TMP/pkg/scripts"
+cp "$TOKEN_HELPER" "$NT_TMP/bin/review-pr-issue-token.sh"
+printf 'export {};\n' > "$NT_TMP/pkg/test/harness/loader.mjs"
+printf '// exits 0 and prints nothing\n' > "$NT_TMP/bin/review-pr-ops-issuer.mjs"
+printf 'console.log(JSON.stringify({ type: "issuer-token", jti: "fixture-jti-value-000000" }));\n' > "$NT_TMP/pkg/scripts/issue-issuer-token.ts"
+RC1=0; RC2=0
+OUT1="$(HPS_SIGNING_SECRET="$TK_SECRET" bash "$NT_TMP/bin/review-pr-issue-token.sh" "$NT_TMP/pkg" "$NT_TMP/1.json" "$NT_TMP/1.err" --instructor t --cohorts c --profiles p --max-hours 4 --days 1 --review-ops 2>&1)" || RC1=$?
+OUT2="$(HPS_SIGNING_SECRET="$TK_SECRET" bash "$NT_TMP/bin/review-pr-issue-token.sh" "$NT_TMP/pkg" "$NT_TMP/2.json" "$NT_TMP/2.err" --instructor t --cohorts c --profiles p --max-hours 4 --days 1 2>&1)" || RC2=$?
+if [[ $RC1 -eq 1 && $RC2 -eq 1 ]] \
+   && grep -q 'wrote no token JSON' <<<"$OUT1" && grep -q 'wrote no token JSON' <<<"$OUT2" \
+   && ! grep -q 'fixture-jti-value' <<<"$OUT2"; then
+  ok "92: token helper fails when the issuer exits 0 without a token (empty output and tokenless JSON)"
+else
+  fail "92: token helper accepted an issuer run with no token (rc=$RC1/$RC2)"
+fi
+rm -rf "$NT_TMP"
+
+# 93. #5394: the default review profile is a neutral execution template chosen by this checkout's selector, run
+# with the PR worktree's pinned Service package; no customer-profile role is used for the default, and the
+# instructor ID names no person.
+if grep -q 'review_profile() { node --import "$WORKER_DIR/test/harness/loader.mjs" .* "$REPO/scripts/review-pr-profiles.mjs" "$WORKER_DIR"' "$SCRIPT" \
+   && ! grep -qE 'service_profile (kids-lower|kids-cohort|kids-upper|copyclone|search-teaser|pilot-cohort)' "$SCRIPT" \
+   && grep -q -- '--instructor "review-instructor-\$\$"' "$SCRIPT"; then
+  ok "93: default review profile comes from the neutral-template selector; neutral instructor ID"
+else
+  fail "93: default review profile or instructor ID is not the neutral one"
+fi
+
+# 94. #5395: `--profile kids|adult` is a role name. Run the script's own role block with stub lookups: a role gives the
+# profile and (unless --cohort is given) the cohort; any other value is left as a profile ID.
+ROLE_BLOCK="$(awk '/^# --profile kids\|adult \(#5395\)/{f=1} f{print} f&&/^fi$/{exit}' "$SCRIPT")"
+run_role() { bash -c 'set -Eeuo pipefail; node() { printf "kids\nadult\n"; }; review_profile() { echo "$1-$2"; }; WORKER_DIR=w; REPO=r; REVIEW_PROFILE_ARG="$1"; REVIEW_COHORT_ARG="$2"; '"$ROLE_BLOCK"'
+echo "R=$REVIEW_PROFILE_ARG|$REVIEW_COHORT_ARG"' _ "$1" "$2" 2>&1 | grep '^R='; }
+if [[ -n "$ROLE_BLOCK" ]] \
+   && [[ "$(run_role adult '')" == "R=adult-profile|adult-cohort" ]] \
+   && [[ "$(run_role kids '')" == "R=kids-profile|kids-cohort" ]] \
+   && [[ "$(run_role adult c-given)" == "R=adult-profile|c-given" ]] \
+   && [[ "$(run_role some-profile-id '')" == "R=some-profile-id|" ]] \
+   && [[ "$(run_role adul '')" == "R=adul|" ]] \
+   && [[ "$(run_role '' '')" == "R=|" ]]; then
+  ok "94: --profile accepts the review role names kids and adult; other values stay profile IDs"
+else
+  fail "94: --profile role handling (adult='$(run_role adult '')' id='$(run_role some-profile-id '')')"
+fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $WARN warnings"

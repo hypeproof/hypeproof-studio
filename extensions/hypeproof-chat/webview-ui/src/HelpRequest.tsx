@@ -1,7 +1,7 @@
 import { RecipientMemory } from './RecipientMemory';
 import { contentBytes, OUTBOUND_EXCLUDED } from "../../src/outboundConsent";
 import { useEffect, useRef, useState } from "react";
-import { HELP_DURATIONS, REASON_TEXT, type HelpCard, type HelpDraft, type HelpView } from "../../src/classroomHelp";
+import { DECISION_REASON_MAX, DECISIONS, HELP_DURATIONS, REASON_TEXT, type HelpAudit, type HelpCard, type HelpDraft, type HelpView } from "../../src/classroomHelp";
 import { IntentChip } from "./StatusChip";
 import { helpChip } from "./statusChipLogic";
 
@@ -20,8 +20,68 @@ type Post = (msg: any) => void;
 const time = (ms: number | null) => { if (!ms) return ""; try { return new Date(ms).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }); } catch { return ""; } };
 const DURATION_LABEL: Record<number, string> = { 30: "30분", 60: "1시간", 120: "2시간" };
 
-function Card(props: { card: HelpCard; k: string; post: Post; history?: boolean }) {
+const when = (sec: number) => { try { return new Date(sec * 1000).toLocaleString("ko-KR"); } catch { return ""; } };
+// #5294 — the web sharing page's outbound list for a decision: what leaves, in its labels and sizes.
+const DECISION_OUTBOUND_LABEL: Record<string, string> = { expected_revision: "피드백 버전", decision: "내 결정", reason: "이유" };
+
+/**
+ * #5294 — the learner's decision on a person's feedback (#1013 AE-43), moved from the web sharing page. Optional, nothing
+ * pre-selected. "결정 남기기" first shows what leaves and to whom; only "확인하고 보내기" sends it. The typed reason stays here
+ * until the Service shows the decision on the card.
+ */
+function DecisionBox(props: { card: HelpCard; k: string; post: Post }) {
+  const c = props.card, own = c.decision;
+  const [pick, setPick] = useState(""), [reason, setReason] = useState(""), [checking, setChecking] = useState(false), [hint, setHint] = useState("");
+  const name = "hp-help-decision-" + c.id;
+  const body = { expected_revision: c.revision, decision: pick, reason };
+  return (
+    <div className="hp-help-decision" data-help-decision={c.id}>
+      {own && <p className="hp-inbox-body" data-help-decision-own={own.decision}>내 결정: {DECISIONS[own.decision] ?? own.decision} — {own.reason}{own.answers_current_feedback ? "" : " (이전 피드백에 대한 결정)"}</p>}
+      {c.can_decide && !checking && <fieldset className="hp-help-decision-form" data-help-decision-form="">
+        <legend className="hp-inbox-meta">이 피드백에 대한 내 결정 (선택)</legend>
+        {Object.entries(DECISIONS).map(([v, t]) => <label key={v} className="hp-help-consent"><input type="radio" name={name} value={v} data-help-decision-choice={v} checked={pick === v} onChange={() => { setPick(v); setHint(""); }} /> {t}</label>)}
+        <label className="hp-help-label">이유
+          <textarea data-help-decision-reason="" rows={2} maxLength={DECISION_REASON_MAX} value={reason} onChange={(ev) => { setReason(ev.target.value); setHint(""); }} />
+        </label>
+        <p className="hp-inbox-meta">남기지 않아도 됩니다. 남긴 결정은 강사에게 보이고, 공유를 철회하거나 만료되면 함께 지워집니다.</p>
+        <button type="button" className="hp-cta-quiet" data-help-decision-submit="" onClick={() => { if (!pick || !reason.trim()) { setHint("결정과 이유를 함께 적어 주세요."); return; } setChecking(true); }}>결정 남기기</button>
+        {hint && <p className="hp-rail-lesson-note" role="status" data-help-decision-hint="">{hint}</p>}
+      </fieldset>}
+      {c.can_decide && checking && <section className="hp-help-preview" data-help-decision-outbound="" aria-label="보내기 전에 확인해 주세요">
+        <p className="hp-inbox-meta">보내기 전에 확인해 주세요</p>
+        <p className="hp-inbox-meta">받는 사람: 강사 <strong data-help-decision-recipient="">{c.recipient_id}</strong></p>
+        {Object.entries(body).map(([k, v]) => <p key={k} className="hp-inbox-meta" data-help-decision-size={k}>{DECISION_OUTBOUND_LABEL[k]} · {contentBytes(typeof v === "string" ? v : JSON.stringify(v)).toLocaleString("ko-KR")} 바이트</p>)}
+        <RecipientMemory className="hp-inbox-body" />
+        <p className="hp-outbound-excluded" data-help-decision-excluded="">{OUTBOUND_EXCLUDED}</p>
+        <div className="hp-help-actions">
+          <button type="button" className="hp-cta-quiet" data-help-decision-cancel="" onClick={() => setChecking(false)}>취소</button>
+          <button type="button" className="hp-cta-quiet" data-help-decision-send="" onClick={() => { setChecking(false); props.post({ type: "helpDecide", key: props.k, id: c.id, revision: c.revision, decision: pick, reason }); }}>확인하고 보내기</button>
+        </div>
+      </section>}
+    </div>
+  );
+}
+
+/** #5294 — "공유를 철회하고 삭제할까요?" inside the card, not a browser dialog: 취소 is focused first and nothing leaves until 확인. */
+function WithdrawConfirm(props: { onCancel: () => void; onConfirm: () => void }) {
+  const cancel = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => { cancel.current?.focus?.(); }, []);
+  return (
+    <div className="hp-help-preview" role="group" aria-label="공유를 철회하고 삭제할까요?" data-help-withdraw-confirm="">
+      <p className="hp-inbox-meta"><strong>공유를 철회하고 삭제할까요?</strong></p>
+      <p className="hp-inbox-meta">강사 쪽 공유 기록도 삭제되며 되돌릴 수 없습니다.</p>
+      <div className="hp-help-actions">
+        <button type="button" className="hp-cta-quiet" ref={cancel} data-help-withdraw-cancel="" onClick={props.onCancel}>취소</button>
+        <button type="button" className="hp-cta-quiet" data-help-withdraw-ok="" onClick={props.onConfirm}>확인</button>
+      </div>
+    </div>
+  );
+}
+
+function Card(props: { card: HelpCard; k: string; post: Post; history?: boolean; audit?: HelpAudit | null }) {
   const c = props.card;
+  const [confirming, setConfirming] = useState(false), withdrawBtn = useRef<HTMLButtonElement | null>(null);
+  const audit = props.audit?.id === c.id ? props.audit : null;
   return (
     <li className="hp-inbox-card hp-help-card" data-help-share={c.id} data-help-status={c.status} data-help-revision={c.revision}>
       <p className="hp-inbox-meta"><IntentChip chip={helpChip(c.status, c.label)} status={c.status} className="hp-help-status" /> · 보낸 시각 {time(c.created_at * 1000)} · {time(c.expires_at * 1000)}까지 공유</p>
@@ -33,10 +93,14 @@ function Card(props: { card: HelpCard; k: string; post: Post; history?: boolean 
         {c.feedback && <p className="hp-inbox-body" data-help-feedback-text="">{c.feedback}</p>}
         {c.next_action && <><p className="hp-inbox-meta">다음에 해 볼 것</p><p className="hp-inbox-body" data-help-next="">{c.next_action}</p></>}
       </div>}
+      {!props.history && c.decision_offered && (c.decision || c.can_decide) && <DecisionBox card={c} k={props.k} post={props.post} />}
       <div className="hp-help-actions">
         {c.can_confirm && !props.history && <button type="button" className="hp-cta-quiet" data-help-confirm="" onClick={() => props.post({ type: "helpConfirm", key: props.k, id: c.id, revision: c.revision })}>해결됐어요</button>}
-        <button type="button" className="hp-cta-quiet" data-help-withdraw="" onClick={() => props.post({ type: "helpWithdraw", key: props.k, id: c.id })}>공유 철회</button>
+        {!props.history && <button type="button" className="hp-cta-quiet" data-help-audit="" onClick={() => props.post({ type: "helpAudit", key: props.k, id: c.id })}>누가 열람했는지 확인</button>}
+        <button type="button" className="hp-cta-quiet" ref={withdrawBtn} data-help-withdraw="" disabled={confirming} onClick={() => setConfirming(true)}>공유 철회</button>
       </div>
+      {audit && <p className="hp-inbox-body" data-help-audit-result="">{audit.entries.length ? audit.entries.map((a) => a.actor_id + " · " + when(a.at)).join("\n") : "열람 기록이 없습니다."}</p>}
+      {confirming && <WithdrawConfirm onCancel={() => { setConfirming(false); setTimeout(() => withdrawBtn.current?.focus?.(), 0); }} onConfirm={() => { setConfirming(false); props.post({ type: "helpWithdraw", key: props.k, id: c.id }); }} />}
       {c.can_confirm && !props.history && <p className="hp-inbox-meta">아직 안 풀렸다면 누르지 않아도 됩니다. 강사는 내가 확인하기 전까지 해결로 보지 않습니다.</p>}
     </li>
   );
@@ -48,7 +112,7 @@ export function withPrefill(question: string, line: string): string {
   return question.trim() ? `${question.replace(/\s+$/, "")}\n${line}` : line;
 }
 
-export function HelpRequest(props: { view: HelpView | null; post: Post; prefill?: { text: string; nonce: number } | null; onPrefillUsed?: () => void }) {
+export function HelpRequest(props: { view: HelpView | null; post: Post; prefill?: { text: string; nonce: number } | null; onPrefillUsed?: () => void; /** A children's class (the served `minor_cohort`). */ child?: boolean }) {
   const v = props.view, key = v?.draft_key ?? null;
   const [draft, setDraft] = useState<HelpDraft | null>(null), [consent, setConsent] = useState(false), [open, setOpen] = useState(false);
   const drawnFor = useRef<string | null>(null), saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -60,7 +124,7 @@ export function HelpRequest(props: { view: HelpView | null; post: Post; prefill?
   const envSig = v?.envelope ? v.envelope.request_id + ":" + v.envelope.state : "";
   useEffect(() => { setConsent(false); if (v) setDraft(v.draft); }, [envSig]);
   // While open, read again now and then (the instructor's answer arrives without the learner doing anything).
-  useEffect(() => { if (!open) return; props.post({ type: "helpRequest" }); const t = setInterval(() => { if (document.visibilityState !== "hidden") props.post({ type: "helpRequest" }); }, 15000); const stop = () => clearInterval(t); return stop; }, [open]);
+  useEffect(() => { if (!open || props.child) return; props.post({ type: "helpRequest" }); const t = setInterval(() => { if (document.visibilityState !== "hidden") props.post({ type: "helpRequest" }); }, 15000); const stop = () => clearInterval(t); return stop; }, [open, props.child]);
   useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); }, []);
   const edit = (next: HelpDraft) => { setDraft(next); if (!key) return; if (saveTimer.current) clearTimeout(saveTimer.current); saveTimer.current = setTimeout(() => props.post({ type: "helpDraft", key, draft: { question: next.question, turnId: next.turnId, duration: next.duration } }), 400); };
   // CGP-ART-D-008 — "선생님께 알리기" on a blocked link: the host goes into the learner's own draft and the panel opens on it.
@@ -73,6 +137,13 @@ export function HelpRequest(props: { view: HelpView | null; post: Post; prefill?
     props.onPrefillUsed?.(); // consumed once: a remount must not bring a deleted line back
   }, [props.prefill?.nonce, key, !!v?.envelope]);
   if (!v) return null;
+  // Known from the seat's own profile, before any class connection: nothing can be sent here, whatever the host could read.
+  if (props.child) return (
+    <details ref={panel} className="hp-inbox hp-rail-lesson hp-help" data-help-availability="unavailable">
+      <summary>강사에게 도움 요청</summary>
+      <p className="hp-rail-lesson-note" data-help-unavailable="child_class">{REASON_TEXT.child_class}</p>
+    </details>
+  );
   const a = v.availability, answered = v.current.filter((c) => c.status === "answered").length, e = v.envelope, d = draft ?? v.draft;
   const summary = `강사에게 도움 요청${answered ? ` · 강사 답변 ${answered}개 도착` : ""}${e && e.state !== "prepared" ? " · 보냈는지 확인 필요" : ""}`;
   return (
@@ -87,7 +158,7 @@ export function HelpRequest(props: { view: HelpView | null; post: Post; prefill?
           short scroll box (45vh) — below the form it was off screen (Mac H5, 2026-09-22). */}
       {key && v.refresh.state !== "never" && v.current.length > 0 && <>
         <p className="hp-inbox-meta">이번 수업에서 보낸 도움 요청 {v.current.length}개</p>
-        <ul className="hp-inbox-list" data-help-current="">{v.current.map((c) => <Card key={c.id} card={c} k={key} post={props.post} />)}</ul>
+        <ul className="hp-inbox-list" data-help-current="">{v.current.map((c) => <Card key={c.id} card={c} k={key} post={props.post} audit={v.audit} />)}</ul>
       </>}
       {key && v.refresh.state !== "never" && v.current.length === 0 && <p className="hp-inbox-meta" data-help-current="">이번 수업에서 보낸 도움 요청 0개</p>}
 

@@ -219,9 +219,11 @@ function fixtureObjects(seats, { day = DAY, complete = true } = {}) {
   assert.equal(operatorVerdict({}, "short").status, 503, "a weak operator secret is treated as unconfigured");
   assert.equal(operatorVerdict({ secret: OPERATOR_SECRET }, OPERATOR_SECRET).ok, true);
   assert.equal(operatorVerdict({ secret: "wrong-" + "z".repeat(25) }, OPERATOR_SECRET).status, 401);
-  assert.equal(operatorVerdict({ access: "ops@hypeproof.ai" }, undefined).ok, true, "Cloudflare Access is the production path and needs no secret");
-  assert.equal(operatorVerdict({ access: "ops@hypeproof.ai" }, undefined).who, "ops@hypeproof.ai");
-  console.log("✓ logs-read-path: operator gate — Access, then dedicated secret, else 503");
+  // Service testkit 0.1.17 (dist/worker/src/routes/chalk-logs.ts `operatorVerdict`): the dedicated secret is the only
+  // operator credential; an Access identity no longer passes, matching the HTTP check below ("no longer enough").
+  assert.equal(operatorVerdict({ access: "ops@hypeproof.ai" }, undefined).status, 503, "an Access identity without a configured secret fails closed");
+  assert.equal(operatorVerdict({ access: "ops@hypeproof.ai" }, OPERATOR_SECRET).status, 401, "an Access identity alone is not an operator");
+  console.log("✓ logs-read-path: operator gate — dedicated secret only, else 401/503");
 }
 
 // ---------------------------------------------------------------------------
@@ -260,7 +262,6 @@ const bucket = {
 };
 
 const env = {
-  HPS_CHALK_SERVICE_SECRET: "chalk-transport-" + "z".repeat(32),
   HPS_SIGNING_SECRET: SECRET,
   ENVIRONMENT: "production",
   HPS_KV: kv,
@@ -387,11 +388,13 @@ const RETRIEVE = `/admin/cohorts/${COHORT}/logs/KW34-DEMO01-02/${DAY}/sess-kw34-
   // Unconfigured deployment (no Cloudflare Access, no operator secret): fail
   // CLOSED for everyone, and say so distinctly from "denied". The gate runs
   // before any path or R2 work, so an instructor token gets the same 503.
-  for (const headers of [asOperator, asInstructor, {}]) {
+  for (const headers of [asOperator, asInstructor]) {
     const res = await call(RETRIEVE, headers);
     assert.equal(res.status, 503, "no operator credential configured => 503, fail closed");
     assert.equal((await res.json()).error.code, "retrieval_not_configured");
   }
+  // A bare request is refused by Chalk itself, before the Service.
+  assert.equal((await call(RETRIEVE, {})).status, 401);
   console.log("✓ logs-read-path: retrieval fails closed on an unconfigured deployment");
 }
 
@@ -420,9 +423,9 @@ const callOp = (path, headers = {}) =>
   assert.equal((await callOp(RETRIEVE)).status, 401);
   assert.equal((await callOp(RETRIEVE, { "x-hps-operator-secret": "nope-" + "q".repeat(30) })).status, 401);
   console.log("✓ logs-read-path: instructor token lists but CANNOT retrieve");
-  // And a Cloudflare Access identity works with no secret presented.
+  // A Cloudflare Access identity alone is no longer enough.
   const viaAccess = await callOp(RETRIEVE, { "cf-access-authenticated-user-email": "ops@hypeproof.ai" });
-  assert.equal(viaAccess.status, 200);
+  assert.equal(viaAccess.status, 401);
 }
 
 {

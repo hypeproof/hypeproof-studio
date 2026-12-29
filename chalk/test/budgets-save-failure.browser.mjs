@@ -209,7 +209,8 @@ async function test_tc_0180_saved_but_status_reload_fails_says_saved_and_suggest
   let s = await settled(b);
   assert.match(s.status, /저장은 완료/);
   assert.match(s.status, /현황을 불러오지 못했습니다/);
-  assert.match(s.status, /새로고침/);
+  assert.match(s.status, /다시 불러오기/);
+  assert.doesNotMatch(s.status, /새로고침/);
   assert.equal(s.writes.length, 1);
 
   s = await fresh(async (fb) => {
@@ -228,7 +229,8 @@ async function test_tc_0180_saved_but_status_reload_fails_says_saved_and_suggest
   assert.equal(s.editorHidden, true);
   assert.match(s.status, /저장은 완료/);
   assert.match(s.status, /현황을 불러오지 못했습니다/);
-  assert.match(s.status, /새로고침/);
+  assert.match(s.status, /다시 불러오기/);
+  assert.doesNotMatch(s.status, /새로고침/);
   assert.equal(s.writes.length, 1);
   assert.equal(s.reads, 3);
 }

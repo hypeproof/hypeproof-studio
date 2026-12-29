@@ -47,7 +47,8 @@ test('trial entry: real explorer, settings, folder cancellation, disconnect and 
 });
 
 test('folder selection actually opens the selected practice workspace and preserves both folders', async () => {
-  const ctx = await launchApp({ preseedToken: true, stayOnStart: true, simpleFileDialog: true });
+  // Signed out: a connected seat opens the chat directly, without the start page this test uses.
+  const ctx = await launchApp({ preseedToken: false, stayOnStart: true, simpleFileDialog: true });
   const out = process.env.HPS_NATIVE_EVIDENCE_DIR!;
   try {
     const second = join(ctx.userDataDir, 'second-workspace');
@@ -59,7 +60,7 @@ test('folder selection actually opens the selected practice workspace and preser
     const picker = ctx.win.locator('.quick-input-widget');
     await picker.locator('input.input').fill(second + '/');
     await picker.getByRole('button', { name: '작업 폴더 열기', exact: true }).click();
-    await expect.poll(async () => ctx.win.title()).toContain('second-workspace');
+    await expect.poll(async () => ctx.win.title()).toMatch(/^second-workspace /);
     const reopened = await startFrame(ctx.win);
     await expect(reopened.locator('.studio-bottom')).toContainText('second-workspace');
     expect(readFileSync(join(ctx.wsDir, 'original.txt'), 'utf8')).toBe('synthetic original');

@@ -48,6 +48,14 @@ final class AccountQuestionTests: XCTestCase {
     func test_tc_0026_card_is_available_one_millisecond_before_expiry() throws {
         XCTAssertTrue(try decodedCard(expiresAt: 1_000_000).available(now: 999.999))
     }
+    func testStarterChoicesStepAsideOnlyForACardThatCanStillBeAnswered() throws {
+        let card = try decodedCard(expiresAt: 1_000_000)
+        XCTAssertFalse(AccountQuestion.startersFollowConversation(card: card, requestStatus: nil, now: 999), "a card waits")
+        XCTAssertTrue(AccountQuestion.startersFollowConversation(card: card, requestStatus: nil, now: 1000), "the card has expired")
+        XCTAssertTrue(AccountQuestion.startersFollowConversation(card: nil, requestStatus: "completed", now: 999))
+        XCTAssertFalse(AccountQuestion.startersFollowConversation(card: nil, requestStatus: "failed", now: 999), "a send needs attention")
+    }
+
     func test_tc_0027_card_without_expiry_is_always_available() throws {
         XCTAssertTrue(try decodedCard(expiresAt: NSNull()).available(now: 9_999_999_999))
     }

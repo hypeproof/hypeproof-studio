@@ -85,6 +85,8 @@ assert.match(authoring, /도움 방식은 AI가 돕는 방법이며 도구 권�
 // #751 G2 — candidate → rehearsal → confirmation. Freezing is not confirmation and issuing a code is not readiness.
 assert.match(authoring, /<button id="freeze" disabled>저장한 초안을 리허설 후보로 고정<\/button>/);
 assert.doesNotMatch(authoring, /강의가 확정되었습니다/, 'freezing no longer claims the course is confirmed');
+// A children's template signs a rehearsal code only for the author's own ID (Service rehearsal_own_id_only), so the hint names both cases.
+assert.match(authoring, /리허설 전용 ID를 쓰세요\. 단, 14세 미만 어린이가 들어오는 수업 틀에서 바로 리허설할 때는 본인의 강사 ID를 쓰세요\./, 'the rehearsal ID hint fits children\'s templates and all others');
 assert.match(authoring, /\$\('confirm-go'\)\.disabled=busy\|\|readiness\?\.state!=='passed'/, 'confirmation is offered only on a passed rehearsal');
 assert.match(authoring, /리허설 중 — 코드를 발급했고 Studio의 결과를 기다립니다 \(준비 완료 아님\)/);
 assert.doesNotMatch(authoring, /readiness-detail'\)\.innerHTML|impact-view'\)\.innerHTML/, 'server text is never rendered as HTML');

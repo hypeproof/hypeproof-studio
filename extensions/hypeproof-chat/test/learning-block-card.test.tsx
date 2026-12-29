@@ -62,7 +62,13 @@ async function harness(config: ChatConfig, messages: ChatMessage[] = []) {
   const shown = () => blocks().map((b) => [b.getAttribute("data-hps-material"), b.getAttribute("data-hps-material-step"), b.getAttribute("data-hps-material-version")]);
   /** Presses the mission header's real button for a step (region A's quiet step buttons). */
   const pick = async (id: string) => {
-    const b = host.findAll((e) => e.localName === "button" && e.getAttribute("data-step-id") === id)[0];
+    const find = () => host.findAll((e) => e.localName === "button" && e.getAttribute("data-step-id") === id)[0];
+    // Three names are drawn, and they move on when the learner's message goes out (SX-02), so one goes out first.
+    if (!find()) {
+      props.messages = [...(props.messages as ChatMessage[]), { id: `sent-before-${id}`, role: "user", content: "다음 단계로 갈게요", createdAt: 1 }];
+      await act(async () => { root.render(<ChatPanel {...(props as React.ComponentProps<typeof ChatPanel>)} />); });
+    }
+    const b = find();
     ok(b, `no step button for ${id}`);
     await act(async () => { click(b as unknown as Parameters<typeof click>[0]); });
   };

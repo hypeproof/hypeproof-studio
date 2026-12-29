@@ -46,6 +46,7 @@ import { denialNotice, denialNoticeLabel, denialToolLine, FILE_TOOL_NAMES, macPr
 import { openMacPrivacySettings } from "./macPrivacySettings";
 import { activityFailure, type FailureEvidence } from "./activityAvailability.ts";
 import { isRetryableStreamError } from "./streamErrorRetry.ts";
+import { isProviderRateLimit, TURN_DELAY_END_TEXT, TurnDelayError } from "./turnDelay.ts";
 import { activityLocalFile } from "./activityLocalFiles.ts";
 import { confirmOutbound, setOutboundPresenter } from "./outboundConsentHost";
 import { AI_CONSENT_REFUSED, aiConsentRequired, assertAiConsent, ensureAiConsent } from "./aiConsent";
@@ -141,6 +142,7 @@ import { runImageEdit, selectedImageEditContext } from "./imageEditCommands";
 import * as fs from "fs";
 import { TaskActivityTurns, type TaskActivityEvent } from "./taskActivityHost";
 import {createHash} from 'node:crypto';
+import { HelpLightSeat } from "./helpLight";
 import { TaskWorkspaceStore, TaskWorkspaceStoreError } from './taskWorkspaceStore';
 import { TEMPORARY_TASK_NO_IMAGES, TEMPORARY_TASK_NO_WRITE, TEMPORARY_TASK_UNAVAILABLE, temporaryTaskProfile } from './temporaryTask';
 import { CLEAR_CHAT_QUESTION, clearChatDetail } from "./clearChatWords";
@@ -923,19 +925,19 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if(!accounts||this.hasActiveStream()||msg.images?.length||msg.attachments?.length||msg.imports?.length||msg.editOf){
       await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:'이 질문 대화는 글과 음성으로 이어가요. 파일을 만들거나 수정하려면 새 작업에서 시작해 주세요.'});return true;
     }
-    if(b.pending&&b.pending.text!==msg.text){
-      await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:'이전 전송 결과를 확인 중이에요. 같은 내용을 다시 보내면 중복 답변 없이 확인할 수 있어요.'});return true;
-    }
+    // A different text while an uncertain send is held goes out on its own request; the held send stays
+    // in the outbox so 다시 보내기 still sends it. The same words resume the held send under its own id.
+    const separate=!!b.pending&&b.pending.text!==msg.text;
     const store=this.currentTaskStore();
     const stillHere=()=>{const active=this.reflectionBinding();return this.reflectionAccounts===accounts&&this.currentTaskStore()===store&&active?.session===b.session&&active.activity===b.activity&&active.workspace===b.workspace&&active.task===b.task;};
     const refresh=this.reflectionRefresh;
-    let pending=b.pending??{id:msg.userMessageId??randomId(),text:msg.text,revision:b.revision,...(refresh?{awaitingRefresh:true}:{})};
+    let pending=(separate?undefined:b.pending)??{id:msg.userMessageId??randomId(),text:msg.text,revision:b.revision,...(refresh?{awaitingRefresh:true}:{})};
     const id=pending.id,streamId=randomId(),controller=new AbortController();
     let streamStarted=false,terminal=false;
     // Hold task navigation before the first asynchronous outbox write.
     this.activeStreams.set(streamId,controller);this.reflectionStreams.set(streamId,{binding:b,id});
     try {
-      await this.saveReflectionBinding({...b,pending},held=>{
+      if(!separate)await this.saveReflectionBinding({...b,pending},held=>{
         if(held.session!==b.session)throw Error('계정이나 열린 대화가 바뀌었어요.');
         return {...held,pending};
       });
@@ -948,7 +950,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         const current=this.reflectionBinding()!;
         if(!current.pending&&store?.getHistory(b.task).some(m=>m.id===id))return true;
         pending={id:pending.id,text:pending.text,revision:current.revision};
-        await this.saveReflectionBinding({...current,pending});
+        if(!separate)await this.saveReflectionBinding({...current,pending});
       }
       if(controller.signal.aborted||!stillHere()||await accounts.conversationSession()!==b.session||!stillHere())return true;
       await this.post({type:'streamStart',streamId,messageId:id+'-answer',userMessageId:id});streamStarted=true;
@@ -956,20 +958,26 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if(!controller.signal.aborted&&stillHere()){await this.post({type:'streamEnd',streamId});terminal=true;}
       await this.applyReflectionSnapshot(b,value);
       if(value.state.turn?.status==='failed')void vscode.window.showWarningMessage('보낸 이야기는 저장됐지만 답변을 받지 못했어요. 자동으로 다시 요청하지 않았어요.');
+      // This request went out beside a held, still unconfirmed send: that send keeps its banner and 다시 보내기.
+      if(separate&&stillHere()&&this.reflectionBinding()?.pending)await this.post({type:'streamError',streamId:'connection',error:'이전에 보낸 글의 전송 결과를 아직 확인하지 못했어요. 다시 보내기로 확인해 주세요.'});
     } catch(error) {
       if(!controller.signal.aborted&&stillHere()&&await accounts.conversationSession()===b.session&&stillHere()){
         const failedTurn=!terminal;
         if(terminal)void vscode.window.showWarningMessage('답변은 계정에 저장됐지만 이 기기에 기록하지 못했어요. 입력은 보관하고 대화를 다시 확인할게요.');
-        if(['reflection_changed','reflection_busy','invalid_reflection_turn'].includes((error as {code?:string})?.code??''))await this.saveReflectionBinding(b,current=>
+        const known=['reflection_changed','reflection_busy','invalid_reflection_turn'].includes((error as {code?:string})?.code??'');
+        if(known)await this.saveReflectionBinding(b,current=>
           current.session===b.session&&current.pending?.id===id?{...current,pending:undefined}:current);
         if(streamStarted)try { await this.applyReflectionSnapshot(b,readReflection(await accounts.reflectionRequest(b.session))); } catch { /* Preserve pending input and local history. */ }
         if(failedTurn){
           // #5030 — a failed turn ends in the error banner, whose 다시 보내기 sends this same text again
           // (retryMessage resend). The unsent line stays on screen after the refreshed history, so nothing is
-          // refused and nothing is put back into the input; the banner is posted last so the history does not clear it.
+          // refused; the banner is posted last so the history does not clear it.
           const history=store?.getHistory(b.task)??[];
           if(stillHere()&&!history.some(m=>m.id===id))await this.post({type:'history',messages:[...history,{id,role:'user',content:msg.text,createdAt:Date.now()}]});
+          // The unsent words go back to the input (and so to the saved draft) once nothing holds them any more;
+          // a request for another question is never the person's words. No history is posted after the banner.
           if(stillHere()){await this.post({type:'streamError',streamId,error:reflectionFailure(error)});terminal=true;}
+          if(stillHere()&&(known||separate)&&msg.text!==DIFFERENT_QUESTION_REQUEST)await this.post({type:'draftRestore',text:msg.text});
         } else if(stillHere()&&!store?.getHistory(b.task).some(m=>m.id===id))await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:reflectionFailure(error)});
       }
     } finally {this.activeStreams.delete(streamId);this.reflectionStreams.delete(streamId);if(streamStarted&&!terminal&&!controller.signal.aborted)await this.post({type:'streamStopped',streamId});}
@@ -5787,6 +5795,27 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   // #117 — the silent renewal for an issuer the app stored from the account. True when a new issuer was stored;
   // the fallback (onIssuerAutoRejected) runs only when it is false.
   issuerRenewal?: () => Promise<boolean>;
+  /** The help light of a children's class (helpLight.ts). The Service decides who may use it; an adult seat never asks. */
+  private readonly helpLight = new HelpLightSeat({
+    call: (method, body) => this.callHelpLight(method, body),
+    post: (view) => void this.post({ type: "helpLight", view }),
+    newId: () => crypto.randomUUID(),
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  });
+  private async callHelpLight(method: "GET" | "POST", body?: { on: boolean; id?: string }): Promise<{ status: number; body: unknown }> {
+    const token = await this.context.secrets.get(TOKEN_KEY);
+    if (!token) return { status: 0, body: null };
+    const base = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1").replace(/\/$/, "");
+    const res = await fetch(`${base}/trace/help`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  }
   postHelp(help: import("./classroomHelp").HelpView): void {
     // #1298 — instructor has no student help-request surface; suppress even if ClassroomHelpHost pushes.
     if (this._instructorMode.isInstructor) return;
@@ -6552,6 +6581,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.lastProfileFailure = null;
       // No seat yet (open entry before a grant): funnel events wait in memory.
       this.funnel.setTarget(undefined);
+      this.helpLight?.setSeat(null);
       return null;
     }
 
@@ -6598,6 +6628,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // studio-funnel-events — a trial grant never posts to the session-only /v1/trace/event,
         // whatever the funnel probe says; everything else keeps its liveness exactly as before.
         if(p?.access_identity?.kind!=='account' && usesTraceRoute(decodeTokenPayloadUnverified(token)))this.startLiveness();else this.stopLiveness();
+        // A failed profile read keeps the seat: a light that is on must not vanish with a short loss of the network.
+        if (p) this.helpLight?.setSeat(p.minor_cohort === true && !this._instructorMode.isInstructor && usesTraceRoute(decodeTokenPayloadUnverified(token))
+          ? createHash('sha256').update(token).digest('hex') : null);
         void this.refreshFunnelTarget(p, token, proxyUrl);
         await this.migrateLegacyStateForActiveCohort();
         // Apply tone-appropriate labels to the preview panel (#159).
@@ -6739,7 +6772,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         this.heartbeat = null;
       },
     });
-    this.context.subscriptions.push({ dispose: () => this.stopLiveness() });
+    this.context.subscriptions.push({ dispose: () => { this.stopLiveness(); this.helpLight?.dispose(); } });
   }
 
   /** studio-funnel-events — one App funnel event; validated, whitelisted and fire-and-forget. */
@@ -9943,6 +9976,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "inboxLink": await this.handleInboxLink(msg); return;
       case "inboxAnswer": await this.inboxSource?.inboxAnswer?.(msg.objectId, msg.revision, msg.generation, msg.answer); return;
       case "helpRequest": await this.helpSource?.refresh(); return;
+      case "helpLightRequest": this.helpLight?.draw(); return;
+      case "helpLightPress": await this.helpLight?.press(); return;
+      case "helpLightClear": await this.helpLight?.clear(); return;
       case "artifactApprove": await this.approveArtifactInteractively(); return;
       case "helpDraft": await this.helpSource?.draft(msg.key, msg.draft); return;
       case "helpPreview": await this.helpSource?.preview(msg.key, msg.draft); return;
@@ -9952,6 +9988,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "helpDiscard": await this.helpSource?.discard(msg.key, msg.requestId); return;
       case "helpConfirm": await this.helpSource?.confirm(msg.key, msg.id, msg.revision); return;
       case "helpWithdraw": await this.helpSource?.withdraw(msg.key, msg.id); return;
+      case "helpDecide": await this.helpSource?.decide(msg.key, msg.id, { revision: msg.revision, decision: msg.decision, reason: msg.reason }); return;
+      case "helpAudit": await this.helpSource?.readAudit(msg.key, msg.id); return;
       case "browserApprovalAnswer": this.browserApprovalRequest.respond(msg.id,msg.choice); return;
       case "linkConfirmAnswer": this.linkConfirmRequest.respond(msg.id, msg.choice); return;
       case "commandApprovalAnswer": this.commandApprovalRequest.respond(msg.id,msg.choice); return;
@@ -10183,7 +10221,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // 다시 보내기 (resend) sends the failed text again; the person's last text is never put back into the input.
         // A send still held as pending (an uncertain earlier POST) goes out again as itself: same id, no duplicate, no refusal.
         {const held=this.reflectionBinding();if(held){
-          const text=held.pending?.text??(msg.resend&&msg.prompt.trim()?msg.prompt:DIFFERENT_QUESTION_REQUEST);
+          // 다시 받기 never sends the held human text: the screen draws the request for another question.
+          const text=msg.resend?(held.pending?.text??(msg.prompt.trim()?msg.prompt:DIFFERENT_QUESTION_REQUEST)):DIFFERENT_QUESTION_REQUEST;
           await this.sendPersonalReflection({type:'sendMessage',text,history:[],userMessageId:msg.userMessageId});return;
         }}
         // #358 — carry the failed turn's image(s) through the retry so the
@@ -11754,6 +11793,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           // not guess the port" on our behalf.
           previewUrl: this.liveServer.currentUrl(),
           onDelta,
+          // A long message goes out in parts; tell the student what was split.
+          // It is a line beside the answer: not in assistantText, the saved turn or the next request's history.
+          onNotice: (notice) => {
+            if (ctrl.signal.aborted || runtimeSettled) return;
+            void this.post({ type: "toolLog", streamId, id: randomId(), icon: "📏", label: notice, state: "done" });
+          },
           onRefusal,
           onCitations,
           onAssetScore,
@@ -11959,6 +12004,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
             }),
             // REQ-STUDIO-TRIAL-BUSY — a native-trial seat's busy notice joins this turn's timeline
             // as the same ⏳ line an orchestrator notice draws (orchestratorToolEntry).
+            // #5316 — the line above the message box while the Service refuses; nothing after a stop.
+            onDelay: (state) => { if (!ctrl.signal.aborted) void this.post({ type: "turnDelay", streamId, state }); },
+            allowanceRequired: this.accessState?.view?.required === true,
             onNotice: (text) => this.postToolLog(streamId, { id: `notice:${randomId()}`, icon: "⏳", label: text, state: "done", at: Date.now() }),
           });
           // #751 U4 — the SDK closed the stream normally but its result said the turn failed (the learner already read the
@@ -12615,15 +12663,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         activityUnavailable: { cause: freeOver === "daily_cap" ? "exhausted" : freeOver, audience, ...(freeOver === "daily_cap" || freeRefillPending(statusProfile?.trial?.refills_at) ? { reopens: "midnight" as const } : {}) }, requestId, retry: false });
       return;
     }
-    const unavailable = err instanceof SdkGatewayAuthError && current?.profile?.pass ? null : activityFailure(evidence, audience);
+    // #5316 — "not now": the 90 s end, or in a class the AI provider's own rate limit over the proxy path. Neither is a limit of the seat.
+    const notNow = err instanceof TurnDelayError || (statusProfile?.activity_kind === "classroom" && isProviderRateLimit(evidence));
+    const unavailable = err instanceof SdkGatewayAuthError && current?.profile?.pass ? null : notNow ? { cause: "outage" as const, audience } : activityFailure(evidence, audience);
     // UX W4 — an overloaded (529), timed-out or stalled turn may be sent again; account and pass errors may not.
-    const retryable = !(err instanceof ProxyAuthError) && isRetryableStreamError(err, evidence, unavailable);
-    if (unavailable && (err instanceof ProxyAuthError || err instanceof ProxyTransportError || evidence.code || evidence.type || (evidence.status !== 403 && evidence.status !== 429))) {
+    const retryable = notNow || (!(err instanceof ProxyAuthError) && isRetryableStreamError(err, evidence, unavailable));
+    const named = retryable && err instanceof ProxyTransportError && err.retryAfterSeconds !== undefined ? { retryAfterSeconds: err.retryAfterSeconds } : {};
+    if (unavailable && (notNow || err instanceof ProxyAuthError || err instanceof ProxyTransportError || evidence.code || evidence.type || (evidence.status !== 403 && evidence.status !== 429))) {
       const requestId = err instanceof ProxyAuthError || err instanceof ProxyTransportError ? err.requestId : undefined;
       if (requestId) this.lastRequestId = requestId;
       // An invited seat's spent allowance (the Service's structured 429) also ends in the keep-and-reopen card.
       const allowanceCard = unavailable.cause === 'exhausted' ? allowanceEndCardView({ profile: statusProfile, err }) : null;
-      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: retryable, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
+      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : notNow ? TURN_DELAY_END_TEXT : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: retryable, ...named, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
       return;
     }
     // TUX-COND-07 — the end-of-trial card was a pass offer. No pass is sold and the app has no purchase
@@ -13442,6 +13493,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * It uses the same decision as postConfig and posts nothing to the webview.
    */
   async refreshAfterReturn(): Promise<void> {
+    await this.decideInstructorSeatWithoutView();
+  }
+
+  /**
+   * The instructor decision once, with no chat view (#4548 return, chalk#193 start with a stored issuer). The Chalk
+   * contract activates only when the decision is the instructor seat. It posts nothing to the webview.
+   */
+  async decideInstructorSeatWithoutView(): Promise<void> {
     const seatGen = this.instructorSeatGen = (this.instructorSeatGen ?? 0) + 1;
     const token = await this.context.secrets.get(TOKEN_KEY);
     const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");

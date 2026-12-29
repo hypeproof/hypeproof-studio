@@ -15,11 +15,14 @@ import {
   TOKEN_MISSING_FRIENDLY,
   type ProfileFailure,
   type ProxyStreamUsage,
+  namedRetrySeconds,
 } from "./proxyClientHelpers.ts";
+import { TURN_DELAY_STATUSES } from "./turnDelay.ts";
 import { ORCHESTRATOR_FORMAT } from "./sdkCoachHelpers.ts";
 import { applyChildPosture } from "./childProfile.ts";
 import { applyDistributionPosture } from "./distribution.ts";
 import { assertAiConsent } from "./aiConsent.ts";
+import { carryLines, partPrefix, planChatSend } from "./chatRequestSize.ts";
 import { SdkRequiredError, trialRequiresSdkMessage } from "./sdkRequiredHelpers.ts";
 import { parseModerationBlock, ModerationBlockError } from "./safetyNotice.ts";
 import { transportFailureText, type SeatAudience } from "./seatVocabulary.ts";
@@ -80,6 +83,8 @@ export class ProxyAuthError extends Error {
 export class ProxyTransportError extends Error {
   evidence?: FailureEvidence;
   requestId?: string;
+  /** The Service's own Retry-After on a 502, 503, 504 or 529, in seconds. */
+  retryAfterSeconds?: number;
   constructor(message: string, requestId?: string, evidence?: FailureEvidence) {
     // Keep cause evidence separate from friendly copy.
     super(message);
@@ -152,6 +157,8 @@ export interface ProxyChatResult {
 }
 
 interface ProxyChatArgs {
+  /** Fires once, before sending, when a long message is split into parts or trimmed. */
+  onNotice?: (notice: string) => void;
   effort?: import('./protocol').CourseEffort;
   turnId?: string;
   fundingSource?: string;
@@ -215,6 +222,63 @@ interface ProxyChatArgs {
 // Streaming OpenAI-compatible chat completion call against the HypeProof Proxy.
 // Expects SSE-style `data: {json}\n\n` chunks.
 export async function proxyChat(args: ProxyChatArgs): Promise<ProxyChatResult> {
+  if (args.toolTurns?.length) return proxyChatOnce(args);
+  // The proxy's 413 is a limit on the whole request body, so the plan sizes every
+  // request it will send (earlier conversation and context included; images not).
+  const lines = args.history.filter((m) => m.role === "user" || m.role === "assistant");
+  const plan = planChatSend({
+    model: args.model,
+    history: lines.map((m) => ({ role: m.role, content: m.content })),
+    contextText: args.contextText,
+    userText: args.userText,
+  });
+  if (!plan.notice) return proxyChatOnce(args);
+  // The student is told first what was split or left out.
+  args.onNotice?.(plan.notice);
+  const kept = lines.slice(plan.droppedLines);
+  const count = plan.parts.length;
+  if (count === 1) return proxyChatOnce({ ...args, history: kept, contextText: plan.contextText });
+  // A long message goes out in parts (never cut inside a character). A part request
+  // never re-sends the earlier parts, only the coach's short summary of each, so no
+  // part request is bigger than the plan checked. The earlier replies are not shown;
+  // only the last part's answer is. Stopping (abort) ends the loop: no part is sent after it.
+  const summaries: string[] = [];
+  const now = Date.now();
+  for (let i = 0; i < count; i++) {
+    if (args.signal.aborted) throw new DOMException("aborted", "AbortError");
+    const carried = carryLines(i, count, summaries).map((m, k) => ({ id: `split-${i}-${k}`, role: m.role as "user" | "assistant", content: m.content, createdAt: now }));
+    const isLast = i === count - 1;
+    const partArgs: ProxyChatArgs = {
+      ...args,
+      history: [...kept, ...carried],
+      userText: partPrefix(i, count) + plan.parts[i],
+      contextText: isLast ? plan.contextText : undefined,
+      ...(isLast ? {} : {
+        images: undefined,
+        onDelta: () => {},
+        onRefusal: undefined,
+        onCitations: undefined,
+        onAssetScore: undefined,
+        onToolUse: undefined,
+      }),
+    };
+    try {
+      const result = await proxyChatOnce(partArgs);
+      if (isLast) return result;
+      summaries.push(result.text);
+    } catch (err) {
+      // One clear error: which part stopped the send, then the usual reason.
+      if (args.signal.aborted || (err as { name?: string })?.name === "AbortError") throw err;
+      const lead = `긴 글을 ${count}개 조각으로 나누어 보내다가 ${i + 1}번째 조각에서 멈췄어요.`;
+      if (err instanceof ProxyTransportError) throw new ProxyTransportError(`${lead} ${err.message}`, err.requestId, err.evidence);
+      if (err instanceof TypeError) throw new ProxyTransportError(`${lead} ${transportFailureText(args.audience ?? "classroom")}`);
+      throw err;
+    }
+  }
+  throw new Error("unreachable");
+}
+
+async function proxyChatOnce(args: ProxyChatArgs): Promise<ProxyChatResult> {
   assertAiConsent();
   const {
     proxyUrl,
@@ -293,11 +357,13 @@ export async function proxyChat(args: ProxyChatArgs): Promise<ProxyChatResult> {
     // the generic card (413: oversized image, 429: request limit). Fall back to the
     // generic copy otherwise. Never dump raw JSON at a 9-10 year old; the
     // request_id is appended so the operator can DM a single string.
-    throw new ProxyTransportError(
+    const transport = new ProxyTransportError(
       friendlyTransportMessage(res.status, res.headers.get("retry-after"), Date.now(), !!images?.length || !!toolTurns?.length) ?? transportFailureText(args.audience ?? "classroom"),
       rid,
       evidence,
     );
+    if (TURN_DELAY_STATUSES.has(res.status)) transport.retryAfterSeconds = namedRetrySeconds(res.headers.get("retry-after"), Date.now());
+    throw transport;
   }
 
   const reader = res.body.getReader();

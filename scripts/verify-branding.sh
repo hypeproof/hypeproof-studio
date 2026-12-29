@@ -274,14 +274,14 @@ fi
 # 10. Icon is HPS (Mac .icns)
 ICNS="$APP/Contents/Resources/Code.icns"
 [[ -f "$ICNS" ]] || ICNS=$(find "$APP/Contents/Resources" -name "*.icns" -maxdepth 1 | head -1)
+SCRIPTS="$(dirname "${BASH_SOURCE[0]}")"
 if [[ -f "$ICNS" ]]; then
-  ICNS_SIZE=$(stat -f %z "$ICNS")
-  # HPS .icns is ~351KB; VSCodium's is ~640KB. Rough check.
-  if [[ "$ICNS_SIZE" -lt 500000 && "$ICNS_SIZE" -gt 50000 ]]; then
-    ok "App icon looks like HPS (size $ICNS_SIZE bytes)"
-  else
-    warn "App icon size $ICNS_SIZE bytes — may be VSCodium fallback. Inspect manually."
-  fi
+  if cmp -s "$ICNS" "$SCRIPTS/../assets/brand/hp-studio-app.icns"; then ok "App icon is assets/brand/hp-studio-app.icns"
+  else bad "App icon is not assets/brand/hp-studio-app.icns"; fi
+  if ICON_STATE=$(python3 "$SCRIPTS/check-icns.py" "$ICNS"); then ok "App icon: $ICON_STATE"
+  else bad "App icon cannot be shown by macOS: $ICON_STATE"; fi
+else
+  bad "App icon (.icns) missing"
 fi
 
 # 11. Webview inline-script CSP hash (#898). `pre/index.html` carries the SHA-256

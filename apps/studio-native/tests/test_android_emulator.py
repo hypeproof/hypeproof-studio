@@ -368,6 +368,18 @@ class AndroidEmulatorBootstrap(unittest.TestCase):
     def test_test_timeout_reaps_owned_process(self):
         code, receipt, _ = self.finish(self.start("test_timeout", test=.2))
         self.assertEqual(code, 124); self.assertEqual(receipt["reason"], "native_verification_timeout")
+        self.assertGreaterEqual(receipt["verification_seconds"], .2)
+        self.assertIn("::warning title=android suite time::", self.stdout)
+
+    def test_a_suite_close_to_its_limit_warns_and_still_passes(self):
+        code, receipt, _ = self.finish(self.start("ready", injection="m.SUITE_WARNING = 0"))
+        self.assertEqual((code, receipt["state"]), (0, "passed"))
+        self.assertEqual(self.stdout.count("::warning title=android suite time::"), 1)
+
+    def test_a_suite_far_from_its_limit_does_not_warn(self):
+        code, receipt, _ = self.finish(self.start("ready", test=60))
+        self.assertEqual(code, 0); self.assertLess(receipt["verification_seconds"], 45)
+        self.assertNotIn("android suite time", self.stdout)
 
     def test_term_preserves_failure_and_does_not_kill_peer(self):
         peer = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])

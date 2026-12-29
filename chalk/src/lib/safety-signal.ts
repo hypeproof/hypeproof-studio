@@ -44,6 +44,12 @@ export const safetySignalScript = `const safetySignal = (function safetySignalUI
     el.append(icon, document.createTextNode(" " + LABEL));
     return el;
   }
+  // HH:MM:SS in the viewer's time zone, independent of the runtime locale (#5401): toLocaleTimeString([]) read
+  // "14시 0분 0초" under ko_KR and "14:00:00" under en_US.
+  function clock(ms) {
+    const d = new Date(ms), two = (n) => String(n).padStart(2, "0");
+    return two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds());
+  }
   function render(region, listEl, opts) {
     const shown = list();
     listEl.replaceChildren();
@@ -53,7 +59,7 @@ export const safetySignalScript = `const safetySignal = (function safetySignalUI
       li.setAttribute("data-seat", it.seat_id);
       const what = document.createElement("span");
       what.className = "safety-what";
-      what.textContent = it.seat_id + (it.student_id ? " · " + it.student_id : "") + " — " + CATEGORY[it.category] + " · " + new Date(it.at).toLocaleTimeString([], { hour12: false });
+      what.textContent = it.seat_id + (it.student_id ? " · " + it.student_id : "") + " — " + CATEGORY[it.category] + " · " + clock(it.at);
       li.append(flag(), what);
       if (opts && opts.hasSeat && opts.hasSeat(it.seat_id) && opts.openSeat) {
         const open = document.createElement("button");

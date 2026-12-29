@@ -29,6 +29,7 @@ const panel = readFileSync(new URL("../webview-ui/src/ChatPanel.tsx", import.met
 assert.match(panel, /const classroomPanels = classroomPanelsShown\(config\?\.profile, personalWorkspace\);/);
 // The panel may sit in its own error boundary (CGP-SHELL-R-013); the gate stays in front of it.
 assert.match(panel, /\{classroomPanels\.help && (?:<PanelBoundary panel="help-request">)?<HelpRequest /, "help panel gated on its switch");
+assert.match(panel, /<HelpRequest [^>]*child=\{config\?\.profile\?\.minor_cohort === true\}/, "a children's class is told to raise a hand (native help, 2026-12-29)");
 assert.match(panel, /\{help && classroomPanels\.approval && <details [^>]*data-artifact-approval=""/, "approval panel gated on its switch");
 console.log("✓ ChatPanel gates both renders on the Service's answer");
 

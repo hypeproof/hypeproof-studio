@@ -54,7 +54,7 @@ import { noteAppProblem } from "./problemReportHost";
 import { PerfTraceController } from "./perfTraceHost";
 import { runMintStudentToken, ISSUER_TOKEN_KEY } from "./mintStudentToken";
 import { OPEN_DONE_SENTENCE, clearAccountIssuerRecord, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
-import { readSeatChoice, writeSeatChoice, reconcileSeatAccount, returnToLearnerSteps, seatAccountStatus, seatOpenLogLine, seatReturnLogLine, type InstructorOpenVerdict, type ReturnToLearnerResult, type SeatAccountStatus } from "./instructorSeatChoice";
+import { readSeatChoice, writeSeatChoice, reconcileSeatAccount, showAccountOffNotice, returnToLearnerSteps, seatAccountStatus, seatOpenLogLine, seatReturnLogLine, type InstructorOpenVerdict, type ReturnToLearnerResult, type SeatAccountStatus } from "./instructorSeatChoice";
 import {
   RESUME_CONTINUE, RESUME_QUESTION, RESUME_RETURN, RETURN_FAILED,
   enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, returnHeld, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
@@ -63,7 +63,7 @@ import {
 } from "./rehearsalSeat";
 import { getRehearsalSeatHost, setRehearsalSeatHost } from "./rehearsalSeatHost";
 import { looksLikeIssuerTokenUnverified, testStateCandidates } from "./chatPanelHelpers";
-import { localRuntimeConfig } from "./localRuntime";
+import { devIssuerSeedAllowed } from "./devIssuerSeed";
 import {
   scheduleUpdateChecks,
   checkForUpdates,
@@ -554,7 +554,14 @@ export async function activate(context: vscode.ExtensionContext) {
   };
   const openInstructorMode = async (): Promise<void> => {
     const deps = instructorIssuerDeps();
-    if (!deps) { void vscode.window.showWarningMessage("계정 로그인이 꺼져 있어요."); return; }
+    // chalk#193 — not a dead end: the notice offers the token entry this build still has.
+    if (!deps) {
+      void showAccountOffNotice({
+        warn: (message, action) => vscode.window.showWarningMessage(message, action),
+        run: (command) => vscode.commands.executeCommand(command),
+      });
+      return;
+    }
     const accountId = accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined;
     const previousChoice = readSeatChoice(context.globalState, accountId);
     const outcome = await requestInstructorIssuer(deps);
@@ -1218,6 +1225,8 @@ export async function activate(context: vscode.ExtensionContext) {
     showStart: options => startPage.show(options),
     ensureProfile: () => provider.ensureProfile(true),
     openChat: () => startPage.openChat(),
+    // chalk#193 — a stored issuer skips the start page; decide the seat now so an instructor sees the Chalk panel.
+    decideInstructorSeat: () => provider.decideInstructorSeatWithoutView(),
   }).then(async () => {
     const intent = reflectionResume; reflectionResume = undefined;
     if (intent) await startPage.resumePersonalReflection(intent);
@@ -1591,16 +1600,11 @@ async function applyTestBackdoors(
   if (issuerToken && issuerToken.length > 0) {
     await context.secrets.store(ISSUER_TOKEN_KEY, issuerToken);
   }
-  // Dev-only issuer token auto-seed: only when localRuntimeConfig returns non-null (Dev app + dev
-  // setting on) and HPS_TEST_E2E is unset. Release builds and Dev app with runtime off both skip.
-  // localRuntimeConfig throws when Dev app has a remote proxyUrl or missing env — catch and skip.
-  // Token value is never logged.
+  // Dev-only issuer token auto-seed (#5347): Dev app, loopback http proxyUrl, not MAS, HPS_TEST_E2E
+  // unset. It does not depend on the coach runtime, so `--provider service` reviews seed too.
+  // Release builds and a remote proxyUrl skip. Token value is never logged.
   const _devProxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
-  let _devRuntimeActive = false;
-  try {
-    _devRuntimeActive = localRuntimeConfig(vscode.env.appName, _devProxyUrl) !== null;
-  } catch { console.log("[hypeproof-chat] dev issuer seed skipped"); }
-  if (_devRuntimeActive && !process.env.HPS_TEST_E2E) {
+  if (devIssuerSeedAllowed(vscode.env.appName, _devProxyUrl)) {
     const devIssuerTokenFile = process.env.HPS_DEV_ISSUER_TOKEN_FILE;
     if (devIssuerTokenFile) {
       try {

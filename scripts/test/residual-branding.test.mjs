@@ -249,3 +249,48 @@ test('skip a stale or linked release helper, but never repeat a rejected check',
     assert.equal(run().status,1);
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });
+
+// The Mac app icon: up to v2026.1228.0 its large images were JPEG 2000, and recent macOS showed an empty icon.
+const ICNS = path.join(ROOT, 'assets/brand/hp-studio-app.icns');
+const checkIcon = file => spawnSync('python3', [path.join(ROOT, 'scripts/check-icns.py'), file], {encoding: 'utf8'});
+
+test('the app icon holds all ten sizes; one missing, in JPEG 2000 or cut off is named', () => {
+  assert.equal(checkIcon(ICNS).status, 0, checkIcon(ICNS).stdout);
+  const good = fs.readFileSync(ICNS), at = good.indexOf('ic08'), size = good.readUInt32BE(at + 4);
+  const without = Buffer.concat([good.subarray(0, at), good.subarray(at + size)]);
+  without.writeUInt32BE(without.length, 4);
+  const jpeg = Buffer.from(good);
+  Buffer.from([0, 0, 0, 0x0c, 0x6a, 0x50, 0x20, 0x20]).copy(jpeg, at + 8);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hps-icon-'));
+  try {
+    for (const [data, words] of [[without, /ic08 \(256 px\) is missing/], [jpeg, /ic08 \(256 px\) is not a PNG/], [good.subarray(0, 900), /not a complete icon file/]]) {
+      const file = path.join(dir, 'a.icns');
+      fs.writeFileSync(file, data);
+      const run = checkIcon(file);
+      assert.equal(run.status, 1);
+      assert.match(run.stdout, words);
+    }
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('verify-branding.sh refuses an app with another icon or none; the build installs this one', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hps-icon-app-'));
+  try {
+    const app = path.join(dir, 'HypeProof Studio.app'), res = path.join(app, 'Contents/Resources');
+    fs.mkdirSync(res, {recursive: true});
+    const verify = () => spawnSync('bash', [VERIFY, app], {encoding: 'utf8', env: {...process.env, HOME: dir}}).stdout;
+    assert.match(verify(), /✗.* App icon \(\.icns\) missing/);
+    fs.copyFileSync(ICNS, path.join(res, 'HypeProof Studio.icns'));
+    assert.match(verify(), /✓.* App icon is assets\/brand\/hp-studio-app\.icns/);
+    assert.match(verify(), /✓.* App icon: all ten sizes/);
+    fs.writeFileSync(path.join(res, 'HypeProof Studio.icns'), 'icns');
+    assert.match(verify(), /✗.* App icon is not assets/);
+    assert.match(verify(), /✗.* App icon cannot be shown by macOS/);
+    // The real installer, in a copy of the folders it needs.
+    for (const rel of ['scripts/install-brand-assets.sh', 'scripts/check-icns.py', 'assets/brand']) fs.cpSync(path.join(ROOT, rel), path.join(dir, 'repo', rel), {recursive: true});
+    for (const rel of ['icons/stable', 'src/stable/resources/darwin']) fs.mkdirSync(path.join(dir, 'repo/vscodium-base', rel), {recursive: true});
+    const install = spawnSync('bash', [path.join(dir, 'repo/scripts/install-brand-assets.sh')], {encoding: 'utf8'});
+    assert.equal(install.status, 0, install.stderr);
+    assert.ok(fs.readFileSync(path.join(dir, 'repo/vscodium-base/src/stable/resources/darwin/code.icns')).equals(fs.readFileSync(ICNS)));
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});

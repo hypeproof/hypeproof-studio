@@ -48,6 +48,18 @@ export const IMAGE_TOO_LARGE_FRIENDLY =
 export const TEXT_TOO_LONG_FRIENDLY =
   "한 번에 보낸 내용이 너무 길어요. 나눠서 보내거나 짧게 줄여서 다시 보내 주세요.";
 
+/** The seconds a Retry-After header names (a count or an HTTP date), or undefined when it names none. */
+export function namedRetrySeconds(retryAfter: string | null | undefined, now: number): number | undefined {
+  const value = retryAfter?.trim() ?? "";
+  let seconds = NaN;
+  if (/^\d+$/.test(value)) seconds = Number(value);
+  else if (/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)) {
+    const date = Date.parse(value);
+    if (Number.isFinite(date) && new Date(date).toUTCString() === value) seconds = Math.ceil((date - now) / 1000);
+  }
+  return Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 7 * 24 * 60 * 60 ? seconds : undefined;
+}
+
 /**
  * Map a non-auth upstream status to a specific, kid-friendly message, or null
  * when there's nothing better than the generic card. Kept pure for unit tests;
@@ -56,17 +68,9 @@ export const TEXT_TOO_LONG_FRIENDLY =
 export function friendlyTransportMessage(status: number, retryAfter?: string | null, now = Date.now(), withImage = true): string | null {
   if (status === 413) return withImage ? IMAGE_TOO_LARGE_FRIENDLY : TEXT_TOO_LONG_FRIENDLY;
   if (status === 429) {
-    const value = retryAfter?.trim() ?? "";
-    let seconds = NaN;
-    if (/^\d+$/.test(value)) seconds = Number(value);
-    else if (/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)) {
-      const date = Date.parse(value);
-      if (Number.isFinite(date) && new Date(date).toUTCString() === value) {
-        seconds = Math.ceil((date - now) / 1000);
-      }
-    }
     // Never echo upstream text or invent a delay for malformed/expired headers.
-    const wait = Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 7 * 24 * 60 * 60
+    const seconds = namedRetrySeconds(retryAfter, now);
+    const wait = seconds !== undefined
       ? `약 ${seconds < 60 ? `${seconds}초` : `${Math.ceil(seconds / 60)}분`} 후`
       : "잠시 후";
     return `요청이 잠시 제한되었습니다. ${wait} 다시 시도해 주세요.`;
@@ -134,6 +138,8 @@ export const PAID_PASS_EXPIRED_FRIENDLY =
   "이용권 기간이 끝났어요. 만든 파일과 대화는 그대로 있어요.";
 export const PROFILE_UNKNOWN_COHORT_FRIENDLY =
   "참여 코드에 연결된 수업을 찾을 수 없습니다. 코드 발급 담당자에게 수업 정보를 확인해 주세요.";
+/** #5295 — GET /v1/profile 409 `lesson_unavailable`, in the web learner page's words (chalk/src/ui/learn.html). */
+export const PROFILE_LESSON_UNAVAILABLE_FRIENDLY = "지정한 강의 버전을 열 수 없습니다. 강사에게 확인하세요.";
 export const PROFILE_SERVER_FRIENDLY =
   "서버가 응답하지 않습니다. 잠시 후 다시 시도하고, 문제가 계속되면 운영 담당자에게 문의해 주세요.";
 export const PROFILE_NETWORK_FRIENDLY =
@@ -229,6 +235,9 @@ export function classifyProfileFailure(status: number, bodyText: string, now?: n
   if (status === 400) {
     return { ...base, reason: "unknown_cohort", friendly: PROFILE_UNKNOWN_COHORT_FRIENDLY };
   }
+  // #5295 — the code names a lesson version the Service cannot open. Retrying does not help and the server is up, so it
+  // says what the web learner page said. The reason stays `server`: the code is kept and the next read asks again.
+  if (status === 409 && code === "lesson_unavailable") return { ...base, reason: "server", friendly: PROFILE_LESSON_UNAVAILABLE_FRIENDLY };
   return { ...base, reason: "server", friendly: PROFILE_SERVER_FRIENDLY };
 }
 

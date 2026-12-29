@@ -168,6 +168,17 @@ export function injectPageStorage(html: string, kept?: PageEntries): string {
 }
 
 /**
+ * REQ-1328..1331: the preview's sandbox has no modals, so `alert()` shows nothing and `confirm()`/`prompt()` answer "no" in
+ * silence. The page gets stand-ins that write the text into the page itself; `confirm()` returns false and `prompt()` null,
+ * with a notice that this view cannot be answered. Where the page has no body yet (a script in the head), the lines wait for it.
+ */
+export const PREVIEW_DIALOG_NOTICE = "이 보기에서는 대화상자에 답할 수 없어요. 같은 질문을 페이지의 버튼으로 해 주세요.";
+export const PREVIEW_DIALOGS = `(function(){var q=[],N=${JSON.stringify(PREVIEW_DIALOG_NOTICE)};var flush=function(){var b=document.body;if(!b||!q.length)return;var d=document.getElementById("hp-dialog-box");if(!d){d=document.createElement("div");d.id="hp-dialog-box";d.setAttribute("style","margin:8px;background:#fffbe6;color:#222;border:1px solid #d4b106;border-radius:8px;padding:8px 12px;font:14px sans-serif;white-space:pre-wrap");b.appendChild(d)}while(q.length){var it=q.shift(),p=document.createElement("div");p.textContent=it[0];d.appendChild(p);if(it[1]){var n=document.createElement("div");n.textContent=it[1];n.style.opacity="0.7";d.appendChild(n)}}};var add=function(t,n){q.push([String(t===undefined?"":t),n]);try{flush()}catch(_){}};document.addEventListener("DOMContentLoaded",function(){try{flush()}catch(_){}});var def=function(k,f){try{Object.defineProperty(window,k,{value:f,configurable:true,writable:true})}catch(_){}};def("alert",function(t){add(t)});def("confirm",function(t){add(t,N);return false});def("prompt",function(t){add(t,N);return null})})();`;
+export function injectPageDialogs(html: string): string {
+  return injectFirst(html, oneLine(PREVIEW_DIALOGS));
+}
+
+/**
  * REQ-STUDIO-PREVIEW-FORMS: the preview's sandbox forbids forms (REQ-D3), and a browser then drops a submit before the page
  * hears of it: `form.addEventListener("submit", …)`, the usual way to write "press the button or Enter", never runs. This
  * tells the page's own handlers, in the order a browser does (validity first, then a cancelable submit event). Nothing is
