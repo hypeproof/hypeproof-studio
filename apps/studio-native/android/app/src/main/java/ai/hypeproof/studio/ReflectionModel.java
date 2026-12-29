@@ -288,14 +288,16 @@ final class ReflectionModel {
     boolean canStopResponse(){
         if(closed||stoppingResponse||readOnly||credentials==null||state==null||!state.outstanding())return false;
         if(queuedSend!=null&&queuedSend.matches(state)&&queuedSend.credentials.equals(credentials))return true;
-        if(busy)return responseFlight!=null&&!responseFlight.suppressed&&credentials.equals(responseFlight.credentials)
+        // A read of the conversation runs beside nothing the person sent: it does not take Stop away.
+        if(busy&&!refreshing)return responseFlight!=null&&!responseFlight.suppressed&&credentials.equals(responseFlight.credentials)
             &&responseFlight.id.equals(state.request.optString("id"));
         return Set.of("running","pending").contains(state.status());
     }
     void stopResponse(){
         if(!canStopResponse())return;
         if(queuedSend!=null){suspendQueuedSend();return;}
-        if(busy)beginResponseStop();else authorized(this::beginResponseStop);
+        if(refreshing)press(c->{if(canStopResponse())beginResponseStop();else{notice="";changed.run();}},words->{notice=words;changed.run();});
+        else if(busy)beginResponseStop();else authorized(this::beginResponseStop);
     }
     private static long stopRemaining(long deadline)throws Exception{
         long remaining=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline-System.nanoTime());

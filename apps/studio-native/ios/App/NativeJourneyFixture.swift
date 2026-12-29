@@ -402,9 +402,9 @@ private final class JourneyTransport: URLProtocol, @unchecked Sendable {
         // A 60s fixture clock expired on hosted runners (10-14s per AX query)
         // and let logout proceed (#4432). Hold until the explicit release; the
         // app's DEBUG-only 90s read budget, stopLoading or app teardown still
-        // end it. The progress journey also needs deliberate UI release (90s);
+        // end it. The progress and the retry journeys also need deliberate UI release (90s);
         // all other scenarios keep the 20s fixture clock.
-        let fixtureBudget: TimeInterval = JourneyConfiguration.scenario == "logout-sync" ? .infinity : (JourneyConfiguration.scenario == "pending-answer" ? 90 : 20)
+        let fixtureBudget: TimeInterval = JourneyConfiguration.scenario == "logout-sync" ? .infinity : (["pending-answer", "retry-once"].contains(JourneyConfiguration.scenario) ? 90 : 20)
         waitForSpeech(deadline: ProcessInfo.processInfo.systemUptime + fixtureBudget)
     }
     private func holdDesktopListIfNeeded() throws -> Bool {
