@@ -298,7 +298,7 @@
         "WEB-09"
       ],
       "inline_prefixes": [],
-      "sha256": "b01fc84de3edb09632d2717acd968a024a220b88dd27a499c231fc2c6bafa2bf",
+      "sha256": "e158e1af527584f116b04244cd27bd26937735b221885dbadc732164f9f69a7e",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/chalk-authoring.md",
