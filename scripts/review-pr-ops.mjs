@@ -6,7 +6,8 @@
 //   node … scripts/review-pr-ops.mjs setup <worker-dir> <base-url> <issuer-token-file> <cohort> <profile> <student-token-out>
 //       opens the class session, adds two synthetic seats to the roster, freezes a two-step synthetic lesson,
 //       configures the run with every ops flag, then freezes a second version for lesson settings and leaves one
-//       open synthetic help request from the first seat; prints one line
+//       open synthetic help request from the first seat where the profile allows sharing; prints one line that
+//       always says how the help seed went (OK, SKIPPED or FAILED). A help seed problem does not stop the review.
 //
 // Local only: a base URL that is not http on a loopback host is refused before any request. Token values
 // are read from and written to files; they are never printed, and Service error bodies are not echoed.
@@ -57,6 +58,18 @@ export async function opsFlags(workerDir) {
   return Object.fromEntries(OPS_FLAGS.map((f) => [f, true]));
 }
 
+/**
+ * Whether the Service lets a learner of this profile share at all, by the Service's own rule in the pinned package
+ * (#5392). A minor profile has sharing off, so a help request there is refused with 403 before anything is stored.
+ */
+export async function helpSharingAllowed(workerDir, profileId) {
+  const { getProfile } = await import(pathToFileURL(join(workerDir, "src/profiles/index.ts")).href);
+  const { isMinorCohort } = await import(pathToFileURL(join(workerDir, "src/lib/moderation.ts")).href);
+  const p = getProfile(profileId);
+  if (!p) return { allowed: true };
+  return isMinorCohort(p) ? { allowed: false, reason: "minor_profile" } : { allowed: true };
+}
+
 function lessonDesign(revision = 1) {
   const mark = revision > 1 ? ` ${revision}` : "";
   const step = (id, title) => ({ id, title, instructions: `검수용 합성 단계${mark}\n제출 증거: ${id}.md`, hint: "", acceptance: "검수용 합성 기준" });
@@ -72,7 +85,7 @@ function lessonDesign(revision = 1) {
  * Authorization header, a string = that token. The caller supplies it, so tests can pass the Service app in process and
  * the CLI passes fetch against the checked local base URL.
  */
-export async function setupReviewRun({ request, cohort, profile, flags, student, studentTokenOut }) {
+export async function setupReviewRun({ request, cohort, profile, flags, student, studentTokenOut, helpSharing = { allowed: true } }) {
   const step = async (label, method, path, body, ok = [200, 201], bearer) => {
     const r = await request(method, path, body, bearer);
     if (!ok.includes(r.status)) {
@@ -99,8 +112,15 @@ export async function setupReviewRun({ request, cohort, profile, flags, student,
   // The run keeps REVIEW_OPS_VERSION; the second version is only something a lesson setting can point to.
   await step("lesson draft 2", "PUT", authoring, { profile_id: profile, request_id: randomUUID(), expected_revision: 1, content: lessonDesign(2) });
   await step("lesson freeze 2", "PUT", `${authoring}/versions/${REVIEW_OPS_SETTING_VERSION}`, { expected_revision: 2 });
-  const help = await seedHelpRequest({ step, cohort, runId, version: REVIEW_OPS_VERSION });
-  return { runId, seats: run.seats, flags: run.flags, versions: [REVIEW_OPS_VERSION, REVIEW_OPS_SETTING_VERSION], helpRequests: help.length };
+  // The help request is an extra for one review surface: when it cannot be made, the run the other surfaces need is
+  // already in place, so the review goes on and the summary line says why there is no help request (#5392).
+  let help;
+  if (!helpSharing.allowed) help = { state: "SKIPPED", reason: helpSharing.reason, requests: 0 };
+  else {
+    try { help = { state: "OK", requests: (await seedHelpRequest({ step, cohort, runId, version: REVIEW_OPS_VERSION })).length }; }
+    catch (e) { help = { state: "FAILED", reason: String(e?.message ?? e), requests: 0 }; }
+  }
+  return { runId, seats: run.seats, flags: run.flags, versions: [REVIEW_OPS_VERSION, REVIEW_OPS_SETTING_VERSION], helpRequests: help.requests, help };
 }
 
 /**
@@ -124,7 +144,11 @@ async function seedHelpRequest({ step, cohort, runId, version }) {
 }
 
 export function summaryLine(result) {
-  return `Ops: class run ${result.runId} configured (${result.seats} synthetic seats, ${result.helpRequests ?? 0} open help request); ops scopes active.`;
+  const help = result.help ?? { state: "OK", requests: result.helpRequests ?? 0 };
+  const seed = help.state === "OK" ? `help seed: OK (${help.requests} open help request)`
+    : help.state === "SKIPPED" && help.reason === "minor_profile" ? "help seed: SKIPPED (minor_profile: the Service turns sharing off for this profile; use --profile with an adult profile to seed one)"
+    : `help seed: ${help.state} (${help.reason})`;
+  return `Ops: class run ${result.runId} configured (${result.seats} synthetic seats); ops scopes active; ${seed}.`;
 }
 
 async function main(argv) {
@@ -149,9 +173,10 @@ async function main(argv) {
     };
     const result = await setupReviewRun({
       request, cohort, profile, flags: await opsFlags(workerDir),
-      student: `review-student-${process.ppid}`, studentTokenOut,
+      student: `review-student-${process.ppid}`, studentTokenOut, helpSharing: await helpSharingAllowed(workerDir, profile),
     });
     console.log(summaryLine(result));
+    if (result.help.state !== "OK") process.stderr.write(`WARNING: review-pr-ops: ${summaryLine(result).replace(/^.*; (help seed: )/, "$1")}\n`);
     return;
   }
   throw new Error("usage: review-pr-ops.mjs migrations <worker-dir> | setup <worker-dir> <base-url> <issuer-token-file> <cohort> <profile> <student-token-out>");

@@ -11,11 +11,12 @@ import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mintReviewOpsIssuer, reviewOpsCapabilities, parseIssuerArgs } from "../review-pr-ops-issuer.mjs";
 import { isMainModule } from "../review-pr-main.mjs";
-import { classroomMigrations, opsFlags, setupReviewRun, assertLocalBase, summaryLine, REVIEW_SEATS, REVIEW_OPS_VERSION, REVIEW_OPS_SETTING_VERSION, REVIEW_OPS_COURSE, REVIEW_HELP_QUESTION } from "../review-pr-ops.mjs";
+import { classroomMigrations, opsFlags, setupReviewRun, assertLocalBase, summaryLine, REVIEW_SEATS, REVIEW_OPS_VERSION, REVIEW_OPS_SETTING_VERSION, REVIEW_OPS_COURSE, REVIEW_HELP_QUESTION, helpSharingAllowed } from "../review-pr-ops.mjs";
 
 const workerDir = dirname(fileURLToPath(import.meta.resolve("@hypeproof/service-testkit/wrangler.toml")));
 const { localOps } = await import("@hypeproof/service-testkit/test/harness/classroom-ops.mjs");
-const { TEST_SECRET, makeCtx } = await import("@hypeproof/service-testkit/test/harness/index.mjs");
+const { TEST_SECRET, makeCtx, bootApp, createMockEnv } = await import("@hypeproof/service-testkit/test/harness/index.mjs");
+const { sqliteBinding } = await import("@hypeproof/service-testkit/test/harness/access.mjs");
 const { endSession } = await import("@hypeproof/service-testkit/src/lib/kv.ts");
 // review-pr.sh starts from a fresh local D1 and KV with no class open; the fixture opens one, so close it first.
 const freshOps = async (opts) => { const local = await localOps(opts); await endSession(local.env.HPS_KV, local.cohort); return local; };
@@ -93,7 +94,7 @@ await t("setup: run configured with two synthetic seats, every flag, the frozen 
     const status = await requester(local, token)("GET", `/admin/cohorts/${local.cohort}/classroom/runs/${result.runId}/status`);
     assert.equal(status.status, 200, "instructor reads the board status");
     const line = summaryLine(result);
-    assert.match(line, /^Ops: class run \S+ configured \(2 synthetic seats, 1 open help request\); ops scopes active\.$/);
+    assert.match(line, /^Ops: class run \S+ configured \(2 synthetic seats\); ops scopes active; help seed: OK \(1 open help request\)\.$/);
     assert.ok(!line.includes(token), "summary carries no token");
   } finally { local.close(); }
 });
@@ -139,6 +140,7 @@ await t("help request: one open request from the first seat; the instructor open
     const ask = requester(local, token);
     const result = await setupReviewRun({ request: ask, cohort: local.cohort, profile: local.profile, flags: await opsFlags(workerDir), student: "review-student-1" });
     assert.equal(result.helpRequests, 1);
+    assert.equal(result.help.state, "OK");
     assert.ok(!/eyJ[A-Za-z0-9_-]{8,}/.test(JSON.stringify(result)), "the result carries no token");
     const shares = `/admin/cohorts/${local.cohort}/classroom/shares`;
     const open = await ask("GET", `${shares}?session_id=${encodeURIComponent(result.runId)}&kind=help&status=open`);
@@ -175,6 +177,61 @@ await t("negative: the Service refuses a help request from a seat without a conn
     const open = await ask("GET", `/admin/cohorts/${local.cohort}/classroom/shares?session_id=${encodeURIComponent(result.runId)}&kind=help&status=open`);
     assert.equal(open.json.shares.length, 1, "only the seeded request is open");
   } finally { local.close(); }
+});
+
+// #5392 — review-pr.sh's default run. The tests above use the classroom fixture (an adult profile in another cohort), so
+// they never met the default review profile, a minor one, where the Service turns sharing off. This builds the same
+// fresh store review-pr.sh starts from (no roster, no session) with the cohort and profile it resolves by default.
+const serviceProfile = (role) => spawnSync(process.execPath, ["--import", "@hypeproof/service-testkit/test/harness/loader.mjs", "--experimental-strip-types", "--no-warnings",
+  join(dirname(dirname(fileURLToPath(import.meta.url))), "service-profile.mjs"), role], { cwd: join(dirname(fileURLToPath(import.meta.url)), "../.."), encoding: "utf8" }).stdout.trim();
+async function reviewStore(cohort, profile) {
+  const db = new DatabaseSync(":memory:"); db.exec("PRAGMA foreign_keys=ON"); db.exec(readFileSync(join(workerDir, "schema.sql"), "utf8"));
+  for (const m of await classroomMigrations(workerDir)) db.exec(readFileSync(m, "utf8"));
+  const env = createMockEnv({ withSession: false, withRoster: false, environment: "dev", env: { HPS_DB: sqliteBinding(db), HPS_CLASSROOM_OPS: "enabled", HPS_LESSON_BINDINGS: "enforce" } });
+  const app = await bootApp(), { token } = await mintReviewOpsIssuer(workerDir, issuerArgs(cohort, profile), TEST_SECRET);
+  return { db, token, ask: requester({ app, env }, token) };
+}
+
+await t("default review profile: the run is set up, the help seed is SKIPPED (minor_profile) and the seats stay untouched", async () => {
+  const cohort = serviceProfile("kids-cohort"), profile = serviceProfile("kids-lower");
+  assert.ok(cohort && profile, "review-pr.sh's default cohort and profile resolve");
+  const { db, ask } = await reviewStore(cohort, profile);
+  try {
+    const helpSharing = await helpSharingAllowed(workerDir, profile);
+    assert.deepEqual(helpSharing, { allowed: false, reason: "minor_profile" });
+    const result = await setupReviewRun({ request: ask, cohort, profile, flags: await opsFlags(workerDir), student: "review-student-1", helpSharing });
+    assert.equal(result.seats, REVIEW_SEATS.length, "the run the other ops surfaces need is configured");
+    assert.deepEqual(result.help, { state: "SKIPPED", reason: "minor_profile", requests: 0 });
+    assert.match(summaryLine(result), /; help seed: SKIPPED \(minor_profile: .*--profile.*\)\.$/);
+    const status = await ask("GET", `/admin/cohorts/${cohort}/classroom/runs/${result.runId}/status`);
+    for (const s of status.json.seats) { assert.equal(s.connection, null, `${s.seat_id} not connected`); assert.equal(s.token, null, `${s.seat_id} no learner token`); }
+    // The pre-check follows the Service: a learner of this profile is refused when it really tries.
+    const learner = await ask("POST", `/admin/cohorts/${cohort}/authoring/${REVIEW_OPS_COURSE}/versions/${REVIEW_OPS_VERSION}/participants`, { user: REVIEW_SEATS[0].student_id, hours: 1 });
+    assert.equal(learner.status, 200);
+    const refused = await ask("POST", "/v1/classroom/shares", { id: "review-negative-0002", recipient_id: "review-instructor", kind: "help", consent: true, duration_minutes: 60, content: { question: REVIEW_HELP_QUESTION } }, learner.json.token);
+    assert.equal(refused.status, 403, "the Service refuses sharing for this profile");
+  } finally { db.close(); }
+});
+
+await t("help seed failure: the run is still set up and the summary says FAILED with the step and status", async () => {
+  const local = await freshOps({ ownership: "strict" });
+  try {
+    const { token } = await mintReviewOpsIssuer(workerDir, issuerArgs(local.cohort, local.profile), TEST_SECRET);
+    const real = requester(local, token);
+    const ask = async (method, path, body, bearer) => (method === "POST" && path === "/v1/classroom/shares" ? { status: 403, json: { error: "refused " + token } } : real(method, path, body, bearer));
+    const result = await setupReviewRun({ request: ask, cohort: local.cohort, profile: local.profile, flags: await opsFlags(workerDir), student: "review-student-1" });
+    assert.equal(result.seats, REVIEW_SEATS.length);
+    assert.deepEqual(result.help, { state: "FAILED", reason: "help request failed: HTTP 403", requests: 0 });
+    const line = summaryLine(result);
+    assert.match(line, /; help seed: FAILED \(help request failed: HTTP 403\)\.$/);
+    assert.ok(!line.includes(token), "the summary carries no token or Service body");
+  } finally { local.close(); }
+});
+
+await t("helpSharingAllowed: the fixture's adult profile may share, the default kids profile may not", async () => {
+  const local = await freshOps();
+  try { assert.deepEqual(await helpSharingAllowed(workerDir, local.profile), { allowed: true }); } finally { local.close(); }
+  assert.equal((await helpSharingAllowed(workerDir, serviceProfile("kids-lower"))).allowed, false);
 });
 
 await t("negative: an instructor without ops scopes cannot configure the run", async () => {
