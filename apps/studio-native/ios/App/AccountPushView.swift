@@ -96,7 +96,7 @@ struct AccountPushView: View {
         NavigationStack {
             ScrollView { VStack(alignment: .leading, spacing: 18) {
                 Text("새 질문과 확인 요청이 오면 알려드려요. 알림을 열어도 답변이나 승인은 자동으로 전송되지 않아요.")
-                Text(NativePushCenter.configured ? model.state.status : "이 버전은 알림 연결이 아직 준비되지 않았어요. 질문과 확인 요청에서 직접 확인할 수 있어요.").foregroundStyle(.secondary).accessibilityIdentifier("pushStatus")
+                Text(NativePushCenter.configured ? model.state.status : "이 버전은 알림 연결이 아직 준비되지 않았어요. 질문과 확인 요청에서 직접 확인할 수 있어요.").foregroundStyle(StudioToken.secondaryText).accessibilityIdentifier("pushStatus")
                 Button { Task { await model.enable() } } label: { Text("알림 켜기") }.buttonStyle(.studio(.primary)).disabled(!NativePushCenter.configured || model.state.busy).accessibilityIdentifier("enableAccountPush")
                 Button { NativePushCenter.shared.stop(); Task { await model.controller?.disable() } } label: { Text("알림 끄기") }.buttonStyle(.studio(.secondary)).accessibilityIdentifier("disableAccountPush")
             }.padding(24).frame(maxWidth: .infinity, alignment: .leading) }.background(StudioToken.canvas).navigationTitle("질문 알림").navigationBarTitleDisplayMode(.inline)

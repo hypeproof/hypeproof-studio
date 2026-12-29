@@ -93,6 +93,13 @@ class DesignTokenTest(unittest.TestCase):
                     self.assertNotIn('colorScheme', label, 'the token holds both looks; a fallback colour was black on black in light')
         self.assertGreater(found, 0)
 
+    def test_helper_text_on_the_canvas_does_not_use_the_system_grey(self):
+        # The system's grey reaches only 3.3 on the light canvas; the token is checked above.
+        push = (NATIVE / 'ios/App/AccountPushView.swift').read_text(encoding='utf-8')
+        question = (NATIVE / 'ios/App/AccountQuestionView.swift').read_text(encoding='utf-8').split('struct AccountQuestionView: View', 1)[1]
+        for name, source in (('notifications', push), ('arrived question', question)):
+            self.assertNotIn('.foregroundStyle(.secondary)', source, name)
+
     def test_no_colour_is_written_by_hand_in_the_conversation_screens(self):
         for path in (NATIVE / 'ios/App/SharedConversationView.swift', NATIVE / 'ios/App/StudioButtons.swift',
                      NATIVE / 'ios/App/StudioText.swift', JAVA_DIR / 'StudioButtons.java', JAVA_DIR / 'StudioText.java'):
