@@ -73,6 +73,8 @@ CI builds the APKs first.
 This entrypoint builds only when those outputs are absent, and it builds before
 the emulator starts.
 Screenshots/logs go to `apps/studio-native/evidence/android/`.
+One attempt of the tests may take 900 s (`--test-timeout`). From three quarters of it the job log
+carries an `android suite time` warning, and `receipt.json` always records `verification_seconds`.
 
 **The one retry: a device that stopped compositing.** `android-emulator.py` reruns the
 instrumentation once on a freshly booted emulator when all three of these hold:
