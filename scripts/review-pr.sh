@@ -319,17 +319,35 @@ fi
 echo "Initialising local D1..."
 (cd "$WORKER_DIR" && npx wrangler d1 execute hypeproof-studio --local --file schema.sql 2>&1 | grep -v "^$\|Reading\|Executing" || true)
 if [[ "$OPS" -eq 1 ]]; then
-  # The classroom migrations newer than schema.sql, as the Service test harness lists them. Each is
-  # CREATE ... IF NOT EXISTS, so a re-run on the same local D1 succeeds.
-  OPS_MIGRATIONS="$(node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings \
-    "$REPO/scripts/review-pr-ops.mjs" migrations "$WORKER_DIR")"
+  # The classroom migrations newer than schema.sql, as the Service test harness lists them. The local D1 keeps a
+  # record of the ones applied here, and only unrecorded ones are applied, so a re-run on the same D1 succeeds even
+  # for a migration that cannot be applied twice (ALTER TABLE ... ADD COLUMN; #5402).
+  _MIG_NODE=(node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings "$REPO/scripts/review-pr-ops.mjs")
+  _mig_d1() { (cd "$WORKER_DIR" && npx wrangler d1 execute hypeproof-studio --local "$@"); }
+  if ! _mig_d1 --command "$("${_MIG_NODE[@]}" ledger-sql create)" >/dev/null 2>&1; then
+    echo "ERROR: --ops: could not create the migration record in the local D1" >&2
+    exit 1
+  fi
+  _MIG_APPLIED_JSON="$(mktemp "$WORKTREE_DIR/.mig-record-XXXXXX")"
+  if ! _mig_d1 --json --command "$("${_MIG_NODE[@]}" ledger-sql select)" >"$_MIG_APPLIED_JSON" 2>/dev/null; then
+    echo "ERROR: --ops: could not read the migration record from the local D1" >&2
+    exit 1
+  fi
+  OPS_MIGRATIONS="$("${_MIG_NODE[@]}" pending "$WORKER_DIR" "$_MIG_APPLIED_JSON")"
+  rm -f "$_MIG_APPLIED_JSON"
+  [[ -n "$OPS_MIGRATIONS" ]] || echo "--ops: classroom migrations already applied to this local D1"
   while IFS= read -r _MIGRATION; do
     [[ -n "$_MIGRATION" ]] || continue
-    if ! (cd "$WORKER_DIR" && npx wrangler d1 execute hypeproof-studio --local --file "$_MIGRATION" >/dev/null 2>&1); then
-      echo "ERROR: --ops: classroom migration failed: $(basename "$_MIGRATION")" >&2
+    _NAME="$(basename "$_MIGRATION" .sql)"
+    if ! _mig_d1 --file "$_MIGRATION" >/dev/null 2>&1; then
+      echo "ERROR: --ops: classroom migration failed: ${_NAME}.sql (not recorded)" >&2
       exit 1
     fi
-    echo "--ops: applied $(basename "$_MIGRATION")"
+    if ! _mig_d1 --command "$("${_MIG_NODE[@]}" ledger-sql record "$_NAME")" >/dev/null 2>&1; then
+      echo "ERROR: --ops: classroom migration ${_NAME}.sql applied but could not be recorded" >&2
+      exit 1
+    fi
+    echo "--ops: applied ${_NAME}.sql"
   done <<< "$OPS_MIGRATIONS"
 fi
 

@@ -4,13 +4,14 @@
 // No network: requests go to the Service app object. Synthetic ids only; no token value is printed.
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync, mkdtempSync, statSync, rmSync, symlinkSync, realpathSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, statSync, rmSync, symlinkSync, realpathSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mintReviewOpsIssuer, reviewOpsCapabilities, parseIssuerArgs } from "../review-pr-ops-issuer.mjs";
 import { isMainModule } from "../review-pr-main.mjs";
+import { MIGRATION_LEDGER_CREATE, MIGRATION_LEDGER_SELECT, migrationRecordSql, appliedFromWranglerJson, pendingMigrations } from "../review-pr-ops.mjs";
 import { classroomMigrations, opsFlags, setupReviewRun, assertLocalBase, summaryLine, REVIEW_SEATS, REVIEW_OPS_VERSION, REVIEW_OPS_SETTING_VERSION, REVIEW_OPS_COURSE, REVIEW_HELP_QUESTION, helpSharingAllowed } from "../review-pr-ops.mjs";
 
 const workerDir = dirname(fileURLToPath(import.meta.resolve("@hypeproof/service-testkit/wrangler.toml")));
@@ -52,6 +53,60 @@ await t("the harness migration list exists in the package and re-applies on sche
     assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table), table);
   }
   db.close();
+});
+
+// #5402 — review-pr.sh's migration step, on SQLite: the same record SQL and selection the script runs through wrangler.
+// `asWrangler` gives the read the shape `wrangler d1 execute --json` prints, banner text included.
+const asWrangler = (db) => "wrangler banner\n" + JSON.stringify([{ results: db.prepare(MIGRATION_LEDGER_SELECT).all(), success: true, meta: {} }]);
+function applyWithRecord(db, files) {
+  db.exec(MIGRATION_LEDGER_CREATE);
+  const applied = [];
+  for (const f of pendingMigrations(files, appliedFromWranglerJson(asWrangler(db)))) {
+    const name = f.split("/").pop().replace(/\.sql$/, "");
+    try { db.exec(readFileSync(f, "utf8")); } catch (e) { throw new Error(`classroom migration failed: ${name}.sql (not recorded)`); }
+    db.exec(migrationRecordSql(name));
+    applied.push(name);
+  }
+  return applied;
+}
+const ledgerTmp = mkdtempSync(join(tmpdir(), "review-pr-ledger-"));
+const addColumn = join(ledgerTmp, "9999-review-ledger-add-column.sql");
+writeFileSync(addColumn, "ALTER TABLE class_run_instructors ADD COLUMN review_ledger_note TEXT;\n");
+const freshDb = () => { const db = new DatabaseSync(":memory:"); db.exec(readFileSync(join(workerDir, "schema.sql"), "utf8")); return db; };
+
+await t("migration record: control — the add-column fixture really fails when applied twice", async () => {
+  const db = freshDb();
+  for (const f of await classroomMigrations(workerDir)) db.exec(readFileSync(f, "utf8"));
+  db.exec(readFileSync(addColumn, "utf8"));
+  assert.throws(() => db.exec(readFileSync(addColumn, "utf8")), /duplicate column name/);
+  db.close();
+});
+
+await t("migration record: applying the list twice through the record succeeds; the second pass applies nothing", async () => {
+  const db = freshDb(), files = [...await classroomMigrations(workerDir), addColumn];
+  assert.deepEqual(applyWithRecord(db, files).length, files.length, "first pass applies every migration");
+  assert.deepEqual(applyWithRecord(db, files), [], "second pass applies none");
+  assert.ok(db.prepare("SELECT 1 FROM pragma_table_info('class_run_instructors') WHERE name='review_ledger_note'").get(), "the added column exists once");
+  db.close();
+});
+
+await t("migration record: a failing migration stops the step, is not recorded, and is the only one tried again", async () => {
+  const db = freshDb(), bad = join(ledgerTmp, "9998-review-ledger-bad.sql");
+  writeFileSync(bad, "CREATE TABLE review_ledger_bad (;\n");
+  const files = [...await classroomMigrations(workerDir), bad];
+  assert.throws(() => applyWithRecord(db, files), /classroom migration failed: 9998-review-ledger-bad\.sql \(not recorded\)/);
+  const recorded = appliedFromWranglerJson(asWrangler(db));
+  assert.equal(recorded.has("9998-review-ledger-bad"), false);
+  assert.equal(recorded.size, files.length - 1, "the migrations before it are recorded");
+  assert.deepEqual(pendingMigrations(files, recorded), [bad]);
+  db.close();
+});
+
+await t("migration record: the wrangler read is parsed strictly; record SQL refuses a name that is not a migration name", () => {
+  assert.deepEqual([...appliedFromWranglerJson('x\n[{"results":[{"name":"0077-a"},{"name":"0078-b"}],"success":true}]')], ["0077-a", "0078-b"]);
+  assert.throws(() => appliedFromWranglerJson('[{"results":[],"success":false}]'), /read failed/);
+  assert.throws(() => appliedFromWranglerJson("no json here"), /no JSON/);
+  for (const bad of ["a'); DROP TABLE x;--", "", "../x", "a b"]) assert.throws(() => migrationRecordSql(bad), /not a migration name/, bad);
 });
 
 console.log("\n=== ops issuer ===");
@@ -309,6 +364,7 @@ await t("symlink: review-pr-ops-issuer.mjs prints the token JSON with ops scopes
 rmSync(dirname(linkDir), { recursive: true, force: true });
 
 rmSync(tmp, { recursive: true, force: true });
+rmSync(ledgerTmp, { recursive: true, force: true });
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log(`\n${n} review-pr --ops checks passed`);
 process.exit(0);
