@@ -6,10 +6,10 @@
 # Wraps studio-dev.py; never touches production values.
 # --vault <path>   explicit path to the curriculum_wiki vault for Chalk knowledge import.
 #                  Falls back to CHALK_VAULT_PATH env var, then auto-detects sibling repo paths.
-# --profile <id>   override the default review profile (default: the Service's neutral kids workshop
-#                  template, grades 3-4, chosen by scripts/review-pr-profiles.mjs; no customer ID).
-#                  A role name selects a neutral template instead of an ID: `kids` (the default) or
-#                  `adult` (sharing and help requests on; #5395).
+# --profile <id>   override the default review profile (default: the Service's neutral adult website
+#                  template, chosen by scripts/review-pr-profiles.mjs; no customer ID).
+#                  A role name selects a neutral template instead of an ID: `adult` (the default) or
+#                  `kids` (minor rules; instructor surfaces only, no learner seats; #5395).
 # --cohort <id>    override the default review cohort (default: derived from --profile's file).
 #                  If --profile is given without --cohort the cohort is read from that profile file.
 # --no-app         stop before launching the Dev app (step 5); keep the local server running.
@@ -451,8 +451,10 @@ echo "=== [4/6] Instructor token ==="
 # The default is a neutral execution template, not a customer profile: the cohort and profile appear on screen
 # and in every capture (#5394). The selector comes from this checkout ($REPO), like the other review helpers.
 review_profile() { node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings "$REPO/scripts/review-pr-profiles.mjs" "$WORKER_DIR" "$1" "$2"; }
-DEFAULT_PROFILE="$(review_profile kids profile)"
-DEFAULT_COHORT="$(review_profile kids cohort)"
+# Default role `adult` (testkit 0.1.17): a children's template no longer seats a learner in its own cohort, so the
+# kids role cannot run the student side of a review; it stays available as `--profile kids`.
+DEFAULT_PROFILE="$(review_profile adult profile)"
+DEFAULT_COHORT="$(review_profile adult cohort)"
 # --profile kids|adult (#5395): a review role name instead of a profile ID. The role gives the profile and, unless
 # --cohort is given, its cohort; both are neutral execution templates.
 REVIEW_ROLE_NAMES="$(node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings "$REPO/scripts/review-pr-profiles.mjs" "$WORKER_DIR" roles)"

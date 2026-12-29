@@ -35,14 +35,14 @@ The review app runs with the in-memory secret store (`--inmemory-secrets`), so m
 
 ## Review profile and cohort
 
-The cohort and profile appear on screen (cohort picker, course setting picker, status bar) and in the log, so every capture carries them. By default a review runs on one of the Service's reviewed, institution-neutral execution templates, not on a customer profile (#5394). `scripts/review-pr-profiles.mjs` chooses it by traits from the PR worktree's pinned Service package: the role `kids` is the grades 3–4 kids quest template (minor, SDK runtime), the same kind of profile as the earlier default. The review instructor ID is `review-instructor-<pid>`. `--profile <id>` and `--cohort <id>` still select any other profile; a customer profile then appears in captures again.
+The cohort and profile appear on screen (cohort picker, course setting picker, status bar) and in the log, so every capture carries them. By default a review runs on one of the Service's reviewed, institution-neutral execution templates, not on a customer profile (#5394). `scripts/review-pr-profiles.mjs` chooses it by traits from the PR worktree's pinned Service package: the default role is `adult`, the adult website template. Since Service testkit 0.1.17 a children's template does not seat a learner in its own cohort (only a class opened from it does), so the `kids` role cannot run the student side of a review. The review instructor ID is `review-instructor-<pid>`. `--profile <id>` and `--cohort <id>` still select any other profile; a customer profile then appears in captures again.
 
 `--profile` also takes a role name (#5395). The role gives the profile and, unless `--cohort` is given, its cohort:
 
 | Role | Profile kind | What it can exercise | What it cannot |
 |---|---|---|---|
-| `kids` (default) | kids quest template, grades 3–4, minor | the minor rules the class runs under; the instructor seat; the `--ops` run setup and the lesson setting picker | sharing and help requests (403 for minors; the `--ops` help seed is SKIPPED); class participation consent (needs a verified guardian) |
-| `adult` | adult website template | sharing; the `--ops` help seed and the help list, opening a request and saving an answer; the instructor seat and the `--ops` run setup | minor-only rules |
+| `adult` (default) | adult website template | learner seats (a learner token is issued); sharing; the `--ops` help seed and the help list, opening a request and saving an answer; the instructor seat and the `--ops` run setup | minor-only rules |
+| `kids` | kids quest template, grades 3–4, minor | instructor surfaces only: the instructor seat, the `--ops` run setup and the lesson setting picker | any learner seat in the template's own cohort (403 `template_not_reviewed` since testkit 0.1.17; a class opened from the template is needed, #5410); sharing and help requests (the `--ops` help seed is SKIPPED); class participation consent |
 
 ```bash
 bash scripts/review-pr.sh <PR> --with-chalk --chalk-ref <branch> --provider claude --student-session --ops --profile adult
@@ -61,7 +61,7 @@ Step 4 issues a local instructor token and writes it to a file in the review wor
 3. The review instructor token also carries the ops scopes that Studio's classroom e2e gives an instructor. The scope, cohort, profile and lifetime are otherwise unchanged.
 4. Before the Dev app starts, the script opens the review session, adds two synthetic seats to the roster, freezes a two-step synthetic lesson and configures the class run with every ops flag. Then it freezes a second version of the same lesson. The run keeps the first version; the lesson setting picker offers the second one. Last, it leaves one open help request for the help list and the answer form (#5383): the first seat connects from a synthetic device, gets a learner token that is used for this one request and never stored or printed, and asks a synthetic question. The Service accepts a help request only from a connected seat. That device never polls, so the first seat's signal on the seat board turns stale. It prints one line: `Ops: class run <id> configured (2 synthetic seats); ops scopes active; help seed: OK (1 open help request).`
 
-   The Service turns sharing off for a minor profile, and the default review profile is one. There the help seed is skipped before any help step, so no seat is connected and no learner token is issued, and the line ends with `help seed: SKIPPED (minor_profile: …)`. To review the help list, pass `--profile` with an adult profile. Any other help seed problem ends the line with `help seed: FAILED (<step> failed: HTTP <status>)`. In both cases the review goes on, and the same text is also printed as a warning (#5392).
+   The Service turns sharing off for a minor profile, such as the `kids` role. There the help seed is skipped before any help step, so no seat is connected and no learner token is issued, and the line ends with `help seed: SKIPPED (minor_profile: …)`. The default `adult` role seeds it. Any other help seed problem ends the line with `help seed: FAILED (<step> failed: HTTP <status>)`. In both cases the review goes on, and the same text is also printed as a warning (#5392).
 
 ```bash
 bash scripts/review-pr.sh <PR> --with-chalk --chalk-ref <branch> --provider claude --student-session --ops

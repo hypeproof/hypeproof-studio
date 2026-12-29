@@ -44,12 +44,15 @@ const requester = (local, token) => async (method, path, body, bearer) => {
 
 console.log("=== migrations ===");
 
-await t("the harness migration list exists in the package and re-applies on schema.sql without error", async () => {
+// Re-run safety is checked through the migration record below ("migration record: applying the list twice through the
+// record …"): since testkit 0.1.17 the list holds an ALTER TABLE … ADD COLUMN migration, which no package can make
+// re-appliable, so review-pr.sh keeps the record and this check applies the list once, as a fresh local D1 does.
+await t("the harness migration list exists in the package and applies on schema.sql without error", async () => {
   const files = await classroomMigrations(workerDir);
   assert.ok(files.length >= 3, "at least the three classroom migrations");
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(join(workerDir, "schema.sql"), "utf8"));
-  for (let round = 0; round < 2; round++) for (const f of files) db.exec(readFileSync(f, "utf8"));
+  for (const f of files) db.exec(readFileSync(f, "utf8"));
   for (const table of ["class_run_instructors", "classroom_question_answers", "class_run_join_codes"]) {
     assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table), table);
   }
@@ -249,9 +252,9 @@ async function reviewStore(cohort, profile) {
   return { db, token, ask: requester({ app, env }, token) };
 }
 
-await t("default review profile: the run is set up, the help seed is SKIPPED (minor_profile) and the seats stay untouched", async () => {
+await t("kids review role: the run is set up, the help seed is SKIPPED (minor_profile) and the seats stay untouched", async () => {
   const kids = await reviewProfile(workerDir, "kids"), cohort = kids.session.cohort_id, profile = kids.id;
-  assert.ok(cohort && profile, "review-pr.sh's default cohort and profile resolve");
+  assert.ok(cohort && profile, "the kids role's cohort and profile resolve");
   const { db, ask } = await reviewStore(cohort, profile);
   try {
     const helpSharing = await helpSharingAllowed(workerDir, profile);
@@ -262,14 +265,19 @@ await t("default review profile: the run is set up, the help seed is SKIPPED (mi
     assert.match(summaryLine(result), /; help seed: SKIPPED \(minor_profile: .*--profile.*\)\.$/);
     const status = await ask("GET", `/admin/cohorts/${cohort}/classroom/runs/${result.runId}/status`);
     for (const s of status.json.seats) { assert.equal(s.connection, null, `${s.seat_id} not connected`); assert.equal(s.token, null, `${s.seat_id} no learner token`); }
-    // #5395 docs: the lesson setting picker works on the default profile too.
+    // #5395 docs: the lesson setting picker works on the kids role too.
     const picker = await ask("GET", `/admin/cohorts/${cohort}/classroom/runs/${result.runId}/setting-options`);
     assert.equal(picker.status, 200, `setting-options ${picker.status} ${picker.json?.reason ?? ""}`);
     assert.equal(picker.json.options.filter((o) => o.selectable).length, 2, "both lesson versions are selectable");
-    // The pre-check follows the Service: a learner of this profile is refused when it really tries.
+    // Since testkit 0.1.17 a children's template seats no learner in its own cohort: the instructor's learner token
+    // request is refused, which is why this role reviews instructor surfaces only (docs table).
     const learner = await ask("POST", `/admin/cohorts/${cohort}/authoring/${REVIEW_OPS_COURSE}/versions/${REVIEW_OPS_VERSION}/participants`, { user: REVIEW_SEATS[0].student_id, hours: 1 });
-    assert.equal(learner.status, 200);
-    const refused = await ask("POST", "/v1/classroom/shares", { id: "review-negative-0002", recipient_id: "review-instructor", kind: "help", consent: true, duration_minutes: 60, content: { question: REVIEW_HELP_QUESTION } }, learner.json.token);
+    assert.equal(learner.status, 403);
+    assert.equal(learner.json?.reason, "template_not_reviewed");
+    // The help pre-check follows the Service: a learner token of this profile, signed directly, is refused sharing too.
+    const { issue } = await import("@hypeproof/service-testkit/src/lib/tokens.ts");
+    const { token: direct } = await issue({ u: REVIEW_SEATS[0].student_id, c: cohort, p: profile }, 1, TEST_SECRET);
+    const refused = await ask("POST", "/v1/classroom/shares", { id: "review-negative-0002", recipient_id: "review-instructor", kind: "help", consent: true, duration_minutes: 60, content: { question: REVIEW_HELP_QUESTION } }, direct);
     assert.equal(refused.status, 403, "the Service refuses sharing for this profile");
   } finally { db.close(); }
 });
@@ -304,7 +312,7 @@ const customerNames = (lines) => {
   return r.status;
 };
 
-await t("review profile: the default is one neutral execution template with the old default's traits", async () => {
+await t("review profile kids: one neutral execution template with the traits of the earlier customer kids profile", async () => {
   const kids = await reviewProfile(workerDir, "kids"), { getProfile } = await import("@hypeproof/service-testkit/src/profiles/index.ts");
   const old = getProfile(serviceProfile("kids-lower"));
   assert.equal(kids.execution_template, true);
@@ -315,7 +323,7 @@ await t("review profile: the default is one neutral execution template with the 
   await assert.rejects(reviewProfile(workerDir, "unknown-role"), /unknown review role/);
 });
 
-await t("review profile: the default IDs and name pass the customer-name check; the earlier default fails it (control)", async () => {
+await t("review profile kids: its IDs and name pass the customer-name check; the earlier customer kids profile fails it (control)", async () => {
   const kids = await reviewProfile(workerDir, "kids"), { getProfile } = await import("@hypeproof/service-testkit/src/profiles/index.ts");
   assert.equal(customerNames([kids.id, kids.session.cohort_id, kids.display_name ?? ""]), 0, "no customer name in the review IDs");
   const old = getProfile(serviceProfile("kids-lower"));
@@ -331,7 +339,7 @@ await t("review profile adult: one neutral adult template; its IDs and name pass
   assert.equal(customerNames([adult.id, adult.session.cohort_id, adult.display_name ?? ""]), 0);
 });
 
-await t("review profile adult: --ops on a fresh store seeds the help request, which the instructor opens and answers", async () => {
+await t("default review role adult: --ops on a fresh store seeds the help request, which the instructor opens and answers", async () => {
   const adult = await reviewProfile(workerDir, "adult"), cohort = adult.session.cohort_id, profile = adult.id;
   const { db, ask } = await reviewStore(cohort, profile);
   try {

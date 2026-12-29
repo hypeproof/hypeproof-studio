@@ -85,8 +85,12 @@ assert.deepEqual(Object.keys(body.session).sort(), ["ends_at", "profile_id", "se
 assert.deepEqual(Object.keys(body.paused).sort(), ["reason", "ts"]);
 assert.deepEqual(Object.keys(body.scope).sort(), ["can_start_session", "max_hours", "max_session_hours"]);
 assert.deepEqual(body.scope, { can_start_session: false, max_session_hours: 4, max_hours: 6 }, "caps default exactly as the Service enforces them");
+// minor_cohort + publishing: the Service testkit 0.1.17 chalk-state route adds them to each profile row
+// (dist/worker/src/routes/chalk-state.ts `audienceFields`). Pin bump only; the set stays closed.
 for (const p of body.profiles) {
-  assert.deepEqual(Object.keys(p).sort(), ["display_name", "id"], "profile rows carry id + display_name only");
+  assert.deepEqual(Object.keys(p).sort(), ["display_name", "id", "minor_cohort", "publishing"], "profile rows carry id, display_name, minor_cohort and publishing only");
+  assert.equal(typeof p.minor_cohort, "boolean");
+  assert.deepEqual(Object.keys(p.publishing).sort(), ["enabled", "strategy"]);
 }
 assert.deepEqual(body.profiles.map((p) => p.id), [COPYCLONE], "dashboard_hidden track excluded even though the issuer is scoped to it");
 assert.deepEqual(body.templates, [], "no execution template is activated in the shipped registry (#1006)");
@@ -101,7 +105,9 @@ assert.deepEqual(body.templates, [], "no execution template is activated in the 
     return r.json();
   };
   const scoped = await readState([COPYCLONE, TEASER]);
-  assert.deepEqual(scoped.templates, [{ id: TEASER, display_name: teaser.display_name, revision: teaser.version }]);
+  // Template rows carry the same minor_cohort + publishing fields as profile rows since testkit 0.1.17 (audienceFields).
+  assert.deepEqual(scoped.templates, [{ id: TEASER, display_name: teaser.display_name, revision: teaser.version,
+    minor_cohort: teaser.minor_cohort === true, publishing: { enabled: teaser.publishing?.enabled === true, strategy: teaser.publishing?.strategy ?? null } }]);
   assert.deepEqual((await readState([COPYCLONE])).templates, [], "flag without scope grants nothing");
   delete teaser.execution_template;
 }

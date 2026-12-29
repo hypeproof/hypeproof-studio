@@ -173,7 +173,7 @@ fi
 # 21. Default profile hardcoded (not from grep on all *.ts)
 # Old pattern: grep -h -m1 ... worker/src/profiles/*.ts (multiline)
 # New pattern: DEFAULT_PROFILE from one registry lookup (scripts/review-pr-profiles.mjs, #5394)
-if grep -q 'DEFAULT_PROFILE="$(review_profile kids profile)"' "$SCRIPT" && grep -q 'DEFAULT_COHORT="$(review_profile kids cohort)"' "$SCRIPT"; then
+if grep -q 'DEFAULT_PROFILE="$(review_profile adult profile)"' "$SCRIPT" && grep -q 'DEFAULT_COHORT="$(review_profile adult cohort)"' "$SCRIPT"; then
   ok "DEFAULT_PROFILE comes from one registry lookup (not grep on all *.ts)"
 else
   fail "DEFAULT_PROFILE registry lookup not found"
