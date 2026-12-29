@@ -1,10 +1,11 @@
 # 초대 좌석: 초대받은 사람이 Studio를 쓰는 방식 · 2026-11-13
 
-> 작성일 2026-11-13 · 상태: 초안(검토 대기) · 결정: Lab `docs/decisions/2026-11-12-studio-invite-only.md` · 근거: hypeproof/hypeproof-service#394, hypeproof/hypeproof-service#403 · 검증: [#3849](https://github.com/hypeproof/hypeproof-studio/issues/3849) · 검토: TJ-kr
+> 작성일 2026-11-13 · 상태: 초안(검토 대기) · 결정: Lab `docs/decisions/2026-11-12-studio-invite-only.md`, 초대 전용 부분은 `docs/decisions/2026-12-29-studio-free-start-open.md`로 대체 · 근거: hypeproof/hypeproof-service#394, hypeproof/hypeproof-service#403 · 검증: [#3849](https://github.com/hypeproof/hypeproof-studio/issues/3849) · 검토: TJ-kr
 
 ## 문제
 
-2026-11-12부터 Studio는 초대로만 들어온다. 초대받은 사람은 HypeProof가 AI 원가를 내는 좌석을 받는다. 이 좌석은
+Studio에는 초대로도 들어온다(2026-12-29부터 초대가 유일한 길은 아니다. 만 14세 이상이면 누구나 무료로 시작한다).
+초대받은 사람은 HypeProof가 AI 원가를 내는 좌석을 받는다. 이 좌석은
 앱 새 버전 없이 동작한다. Service가 초대 권한을 이미 출시된 앱이 켜는 `super` 이용권으로 보내기 때문이다.
 그런데 Studio 요구사항 문서에는 이 좌석을 설명하는 행이 없다. 개인 경로는 아직 무료 시작, 하루 다시 채움,
 이용권 구매로 적혀 있다(`studio-native-trial-ux.md`, `unified-studio-experience.md`, `access-budget-settlement.md`.

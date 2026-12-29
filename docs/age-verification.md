@@ -34,10 +34,11 @@ specific workshop cohort by the operating team, and the cohort itself carries
 the age band.
 
 The compliance question therefore reduces to: **can anyone other than the
-enrolled, age-known participants reach the model?** The gating chain below is
-designed so the answer is no.
+enrolled, age-known participants reach a classroom cohort?** The gating chain
+below is designed so the answer is no. It covers the classroom path only; the
+personal path, including the free start, is described next.
 
-## Personal accounts: 14+ only, invite-only access
+## Personal use: 14+ only, open free start
 
 Personal accounts are for people who self-declare they are **14 or older**.
 Under-14 signup is refused with “수업 참여 코드를 받아 시작해 주세요”. Lab
@@ -45,11 +46,19 @@ records the age declaration and required consent versions before Service
 creates an account. This declaration is an age gate, not independently verified
 identity or age evidence.
 
-Since 2026-11-12 Studio is invite-only (Lab decision record
-`2026-11-12-studio-invite-only.md`): an account gets model access only through
-an invite, which HypeProof pays for up to a monthly cap, or through Lab
-membership. There is no open public start, and no Studio pass is sold since
-2026-11-11. Under-14 learners join only through a class, or later through a
+Since 2026-12-29 anybody aged 14 or over starts Studio for free (Lab decision
+record `2026-12-29-studio-free-start-open.md`, which replaces the invite-only
+rule of 2026-11-12). This is an open public start: it needs no account, invite
+or code. The app asks whether the person is 14 or older, and Service refuses the
+free start when the answer is no. The answer is self-declared, like the one at
+account signup, and is not verified. Because of that, the
+inbound moderation screen always runs on the free start (Service profile
+`studio-open-trial`, `moderation: 'always'`). Each installation gets an amount of
+AI use for each day.
+
+An account can also get model access through an invite, which HypeProof pays for
+up to a cap, or through Lab membership. No Studio pass is sold since 2026-11-11.
+Under-14 learners join only through a class, or later through a
 guardian account with child profiles (planned, not built).
 
 Children's cohorts remain instructor-code-only. A personal account or its
@@ -57,10 +66,12 @@ invite grant never authorizes a minor cohort profile; classroom roster,
 moderation and guardian-consent controls below still apply. A Google identity
 alone grants no model access. Service must validate the account session and an
 owned, usable grant (an invite grant, a Lab member's access or a pass sold
-before 2026-11-11) for the personal path. The previous “no public signup”
-premise applies only to the classroom path, not to this account flow.
+before 2026-11-11) for the account path; the free start uses its own daily
+grant and no account. The previous “no public signup”
+premise applies only to the classroom path, not to the account flow or the
+free start.
 
-Studio currently exposes this flow only behind an off-by-default loopback
+Studio currently exposes the account flow only behind an off-by-default loopback
 preview flag. Local synthetic signup and native-app checks do not establish
 production legal approval, Google-provider acceptance or guardian consent.
 Production terms, privacy/overseas-transfer wording and the age policy remain
@@ -114,7 +125,8 @@ Properties worth stating explicitly:
 
 ## Why this satisfies "only intended users"
 
-The intended users of a given cohort are exactly the people the operating team
+This section is about the classroom path; the free start relies on the
+self-declared age described above. The intended users of a given cohort are exactly the people the operating team
 enrolled — a closed, named, age-known list. The chain above enforces that set
 end-to-end with per-request server-side checks, which is *stronger* than
 consumer-style age verification:
