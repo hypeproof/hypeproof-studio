@@ -756,7 +756,7 @@ struct SharedConversationView: View {
                     }
                     status
                     // Not below a send that needs attention or a card that waits for an answer: those must stay in view.
-                    if textSize.isAccessibilitySize && model.visibleInlineQuestion == nil && (model.cache.request == nil || model.cache.request?.status == "completed") { answerChoices }
+                    if textSize.isAccessibilitySize && AccountQuestion.startersFollowConversation(card: model.visibleInlineQuestion, requestStatus: model.cache.request?.status) { answerChoices }
                     Color.clear.frame(height: 1).id("sharedBottom")
                 }.padding(.horizontal, 16).padding(.vertical, 20).frame(maxWidth: 672).frame(maxWidth: .infinity)
                     .background {

@@ -15,7 +15,8 @@ final class ConversationStatus {
     /** @param reading the regular read runs; @param waiting an answer is on its way */
     String shown(String words,boolean problem,boolean reading,boolean waiting,long now){
         if(problem||waiting){news=true;return words;}
-        if(reading)return news?words:"";
+        // A read that starts meanwhile does not interrupt the confirmation: TalkBack would read it twice.
+        if(reading)return news?words:now<until?ReflectionModel.CHECKED:"";
         if(!words.equals(ReflectionModel.CHECKED))return words;
         if(news){news=false;until=now+STAYS;}
         return now<until?words:"";

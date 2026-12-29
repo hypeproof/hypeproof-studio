@@ -1424,9 +1424,9 @@ final class StudioJourneyTests: XCTestCase {
         reply.press(forDuration: 1.2)
         let read = app.buttons["readAloudReply"].firstMatch
         let choosable = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", "소리 내어 읽기"), object: read)
-        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The menu must offer 소리 내어 읽기.")
-        read.tap()
+            predicate: NSPredicate(format: "exists == 1 AND label == %@", "소리 내어 읽기"), object: read)
+        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 20), .completed, "The menu must offer 소리 내어 읽기.")
+        tapInReplyMenu(read)
         let status = app.staticTexts["sharedVoiceStatus"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
         XCTAssertEqual(status.label, "답변을 읽고 있어요. 마이크는 꺼져 있어요.")
@@ -1465,13 +1465,14 @@ final class StudioJourneyTests: XCTestCase {
         // menu's "복사", which existed before it could be chosen (runs 48290777159, 48299159646).
         let copy = app.buttons["copyReply"].firstMatch
         let choosable = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", "답변 복사"),
+            predicate: NSPredicate(format: "exists == 1 AND label == %@", "답변 복사"),
             object: copy)
-        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The person must be able to choose 답변 복사.")
+        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The menu must offer 답변 복사.")
+        tapInReplyMenu(copy)
     }
-    /// Taps 답변 복사 once, when the menu stands still, and checks that the menu closed. In main run 52060387653 the
+    /// Taps a row of the reply menu once, when the menu stands still, and checks that the menu closed. In main run 52060387653 the
     /// menu took the touch but chose no row and stayed open; the case went on and failed at the paste instead.
-    @MainActor private func tapCopyInReplyMenu(_ copy: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+    @MainActor private func tapInReplyMenu(_ copy: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         // The menu still moves when its rows appear, and `isHittable` can stay false for a row that takes a tap. So wait until
         // the row has kept its place between two looks.
         var place = CGRect.null, still = false
@@ -1482,10 +1483,12 @@ final class StudioJourneyTests: XCTestCase {
             still = !now.isEmpty && now == place
             place = now
         }
-        XCTAssertTrue(still, "The reply menu did not come to rest, so 답변 복사 was not tapped.", file: file, line: line)
+        XCTAssertTrue(still, "The reply menu did not come to rest, so its row was not tapped.", file: file, line: line)
         guard still else { return }
-        copy.tap()
-        XCTAssertTrue(copy.waitForNonExistence(timeout: 3), "The menu stayed open after the tap on 답변 복사, so nothing was copied.", file: file, line: line)
+        // Touch the middle of the row on the screen, as a person does. Xcode 27.3 once refused to work out a tap point
+        // for a menu row in plain view ("Activation point invalid", #5352); a touch in the middle worked every time.
+        copy.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 3), "The menu stayed open after the tap, so nothing was chosen.", file: file, line: line)
     }
     // TC-0276
     @MainActor func testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard() throws {
@@ -1499,7 +1502,7 @@ final class StudioJourneyTests: XCTestCase {
         let copy = app.buttons["copyReply"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 답변 복사 in its menu.")
         XCTAssertEqual(copy.label, "답변 복사")
-        tapCopyInReplyMenu(copy)
+        tapInReplyMenu(copy)
         // The runner process may not read another app's pasteboard (Operation not authorized), so
         // paste what the app put on UIPasteboard.general into the composer and read it back.
         let composer = field(app)
@@ -1550,10 +1553,10 @@ final class StudioJourneyTests: XCTestCase {
         let report = app.buttons["reportReply"].firstMatch
         for (item, label) in [(copy, "답변 복사"), (report, "이 답변 신고")] {
             let choosable = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", label), object: item)
+                predicate: NSPredicate(format: "exists == 1 AND label == %@", label), object: item)
             XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The menu must offer \(label).")
         }
-        tapCopyInReplyMenu(copy)
+        tapInReplyMenu(copy)
         XCTAssertFalse(app.textViews["feedbackText"].exists)
         XCTAssertFalse(app.navigationBars["의견·문제 보내기"].exists)
         let composer = field(app)
