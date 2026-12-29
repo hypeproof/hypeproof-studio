@@ -85,9 +85,9 @@ export async function syncStudioFolderRecord(store: StudioFolderStore, created?:
 /**
  * The one switch for the rule above, for every laptop at once. The core believes only the person's own setting
  * (`hypeproofChat.trustStudioFolders`), and nobody turns that on by hand on a class laptop, so while this is `true`
- * the app writes it, once. Off until a clean Mac and a Windows laptop have shown it (REQ-STUDIO-TRUST-OWN-FOLDERS).
+ * the app writes it, once. On since 2026-12-29 (Jay; REQ-STUDIO-TRUST-OWN-FOLDERS). `false` in a later release takes it back.
  */
-export const TRUST_STUDIO_FOLDERS_BY_DEFAULT = false;
+export const TRUST_STUDIO_FOLDERS_BY_DEFAULT = true;
 export const TRUST_SETTING = 'trustStudioFolders';
 /** Set while the value in the person's settings is ours, so that a later release with the switch off takes it back. */
 export const TRUST_SETTING_WRITTEN_KEY = 'hypeproofChat.trustStudioFoldersWritten';

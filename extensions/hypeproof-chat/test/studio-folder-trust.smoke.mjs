@@ -404,9 +404,9 @@ try {
   assert.equal(setting.scope, "machine");
   assert.equal(pure.HPS_STUDIO_FLAG, "hypeproofChat.trustStudioFolders");
 
-  // The switch: off in this release, and one constant. On, the app writes the person's own setting once; off again, it takes
+  // The switch: on, and one constant. On, the app writes the person's own setting once; off again, it takes
   // back only what it wrote.
-  assert.equal(TRUST_STUDIO_FOLDERS_BY_DEFAULT, false, "off until a clean Mac and a Windows laptop have shown it");
+  assert.equal(TRUST_STUDIO_FOLDERS_BY_DEFAULT, true, "folders Studio made open without the question (Jay, 2026-12-29)");
   assert.equal(`hypeproofChat.${TRUST_SETTING}`, pure.HPS_STUDIO_FLAG, "the app writes the setting the core reads");
   assert.match(ext, /await applyStudioFolderTrustSwitch\(TRUST_STUDIO_FOLDERS_BY_DEFAULT, \{\n[^\n]*inspect<boolean>\(TRUST_SETTING\)\?\.globalValue,\n[^\n]*update\(TRUST_SETTING, value, vscode\.ConfigurationTarget\.Global\),\n\s*\}, context\.globalState\);/, "wired to the person's own setting");
   assert.ok(ext.indexOf("await applyStudioFolderTrustSwitch(") < ext.indexOf("new ActivityConnections(context"), "before anything can open a folder");
@@ -440,5 +440,5 @@ try {
   fs.copyFileSync(patch, path.join(fake, "scripts/patches/core/hps-studio-folder-trust.patch"));
   run("bash", [path.join(fake, "scripts/stage-core-patches.sh")], fake);
   assert.deepEqual(fs.readdirSync(path.join(fake, "vscodium-base/patches/user")), ["99-hps-studio-folder-trust.patch"]);
-  console.log("PASS studio folder trust: leaf-only record, call site, patch apply, hook (flag/extension/Don't Trust/birth/copy/move/link), switch off");
+  console.log("PASS studio folder trust: leaf-only record, call site, patch apply, hook (flag/extension/Don't Trust/birth/copy/move/link), switch on");
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
