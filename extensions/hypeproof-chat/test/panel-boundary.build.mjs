@@ -23,6 +23,7 @@ export const PANEL_COMPONENTS = {
   "EvidenceDrawer.tsx": ["EvidenceDrawer"],
   "EvidencePanel.tsx": ["EvidencePanel"],
   "GoalStatusBar.tsx": ["GoalStatusBar"],
+  "HelpLight.tsx": ["HelpLight"],
   "HelpRequest.tsx": ["HelpRequest"],
   "InstructorInbox.tsx": ["InstructorInbox"],
   "LessonStepPanel.tsx": ["LessonStepPanel"],
