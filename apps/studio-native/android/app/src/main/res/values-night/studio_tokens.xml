@@ -10,6 +10,7 @@
     <color name="studio_on_primary">#0F0F10</color>
     <color name="studio_shard">#B5F20F</color>
     <color name="studio_tint">#B5F20F</color>
+    <color name="studio_on_tint">#0F0F10</color>
     <color name="studio_destructive">#FF7A66</color>
     <color name="studio_on_destructive">#0F0F10</color>
     <color name="studio_warning">#FFC24D</color>

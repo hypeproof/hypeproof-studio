@@ -1226,11 +1226,15 @@ final class StudioJourneyTests: XCTestCase {
         let app = launch("observation-import")
         let signIn = app.buttons["linkDesktop"]
         enabled(signIn); signIn.tap()
+        // The message box moves when sign-in ends; a tap aimed at its old place lands on an answer choice.
+        let entry = app.buttons["observationImportEntry"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
         let input = field(app)
         input.tap(); input.typeText("삼각형 넓이")
+        // On a slow machine the last letters arrive after typeText has returned.
+        valueContains(input, "삼각형 넓이")
         let draftBefore = input.value as? String
         XCTAssertTrue(draftBefore?.hasSuffix("삼각형 넓이") == true)
-        let entry = app.buttons["observationImportEntry"]
         enabled(entry); entry.tap()
         XCTAssertTrue(app.navigationBars["관찰 가져오기"].waitForExistence(timeout: 10))
         // Nothing is chosen on its own, and this build has no upload service: no send control at all.
@@ -2488,7 +2492,10 @@ final class StudioJourneyTests: XCTestCase {
         // What happened, then the way out, then the quieter actions; all on the edge of the message box.
         let failed = [app.staticTexts["sharedError"], app.buttons["sharedRetry"], app.buttons["sharedResponseStop"], app.buttons["retryConversationSync"]].map(\.frame)
         XCTAssertEqual(failed.map(\.minY), failed.map(\.minY).sorted(), "order of a failed send: \(failed)")
-        XCTAssertEqual(failed[0].minX, 16, accuracy: 1); XCTAssertEqual(failed[1].minX, 16, accuracy: 1)
+        // The notice holds the words and the one button, 14 pt inside its edge; the sign stands before the words.
+        XCTAssertEqual(failed[1].minX, 30, accuracy: 1); XCTAssertGreaterThan(failed[0].minX, failed[1].minX)
+        // Nothing runs here: the press gives the words back, so it does not promise to stop an answer.
+        XCTAssertEqual(app.buttons["sharedResponseStop"].label, "입력란에 가져오기")
         let pendingWords = app.scrollViews["conversationTimeline"].staticTexts.matching(NSPredicate(
             format: "identifier == 'sharedMessage' AND label == %@", "내 메시지. Keep my unfinished question"
         )).firstMatch

@@ -22,6 +22,8 @@ enum StudioToken {
     static let shard = dynamic(dark: 0xB5F20F, light: 0x8CC400)
     /// links, cursor, system controls and dialog buttons
     static let tint = dynamic(dark: 0xB5F20F, light: 0x0F0F10)
+    /// label on a system button that is filled with tint
+    static let onTint = dynamic(dark: 0x0F0F10, light: 0xFFFFFF)
     /// fill of a destructive button, and problem text
     static let destructive = dynamic(dark: 0xFF7A66, light: 0xC22A14)
     /// label on destructive

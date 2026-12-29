@@ -76,6 +76,23 @@ class DesignTokenTest(unittest.TestCase):
         self.assertIn('.frame(minWidth: StudioToken.touchTarget + 1, minHeight: StudioToken.touchTarget + 1)', SWIFT)
         self.assertIn('getDimensionPixelSize(R.dimen.studio_touch_target)', JAVA)
 
+    def test_a_system_button_filled_with_the_accent_names_its_own_label_colour(self):
+        # The system writes white on such a button, which nobody can read on lime.
+        worse = copy.deepcopy(TOKENS); worse['colors']['on_tint']['dark'] = '#FFFFFF'
+        self.assertEqual([line.split(':')[0] for line in tool.problems(worse)], ['on_tint on tint (dark)'])
+        found = 0
+        for path in sorted((NATIVE / 'ios/App').glob('*.swift')):
+            if path.name == 'HPStudioApp.swift':
+                continue  # the device notebook has its own accent and sets the label beside it
+            lines = path.read_text(encoding='utf-8').splitlines()
+            for number, line in enumerate(lines):
+                if re.search(r'\.(?:borderedProminent|glassProminent)\b', line):
+                    found += 1
+                    label = '\n'.join(lines[max(0, number - 4):number + 1])
+                    self.assertIn('.foregroundStyle(StudioToken.onTint)', label, f'{path.name}:{number + 1}')
+                    self.assertNotIn('colorScheme', label, 'the token holds both looks; a fallback colour was black on black in light')
+        self.assertGreater(found, 0)
+
     def test_no_colour_is_written_by_hand_in_the_conversation_screens(self):
         for path in (NATIVE / 'ios/App/SharedConversationView.swift', NATIVE / 'ios/App/StudioButtons.swift',
                      NATIVE / 'ios/App/StudioText.swift', JAVA_DIR / 'StudioButtons.java', JAVA_DIR / 'StudioText.java'):

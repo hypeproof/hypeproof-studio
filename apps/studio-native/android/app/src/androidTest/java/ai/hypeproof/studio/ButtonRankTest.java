@@ -23,6 +23,7 @@ public class ButtonRankTest {
     private Context context;
     private ActivityScenario<QuestionActivity> app;
     private volatile String status;
+    private volatile boolean offline;
     private volatile java.util.concurrent.CountDownLatch held;
     @Rule public final org.junit.rules.TestRule deviceFocus=UiSync.deviceFocusRule();
 
@@ -32,6 +33,7 @@ public class ButtonRankTest {
         File dir=new File(context.getNoBackupFilesDir(),"reflection");if(dir.isDirectory())for(File f:Objects.requireNonNull(dir.listFiles()))Files.delete(f.toPath());
         QuestionActivity.testTransport=(path,body,bearer,cancel)->{
             NativeDeviceSignIn.Reply read=SignedInReadFixture.read(path,body,bearer,"rank-account","rank-session");if(read!=null)return read;
+            if(offline)throw new java.io.IOException("offline");
             if(!path.equals("/me/reflection"))throw new java.io.IOException("No live endpoint in fixture");
             java.util.concurrent.CountDownLatch hold=held;if(hold!=null)hold.await(10,java.util.concurrent.TimeUnit.SECONDS);
             JSONArray messages=new JSONArray();Object turn=JSONObject.NULL;
@@ -101,6 +103,21 @@ public class ButtonRankTest {
         open("running");await("waiting is shown",a->line(a).equals(ConversationStatus.WAITING));
         app.onActivity(a->((View)UiSync.field(a,"composer")).requestFocus());
         await("also with the message box in use",a->((View)UiSync.field(a,"composer")).hasFocus()&&line(a).equals(ConversationStatus.WAITING));
+    }
+    /** A problem stands in a box with a sign and one button; when it is over, the line is plain again. */
+    @Test public void aProblemIsANoticeWithOneButton()throws Exception{
+        open("completed");check("conversation","다시 답하기",1);
+        app.onActivity(a->{assertNull(((View)UiSync.field(a,"notice")).getBackground());assertEquals(View.GONE,((View)UiSync.field(a,"again")).getVisibility());});
+        offline=true;app.onActivity(a->((ReflectionModel)UiSync.field(a,"model")).refresh());
+        await("the notice",a->!((ReflectionModel)UiSync.field(a,"model")).displayError().isEmpty()&&((View)UiSync.field(a,"notice")).getBackground()!=null);
+        check("a problem","대화 다시 확인",1);
+        app.onActivity(a->{
+            assertEquals(View.VISIBLE,((View)UiSync.field(a,"noticeSign")).getVisibility());
+            assertEquals(a.getColor(R.color.studio_text),((android.widget.TextView)UiSync.field(a,"status")).getCurrentTextColor());
+            assertEquals(View.VISIBLE,((View)UiSync.field(a,"voiceHint")).getVisibility());
+        });
+        offline=false;app.onActivity(a->((View)UiSync.field(a,"again")).performClick());
+        await("plain again",a->((View)UiSync.field(a,"notice")).getBackground()==null&&((View)UiSync.field(a,"again")).getVisibility()==View.GONE);
     }
     /** No size limit for the line that carries every error: at double text size it is at least the 13 sp it always had. */
     @Test public void anErrorGrowsWithTheTextSize()throws Exception{
