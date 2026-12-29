@@ -3,7 +3,7 @@
 // mouse input and the message it posts to the host is read.
 //
 // Run: node --experimental-strip-types test/start-page-question-first-browser.smoke.mjs
-import { after, before, test } from 'node:test';
+import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -16,6 +16,8 @@ const browserTest = bin ? {} : { skip: 'NOT RUN: no Chromium' };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 let browser, css, js;
+// One suite, so the browser closes when the test finishes rather than waiting for an idle event loop.
+describe('built signed-out start screen', () => {
 before(async () => {
   if (!bin) return;
   const root = fileURLToPath(new URL('..', import.meta.url));
@@ -65,4 +67,5 @@ test('test_tc_1455_signed_out_start_screen_shows_the_question_button_and_no_maki
   await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1 });
   const posted = await browser.evaluate('window.__toHost.map(m=>m.type)');
   assert.ok(posted.includes('openPersonalReflection'), `the press reaches the host: ${posted}`);
+});
 });

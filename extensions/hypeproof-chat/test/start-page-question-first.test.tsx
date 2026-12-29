@@ -2,7 +2,7 @@
 // real startState message and the real button press; the host message is read from the webview's own post.
 import React, { act } from 'react';
 import assert from 'node:assert/strict';
-import { test, before, after } from 'node:test';
+import { describe, test as nodeTest, before, after } from 'node:test';
 import { createRoot } from 'react-dom/client';
 import { createRequire } from 'node:module';
 const { JSDOM } = createRequire(process.cwd() + '/package.json')('jsdom');
@@ -28,12 +28,27 @@ const compact = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, '');
 const stepTitles = () => [...document.querySelectorAll('.studio-process > div')].map(d => `${d.querySelector('span')!.textContent} ${d.querySelector('strong')!.textContent}`);
 const entry = () => document.querySelector<HTMLButtonElement>(ENTRY);
 
-before(async () => {
-  const { StartPage } = await import('../webview-ui/src/StartPage');
-  root = createRoot(document.getElementById('root')!);
-  await act(async () => root.render(<StartPage />));
+// A failing test is remembered so the explicit exit below keeps a failing exit code.
+let failed = false;
+const test = (name: string, fn: () => Promise<void>) => nodeTest(name, async () => {
+  try { await fn(); } catch (error) { failed = true; throw error; }
 });
-after(async () => { await act(async () => root.unmount()); dom.window.close(); });
+
+// The tests sit in one suite so its after hook runs when they finish. A top-level after hook only runs when
+// the event loop drains, and the imported screen modules keep it from draining, so the process would never
+// end. Like the other start-page tests, the process is ended explicitly once the suite is done.
+describe('signed-out start screen asks the first question', () => {
+before(async () => {
+  try {
+    const { StartPage } = await import('../webview-ui/src/StartPage');
+    root = createRoot(document.getElementById('root')!);
+    await act(async () => root.render(<StartPage />));
+  } catch (error) { failed = true; throw error; }
+});
+after(async () => {
+  try { await act(async () => root?.unmount()); } finally { dom.window.close(); }
+  setTimeout(() => process.exit(failed ? 1 : 0), 200).unref();
+});
 
 // TC-1451
 test('test_tc_1451_signed_out_headline_is_the_first_question', async () => {
@@ -113,4 +128,5 @@ test('test_tc_1454_signed_in_and_automation_start_screens_keep_their_words', asy
   await update(signedIn);
   assert.equal(compact(entry()!.textContent), compact('나의 질문 →'));
   assert.deepEqual(stepTitles(), ['01 목표 정하기', '02 함께 만들기', '03 직접 검토하기']);
+});
 });
