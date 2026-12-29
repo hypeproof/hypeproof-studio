@@ -332,7 +332,9 @@ struct SharedConversationView: View {
                             showAIConsent = false
                             model.send()
                         } label: {
-                            Text("동의하고 보내기").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                            let label = Text("동의하고 보내기").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                            // The system writes white on this fill, also on lime in dark. While off, the button keeps the system's grey.
+                            if model.canSend { label.foregroundStyle(StudioToken.onTint) } else { label }
                         }.buttonStyle(.borderedProminent).disabled(!model.canSend).accessibilityIdentifier("aiConsentAccept")
                         Button { showAIConsent = false } label: {
                             Text("보내지 않기").frame(maxWidth: .infinity, minHeight: 44)
