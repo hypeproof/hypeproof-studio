@@ -850,7 +850,7 @@
         "GRD-24"
       ],
       "inline_prefixes": [],
-      "sha256": "bbb1f433c132295c0bc5d358e92d082becc48bfb488a3e632767981da9cae014",
+      "sha256": "82db4eeb5ac80fd1306c1079157789507dce7a890376f5ef14a4efe7848690ca",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/guardian-child-profile.md",
