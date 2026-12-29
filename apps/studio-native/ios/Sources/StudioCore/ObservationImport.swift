@@ -59,10 +59,11 @@ public struct ObservationSendPolicy: Equatable, Sendable {
 }
 
 public enum AttachmentCheck: Equatable, Sendable {
-    case accepted, tooLarge, unsupported
+    case accepted, tooLarge, unsupported, unknownSize
     public var reason: String? {
         switch self {
         case .accepted: return nil
+        case .unknownSize: return "파일 크기를 확인할 수 없어요. 다른 파일을 골라 주세요."
         case .tooLarge: return "파일이 너무 커요. 10MB 이하로 골라 주세요."
         case .unsupported: return "지원하지 않는 파일이에요. 사진, PDF, 텍스트 파일을 골라 주세요."
         }
@@ -72,8 +73,9 @@ public enum AttachmentCheck: Equatable, Sendable {
 public enum AttachmentValidator {
     public static let maxBytes = 10 * 1024 * 1024
     public static let supported: Set<String> = ["jpg", "jpeg", "png", "heic", "pdf", "txt"]
-    public static func check(name: String, bytes: Int) -> AttachmentCheck {
+    public static func check(name: String, bytes: Int?) -> AttachmentCheck {
         guard supported.contains((name as NSString).pathExtension.lowercased()) else { return .unsupported }
+        guard let bytes else { return .unknownSize }
         return bytes > maxBytes ? .tooLarge : .accepted
     }
 }
@@ -87,6 +89,19 @@ public struct ObservationMaterial: Equatable, Identifiable, Sendable {
 
 public enum ObservationPickResult: Equatable, Sendable {
     case picked(ObservationMaterial), permissionDenied, cancelled
+    /// The picked file's size could not be read; it is never treated as 0 bytes.
+    case unreadableSize(name: String)
+
+    /// Opens the URL's security-scoped access before reading the size and closes it afterwards (only when opened).
+    public static func fromPickedFile(_ url: URL) -> ObservationPickResult {
+#if canImport(Darwin)
+        let opened = url.startAccessingSecurityScopedResource()
+        defer { if opened { url.stopAccessingSecurityScopedResource() } }
+#endif
+        let name = url.lastPathComponent
+        guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else { return .unreadableSize(name: name) }
+        return .picked(ObservationMaterial(id: name, name: name, bytes: size))
+    }
 }
 
 /// The import screen's state: the draft text, the chosen project and the chosen materials.
@@ -102,6 +117,8 @@ public struct ObservationImportState: Equatable, Sendable {
         switch result {
         case .permissionDenied: message = "사진·파일 접근이 허용되지 않았어요. 적던 내용은 그대로예요."
         case .cancelled: message = nil
+        case .unreadableSize(let name):
+            message = AttachmentValidator.check(name: name, bytes: nil).reason
         case .picked(let material):
             let check = AttachmentValidator.check(name: material.name, bytes: material.bytes)
             if let reason = check.reason { message = reason; return }
