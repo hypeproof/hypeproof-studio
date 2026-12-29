@@ -186,7 +186,7 @@ label small{color:var(--hp-mute)}
 <p>저장한 초안을 바꿀 수 없는 <strong>리허설 후보</strong>로 고정한 뒤, 강사 권한이 아닌 학생 코드로 Studio에서 실제로 실행해 봅니다. 후보를 고정하거나 코드를 발급한 것만으로는 준비가 끝나지 않습니다.</p>
 <details><summary>버전 정보</summary><label>버전 이름<input id="version" placeholder="자동 생성"></label>
 <button id="version-load">버전 확인</button><p id="version-approval"></p><pre id="version-view" aria-live="polite"></pre></details><button id="freeze" disabled>저장한 초안을 리허설 후보로 고정</button><p id="completion" role="status"></p>
-<label>리허설 학생 ID<input id="rehearsal-learner" autocomplete="off" placeholder="예: rehearsal-t1"></label><small>세션 콘솔에서 연습 세션을 열고 이 ID를 명단에 등록한 뒤 발급하세요. 실제 학생 ID 대신 리허설 전용 ID를 쓰세요.</small>
+<label>리허설 학생 ID<input id="rehearsal-learner" autocomplete="off" placeholder="예: rehearsal-t1"></label><small>세션 콘솔에서 연습 세션을 열고 이 ID를 명단에 등록한 뒤 발급하세요. 실제 학생 ID 대신 리허설 전용 ID를 쓰세요. 단, 14세 미만 어린이가 들어오는 수업 틀에서 바로 리허설할 때는 본인의 강사 ID를 쓰세요. 다른 ID로는 코드가 나오지 않습니다.</small>
 <button id="rehearsal-issue" type="button" disabled>이 후보로 리허설 코드 발급</button>
 <label>리허설 코드<input id="rehearsal-token" type="password" readonly autocomplete="off"></label><button id="rehearsal-copy" type="button">리허설 코드 복사</button>
 <p><small>Studio에서 이 코드로 들어가 단계마다 화면을 열어 보고 AI에게 한 번 이상 물어본 뒤 ‘리허설 결과 보내기’를 누르세요. 결과는 Service가 그 코드로 실제 실행된 요청과 맞춰 판정합니다.</small></p>
