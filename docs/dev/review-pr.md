@@ -41,10 +41,10 @@ Step 4 issues a local instructor token and writes it to a file in the review wor
 
 `--ops` (with `--student-session`) prepares the local Service for instructor surfaces that need classroom operations: the seat board, pause, pairing and join codes, class wrap-up, materials, and the live board sections (#5355). It is off by default; without it nothing below happens.
 
-1. The local `.dev.vars` gets `HPS_CLASSROOM_OPS="enabled"`.
+1. The local `.dev.vars` gets `HPS_CLASSROOM_OPS="enabled"` and `HPS_LESSON_BINDINGS="enforce"`. Without the second line, the local Service refuses lesson settings with 503 `lesson_bindings_not_enforced` (#5380).
 2. After `schema.sql`, the local D1 gets the classroom migrations that the Service test harness applies (`CLASSROOM_MIGRATIONS_AFTER_SCHEMA`). Each is `CREATE ... IF NOT EXISTS`, so a re-run succeeds.
 3. The review instructor token also carries the ops scopes that Studio's classroom e2e gives an instructor. The scope, cohort, profile and lifetime are otherwise unchanged.
-4. Before the Dev app starts, the script opens the review session, adds two synthetic seats to the roster, freezes a two-step synthetic lesson and configures the class run with every ops flag. It prints one line: `Ops: class run <id> configured (2 synthetic seats); ops scopes active.`
+4. Before the Dev app starts, the script opens the review session, adds two synthetic seats to the roster, freezes a two-step synthetic lesson and configures the class run with every ops flag. Then it freezes a second version of the same lesson. The run keeps the first version; the lesson setting picker offers the second one. It prints one line: `Ops: class run <id> configured (2 synthetic seats); ops scopes active.`
 
 ```bash
 bash scripts/review-pr.sh <PR> --with-chalk --chalk-ref <branch> --provider claude --student-session --ops

@@ -11,7 +11,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mintReviewOpsIssuer, reviewOpsCapabilities, parseIssuerArgs } from "../review-pr-ops-issuer.mjs";
 import { isMainModule } from "../review-pr-main.mjs";
-import { classroomMigrations, opsFlags, setupReviewRun, assertLocalBase, summaryLine, REVIEW_SEATS } from "../review-pr-ops.mjs";
+import { classroomMigrations, opsFlags, setupReviewRun, assertLocalBase, summaryLine, REVIEW_SEATS, REVIEW_OPS_VERSION, REVIEW_OPS_SETTING_VERSION } from "../review-pr-ops.mjs";
 
 const workerDir = dirname(fileURLToPath(import.meta.resolve("@hypeproof/service-testkit/wrangler.toml")));
 const { localOps } = await import("@hypeproof/service-testkit/test/harness/classroom-ops.mjs");
@@ -94,6 +94,39 @@ await t("setup: run configured with two synthetic seats, every flag, the frozen 
     const line = summaryLine(result);
     assert.match(line, /^Ops: class run \S+ configured \(2 synthetic seats\); ops scopes active\.$/);
     assert.ok(!line.includes(token), "summary carries no token");
+  } finally { local.close(); }
+});
+
+// #5380 — review-pr.sh --ops writes HPS_LESSON_BINDINGS="enforce" to the local .dev.vars; the env object stands in for it.
+await t("lesson settings: with bindings enforced the picker lists the run version and a second selectable version", async () => {
+  const local = await freshOps({ ownership: "strict" });
+  try {
+    local.env.HPS_LESSON_BINDINGS = "enforce";
+    const { token } = await mintReviewOpsIssuer(workerDir, issuerArgs(local.cohort, local.profile), TEST_SECRET);
+    const result = await setupReviewRun({ request: requester(local, token), cohort: local.cohort, profile: local.profile, flags: await opsFlags(workerDir), student: "review-student-1" });
+    assert.deepEqual(result.versions, [REVIEW_OPS_VERSION, REVIEW_OPS_SETTING_VERSION]);
+    const pinned = JSON.parse(local.db.prepare("SELECT lesson_json FROM class_run_ops WHERE class_run_id=?").get(result.runId).lesson_json);
+    assert.equal(pinned.version, REVIEW_OPS_VERSION, "the run keeps the first version");
+    const r = await requester(local, token)("GET", `/admin/cohorts/${local.cohort}/classroom/runs/${result.runId}/setting-options`);
+    assert.equal(r.status, 200, `setting-options ${r.status} ${r.json?.reason ?? ""}`);
+    assert.equal(r.json.run_version, REVIEW_OPS_VERSION);
+    const byVersion = Object.fromEntries(r.json.options.map((o) => [o.version, o]));
+    assert.deepEqual(Object.keys(byVersion).sort(), [REVIEW_OPS_VERSION, REVIEW_OPS_SETTING_VERSION].sort());
+    assert.equal(byVersion[REVIEW_OPS_VERSION].is_run_version, true);
+    assert.equal(byVersion[REVIEW_OPS_SETTING_VERSION].is_run_version, false);
+    assert.equal(byVersion[REVIEW_OPS_SETTING_VERSION].selectable, true, `second version reason: ${byVersion[REVIEW_OPS_SETTING_VERSION].reason}`);
+  } finally { local.close(); }
+});
+
+await t("negative: without the bindings env the same picker read answers 503 lesson_bindings_not_enforced", async () => {
+  const local = await freshOps({ ownership: "strict" });
+  try {
+    local.env.HPS_LESSON_BINDINGS = undefined;
+    const { token } = await mintReviewOpsIssuer(workerDir, issuerArgs(local.cohort, local.profile), TEST_SECRET);
+    const result = await setupReviewRun({ request: requester(local, token), cohort: local.cohort, profile: local.profile, flags: await opsFlags(workerDir), student: "review-student-1" });
+    const r = await requester(local, token)("GET", `/admin/cohorts/${local.cohort}/classroom/runs/${result.runId}/setting-options`);
+    assert.equal(r.status, 503);
+    assert.equal(r.json?.reason, "lesson_bindings_not_enforced");
   } finally { local.close(); }
 });
 

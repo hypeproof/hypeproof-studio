@@ -4,8 +4,8 @@
 //     migrations <worker-dir>
 //       prints the classroom migration files the Service test harness applies after schema.sql, one per line
 //   node … scripts/review-pr-ops.mjs setup <worker-dir> <base-url> <issuer-token-file> <cohort> <profile> <student-token-out>
-//       opens the class session, adds two synthetic seats to the roster, freezes a two-step synthetic lesson
-//       and configures the run with every ops flag; prints one line
+//       opens the class session, adds two synthetic seats to the roster, freezes a two-step synthetic lesson,
+//       configures the run with every ops flag, then freezes a second version for lesson settings; prints one line
 //
 // Local only: a base URL that is not http on a loopback host is refused before any request. Token values
 // are read from and written to files; they are never printed, and Service error bodies are not echoed.
@@ -21,6 +21,8 @@ export const REVIEW_SEATS = [
 ];
 export const REVIEW_OPS_COURSE = "review-ops-lesson";
 export const REVIEW_OPS_VERSION = "m2026.12.28-1";
+// A second frozen version of the same course, so the lesson setting picker has a version to switch to (#5380).
+export const REVIEW_OPS_SETTING_VERSION = "m2026.12.28-2";
 
 const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"];
 
@@ -50,10 +52,11 @@ export async function opsFlags(workerDir) {
   return Object.fromEntries(OPS_FLAGS.map((f) => [f, true]));
 }
 
-function lessonDesign() {
-  const step = (id, title) => ({ id, title, instructions: `검수용 합성 단계\n제출 증거: ${id}.md`, hint: "", acceptance: "검수용 합성 기준" });
+function lessonDesign(revision = 1) {
+  const mark = revision > 1 ? ` ${revision}` : "";
+  const step = (id, title) => ({ id, title, instructions: `검수용 합성 단계${mark}\n제출 증거: ${id}.md`, hint: "", acceptance: "검수용 합성 기준" });
   return {
-    schema: "hps-session-design/1", title: "검수용 합성 수업", audience: "검수용 합성 사용자", duration_minutes: 60,
+    schema: "hps-session-design/1", title: `검수용 합성 수업${mark}`, audience: "검수용 합성 사용자", duration_minutes: 60,
     objective: "강사 운영 화면 검수", prerequisites: "없음", starter: "연습 폴더",
     steps: [step("intro", "시작"), step("build", "만들기")],
   };
@@ -87,7 +90,10 @@ export async function setupReviewRun({ request, cohort, profile, flags, student,
   const run = await step("class run configure", "PUT", `/admin/cohorts/${cohort}/classroom/runs/${runId}`, {
     expected_roster_revision: 0, seats: REVIEW_SEATS, flags, lesson: { course_id: REVIEW_OPS_COURSE, version: REVIEW_OPS_VERSION },
   });
-  return { runId, seats: run.seats, flags: run.flags };
+  // The run keeps REVIEW_OPS_VERSION; the second version is only something a lesson setting can point to.
+  await step("lesson draft 2", "PUT", authoring, { profile_id: profile, request_id: randomUUID(), expected_revision: 1, content: lessonDesign(2) });
+  await step("lesson freeze 2", "PUT", `${authoring}/versions/${REVIEW_OPS_SETTING_VERSION}`, { expected_revision: 2 });
+  return { runId, seats: run.seats, flags: run.flags, versions: [REVIEW_OPS_VERSION, REVIEW_OPS_SETTING_VERSION] };
 }
 
 export function summaryLine(result) {
