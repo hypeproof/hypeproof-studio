@@ -1,4 +1,4 @@
-// #19 — the real Service coach route, as shipped in the pinned testkit (@hypeproof/service-testkit 0.1.15). The testkit
+// #19 — the real Service coach route, as shipped in the pinned testkit (@hypeproof/service-testkit, route since 0.1.15). The testkit
 // carries the Service's own subscription coach test (real routing, SQLite, the real token verifier, the real chat gate):
 // the subscription download returns `system`, byte-equal to the server path's first block, and the server path keeps its
 // text. This studio test runs that file and requires it to pass, so the studio pin is checked against the real route.

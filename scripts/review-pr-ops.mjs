@@ -175,7 +175,7 @@ async function seedHelpRequest({ step, cohort, runId, version }) {
 export function summaryLine(result) {
   const help = result.help ?? { state: "OK", requests: result.helpRequests ?? 0 };
   const seed = help.state === "OK" ? `help seed: OK (${help.requests} open help request)`
-    : help.state === "SKIPPED" && help.reason === "minor_profile" ? "help seed: SKIPPED (minor_profile: the Service turns sharing off for this profile; use --profile with an adult profile to seed one)"
+    : help.state === "SKIPPED" && help.reason === "minor_profile" ? "help seed: SKIPPED (minor_profile: the Service turns sharing off for this profile; use --profile adult to seed one)"
     : `help seed: ${help.state} (${help.reason})`;
   return `Ops: class run ${result.runId} configured (${result.seats} synthetic seats); ops scopes active; ${seed}.`;
 }
