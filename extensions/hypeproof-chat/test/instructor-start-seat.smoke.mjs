@@ -1,0 +1,234 @@
+// chalk#193 — (1) a start with a stored issuer shows no surface (initialSurface 'skip'); the seat is decided at start,
+// with no chat view, so an instructor seat sees the Chalk panel without opening the palette. A learner start is
+// unchanged: the decision is never called on a learner branch, and a learner token keeps the learner slot.
+// (2) 강사 모드 열기 with account sign-in off says why and offers [강사 토큰 입력].
+// The provider harness is the one in return-activates-chalk.smoke.mjs (real prototype, real ChalkContractHost).
+// Run: node --experimental-strip-types test/instructor-start-seat.smoke.mjs
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+const ext = fileURLToPath(new URL('..', import.meta.url));
+const require = createRequire(import.meta.url);
+const bundle = await build({
+  stdin: { contents: [
+    "export { ChatPanelProvider } from './src/chatPanelProvider';",
+    "export { ISSUER_TOKEN_KEY } from './src/mintStudentTokenHelpers';",
+    "export { ACTIVITY_TOKEN_KEY as TOKEN_KEY } from './src/activityConnections';",
+    "export { ChalkContractHost } from './src/chalkContract';",
+    "export { restoreInitialSurface } from './src/initialSurface';",
+    "export * as Seat from './src/instructorSeatChoice';",
+  ].join('\n'), resolveDir: ext, loader: 'ts' },
+  bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false, logLevel: 'error',
+});
+const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'instructor-start-seat-')));
+const work = path.join(tmp, 'work'); fs.mkdirSync(work);
+const home = path.join(tmp, 'home'); fs.mkdirSync(home);
+const toUri = p => ({ fsPath: p, path: p, scheme: 'file' });
+const inert = { get: (t, k) => (k in t ? t[k] : typeof k === 'symbol' ? undefined : new Proxy(function () {}, inert)), apply: () => new Proxy(function () {}, inert), construct: () => new Proxy({}, inert) };
+let runtime = 'chalk-extension';
+const commands = [];
+const ws = { folder: work };
+const vscode = new Proxy({
+  env: { appName: 'HypeProof Studio' },
+  window: { showWarningMessage: async () => undefined, showInformationMessage: async () => undefined, withProgress: async (_o, task) => task({ report() {} }), createOutputChannel: () => ({ appendLine() {} }) },
+  ProgressLocation: { Window: 10, Notification: 15 },
+  workspace: { getConfiguration: () => ({ get: (k, fallback) => (k === 'instructorRuntime' ? runtime : fallback) }), get workspaceFolders() { return [{ uri: toUri(ws.folder), name: 'w' }]; }, textDocuments: [] },
+  Uri: { joinPath: () => toUri('/ext'), file: toUri },
+  ViewColumn: { One: 1 },
+  commands: { executeCommand: async (...a) => { commands.push(a); return undefined; }, registerCommand: () => ({ dispose() {} }) },
+  EventEmitter: class { event = () => ({ dispose() {} }); fire() {} dispose() {} },
+}, inert);
+const unref = fn => (...a) => { const t = fn(...a); t?.unref?.(); return t; };
+const mod = { exports: {} };
+vm.runInNewContext(bundle.outputFiles[0].text, { module: mod, exports: mod.exports, require: id => (id === 'vscode' ? vscode : require(id)), console, Buffer, process, crypto: globalThis.crypto, Response, URL, AbortController, AbortSignal, setTimeout: unref(setTimeout), clearTimeout, setInterval: unref(setInterval), clearInterval,
+  __filename: path.join(ext, 'src/extension.ts'), __dirname: ext, TextEncoder, TextDecoder, structuredClone, queueMicrotask, performance, URLSearchParams, Headers, Request, fetch: async () => new Response('{}', { status: 200 }) });
+const { ChatPanelProvider, ISSUER_TOKEN_KEY, TOKEN_KEY, ChalkContractHost, restoreInitialSurface, Seat } = mod.exports;
+assert.ok(ChatPanelProvider && ISSUER_TOKEN_KEY && TOKEN_KEY && ChalkContractHost && restoreInitialSurface && Seat, 'bundle exports');
+
+const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+const LIVE = `${b64({ u: 'learner-1', c: 'cohort-1', p: 'profile-1', exp: Math.floor(Date.now() / 1000) + 3600 })}.sig`;
+// A sentinel stands in for the instructor credential: it must never reach an argument, a log or an output.
+const ISSUER_SENTINEL = 'ISSUER-SENTINEL-start-193';
+const personal = { profile_id: 'p', activity_id: 'a'.repeat(64), activity_kind: 'personal', minor_cohort: false, sdk_tools: { read: true, write: true, shell: true }, tools: {}, learning_wiki: { enabled: true } };
+const HISTORY = [];
+const ACTIVATE = 'hypeproof.chalk.activateInstructor';
+
+function instructorMode(verdict) {
+  const base = {
+    _v: null, pending: null,
+    get isInstructor() { return this._v; },
+    get verifiedServerUrl() { return undefined; },
+    async checkInstructorMode(issuer) { if (!issuer) { this._v = false; return false; } this._v = verdict; return verdict; },
+    reset() { this._v = null; },
+    async revertModelOnTurnError() {}, handleAutoReadResult() { return null; }, async fetchInstructorBrief() { return undefined; },
+  };
+  return new Proxy(base, { get: (t, k) => (k in t ? Reflect.get(t, k, t) : () => undefined), set: (t, k, v) => { t[k] = v; return true; } });
+}
+
+/** A provider with the real prototype and a real ChalkContractHost on a recording bus. `reads`/`writes` log secret access. */
+function seat({ secrets, profile = personal, verdict = true, run = 'chalk-extension' }) {
+  const store = new Map(Object.entries(secrets));
+  const reads = [];
+  const global = new Map();
+  const posts = [];
+  const context = {
+    subscriptions: [], extensionUri: toUri('/ext'), extensionPath: '/ext', extension: { packageJSON: {} },
+    globalState: { get: k => global.get(k), update: async (k, v) => { global.set(k, v); }, keys: () => [...global.keys()] },
+    workspaceState: { get: (_k, f) => f, update: async () => {} },
+    globalStorageUri: toUri(tmp), storageUri: toUri(tmp),
+    secrets: { get: async k => { reads.push(k); return store.get(k); }, store: async (k, v) => { store.set(k, v); }, delete: async k => { store.delete(k); }, onDidChange: () => ({ dispose() {} }) },
+  };
+  const h = Object.create(ChatPanelProvider.prototype);
+  const taskStore = new Proxy({ scope: 's', getView: () => ({ activeTaskId: 't1' }), isTemporary: () => false, getDraft: () => ({}), getHistory: () => HISTORY, append: async () => {} }, { get: (t, k) => (k in t ? t[k] : () => undefined) });
+  Object.assign(h, {
+    context, cachedProfile: profile, lastProfileFailure: null, profileGeneration: 0,
+    loadAccess: async () => {}, refreshCrDirectorContext: async () => {},
+    _instructorMode: instructorMode(verdict), prepareTaskWorkspace: async () => {}, currentTaskStore: () => taskStore,
+    getCoach: () => ({ name: 'HypeProof' }), sitePublisher: () => ({ available: () => false }), servedWorkspaceRoot: work,
+    preview: { setAskAboutFileEnabled: () => {}, setReviewBar: () => {} },
+    classWindowSource: () => null,
+   
+    post: async m => { posts.push(JSON.parse(JSON.stringify(m))); return true; },
+    postDenialNotice: async () => {},
+    resolveCoachCwd: () => work,
+    provenanceRecorder: () => ({ unobserved: () => {} }),
+    ensureProfile: async () => profile,
+    contractSync: Promise.resolve(),
+    contractView: {},
+  });
+  // The real contract host: activation is the command the host sends on its bus (recorded, answered ok).
+  const bus = { registerCommand: () => ({ dispose() {} }), executeCommand: async (id, ...args) => { commands.push([id, ...args]); return id === ACTIVATE ? { ok: true } : undefined; } };
+  const runner = { available: () => true, executorModel: () => undefined, run: async () => {}, previewOpen: async () => {} };
+  h.attachChalkContract(new ChalkContractHost(bus, runner, inert, () => 'nonce'));
+  const config = async () => {
+    runtime = run; commands.length = 0;
+    await h.postConfig();
+  };
+  return { h, store, reads, posts, config };
+}
+
+const activations = () => commands.filter(c => c[0] === ACTIVATE).length;
+let passed = 0;
+const failures = [];
+const ok = (id, name) => { passed++; console.log(`✓ ${id} ${name}`); };
+const bad = (id, name, why) => { failures.push(`${id} ${name}: ${why}`); console.log(`✗ ${id} ${name}: ${why}`); };
+const check = (id, name, cond, why) => (cond ? ok(id, name) : bad(id, name, why));
+
+
+// An issuer-shaped credential (looksLikeIssuerTokenUnverified): the start skips the learner start page for it.
+const ISSUER = 'eyJyb2xlIjogImlzc3VlciJ9.fakesig';
+
+/** The real restoreInitialSurface with recording hooks. `decide` is the seat decision the extension passes. */
+async function start({ decision = 'absent', storedIssuer, bound = false, decide }) {
+  const events = [];
+  const record = { id: 'b'.repeat(64) };
+  await restoreInitialSurface({
+    getStoredIssuer: async () => storedIssuer,
+    decision,
+    connections: () => ({ current: bound ? record : undefined, matchesService: true }),
+    notifyExpired: () => { events.push('expired'); },
+    notifyMismatch: () => { events.push('mismatch'); },
+    showStart: async () => { events.push('start'); },
+    ensureProfile: async () => { events.push('profile'); return true; },
+    openChat: async () => { events.push('chat'); },
+    decideInstructorSeat: async () => { events.push('decide'); await decide?.(); },
+  });
+  return events;
+}
+
+// S1 — a stored issuer and no learner resume: the seat is decided at start, once, and no learner surface is shown.
+{
+  const s = seat({ secrets: { [ISSUER_TOKEN_KEY]: ISSUER } });
+  commands.length = 0; s.posts.length = 0;
+  const events = await start({ storedIssuer: ISSUER, decide: () => s.h.decideInstructorSeatWithoutView() });
+  check('S1a', 'a stored issuer start decides the seat once and shows no learner surface', JSON.stringify(events) === '["decide"]', `events=${JSON.stringify(events)}`);
+  check('S1b', 'an instructor seat activates the Chalk panel at start with no chat view (one activation)', activations() === 1, `activations=${activations()}`);
+  check('S1c', 'the start decision posts nothing to a webview', s.posts.length === 0, `posts=${s.posts.length}`);
+  const act = commands.find(c => c[0] === ACTIVATE);
+  check('S1d', 'the issuer reaches activateInstructor only as its issuerToken field', act?.slice(1).some(a => a && a.issuerToken === ISSUER) === true, 'issuerToken missing');
+}
+
+// S2 — the decision decides, not the stored issuer: whoami refusing the issuer activates nothing.
+{
+  const s = seat({ secrets: { [ISSUER_TOKEN_KEY]: ISSUER }, verdict: false });
+  commands.length = 0;
+  await start({ storedIssuer: ISSUER, decide: () => s.h.decideInstructorSeatWithoutView() });
+  check('S2', 'an issuer that whoami does not accept opens no Chalk panel at start', activations() === 0, `activations=${activations()}`);
+}
+
+// S3 — a learner token beside an issuer keeps the learner slot (#1298 A-01): no activation at start.
+{
+  const s = seat({ secrets: { [ISSUER_TOKEN_KEY]: ISSUER, [TOKEN_KEY]: LIVE } });
+  commands.length = 0;
+  await start({ storedIssuer: ISSUER, decide: () => s.h.decideInstructorSeatWithoutView() });
+  check('S3', 'a learner token beside an issuer keeps the learner slot at start (no activation)', activations() === 0, `activations=${activations()}`);
+}
+
+// S4 — a failed decision does not break the start: it resolves, as the start did before this change.
+{
+  let threw = false;
+  const events = await start({ storedIssuer: ISSUER, decide: async () => { throw new Error('whoami down'); } }).catch(() => { threw = true; return []; });
+  check('S4', 'a failed start decision still lets the start finish', !threw && JSON.stringify(events) === '["decide"]', `threw=${threw} events=${JSON.stringify(events)}`);
+}
+
+// N1 — negative: every learner branch is exactly what it was. The decision is never called, and the surfaces are the
+// ones the learner start showed before (initial-surface.smoke.mjs keeps the same expectations without the hook).
+{
+  const cases = [
+    { name: 'no credential', args: {}, want: ['start'] },
+    { name: 'a malformed issuer', args: { storedIssuer: 'malformed' }, want: ['start'] },
+    { name: 'a bound learner resume', args: { bound: true }, want: ['start', 'profile', 'chat'] },
+    { name: 'a valid learner resume beside an issuer', args: { decision: 'valid', storedIssuer: ISSUER }, want: ['start', 'profile', 'chat'] },
+    { name: 'an expired switch', args: { decision: 'expired' }, want: ['expired', 'start'] },
+    { name: 'a mismatched switch', args: { decision: 'mismatch' }, want: ['mismatch', 'start'] },
+  ];
+  for (const c of cases) {
+    const s = seat({ secrets: { [TOKEN_KEY]: LIVE }, verdict: false });
+    commands.length = 0;
+    const events = await start({ ...c.args, decide: () => s.h.decideInstructorSeatWithoutView() });
+    check('N1', `learner start (${c.name}) is unchanged: no seat decision, no activation`, JSON.stringify(events) === JSON.stringify(c.want) && activations() === 0 && s.reads.length === 0, `events=${JSON.stringify(events)} activations=${activations()} secret reads=${s.reads.length}`);
+  }
+}
+
+// N2 — negative: a learner window's own decision activates nothing (the method itself, without the start branch).
+{
+  const s = seat({ secrets: { [TOKEN_KEY]: LIVE }, verdict: false });
+  commands.length = 0;
+  await s.h.decideInstructorSeatWithoutView();
+  check('N2', 'a learner window decided with no chat view activates nothing', activations() === 0, `activations=${activations()}`);
+}
+
+// N3 — the rehearsal return path keeps its behaviour: refreshAfterReturn is the same decision.
+{
+  const s = seat({ secrets: { [ISSUER_TOKEN_KEY]: ISSUER } });
+  commands.length = 0;
+  await s.h.refreshAfterReturn();
+  check('N3', 'refreshAfterReturn still activates a returned instructor once', activations() === 1, `activations=${activations()}`);
+}
+
+// A1–A3 — 강사 모드 열기 with account sign-in off: the sentence, its one button, and the token entry it opens.
+{
+  const shown = [], ran = [];
+  const ui = answer => ({ warn: async (message, action) => { shown.push([message, action]); return answer; }, run: async command => { ran.push(command); } });
+  await Seat.showAccountOffNotice(ui(Seat.ENTER_INSTRUCTOR_TOKEN_ACTION));
+  check('A1', 'the notice says why and what to do, in ~습니다, with the [강사 토큰 입력] button',
+    JSON.stringify(shown[0]) === JSON.stringify(['계정 로그인을 쓸 수 없습니다. 받은 강사 토큰으로 여세요.', '강사 토큰 입력']), `shown=${JSON.stringify(shown[0])}`);
+  check('A2', 'the button opens the existing token entry command', JSON.stringify(ran) === JSON.stringify(['hypeproof-chat.chalk.setInstructorToken']), `ran=${JSON.stringify(ran)}`);
+  ran.length = 0;
+  await Seat.showAccountOffNotice(ui(undefined));
+  check('A3', 'a dismissed notice runs nothing', ran.length === 0, `ran=${JSON.stringify(ran)}`);
+  const pkg = JSON.parse(fs.readFileSync(path.join(ext, 'package.json'), 'utf8'));
+  check('A4', 'the command the button runs is contributed by this extension', pkg.contributes.commands.some(c => c.command === Seat.SET_INSTRUCTOR_TOKEN_COMMAND), 'command not contributed');
+  const source = fs.readFileSync(path.join(ext, 'src/extension.ts'), 'utf8');
+  check('A5', 'the extension uses the notice and no longer shows the dead-end sentence', source.includes('showAccountOffNotice(') && !source.includes('계정 로그인이 꺼져 있어요') && source.includes('decideInstructorSeat: () => provider.decideInstructorSeatWithoutView()'), 'wiring missing');
+}
+
+fs.rmSync(tmp, { recursive: true, force: true });
+console.log(`\n${passed} passed, ${failures.length} failed`);
+if (failures.length) { console.log(failures.join('\n')); process.exit(1); }

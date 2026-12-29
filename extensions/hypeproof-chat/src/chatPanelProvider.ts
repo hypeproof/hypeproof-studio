@@ -13464,6 +13464,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * It uses the same decision as postConfig and posts nothing to the webview.
    */
   async refreshAfterReturn(): Promise<void> {
+    await this.decideInstructorSeatWithoutView();
+  }
+
+  /**
+   * The instructor decision once, with no chat view (#4548 return, chalk#193 start with a stored issuer). The Chalk
+   * contract activates only when the decision is the instructor seat. It posts nothing to the webview.
+   */
+  async decideInstructorSeatWithoutView(): Promise<void> {
     const seatGen = this.instructorSeatGen = (this.instructorSeatGen ?? 0) + 1;
     const token = await this.context.secrets.get(TOKEN_KEY);
     const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
