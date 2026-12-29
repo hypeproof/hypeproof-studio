@@ -8,7 +8,7 @@ const env = { HPS_SIGNING_SECRET: 'test-secret-0123456789abcdef', ENVIRONMENT: '
 const page = async (path) => { const r = await chalk.fetch(new Request('https://chalk.test' + path), env, {}); assert.equal(r.status, 200, path); return r.text(); };
 
 const start = await page('/start');
-const pages = { '/authoring': await page('/authoring'), '/console': await page('/console'), '/manage': await page('/manage') };
+const pages = { '/authoring': await page('/authoring'), '/console': await page('/console'), '/manage': await page('/manage'), '/board': await page('/board'), '/budgets': await page('/budgets'), '/sharing': await page('/sharing') };
 
 const sections = (html) => [...html.matchAll(/<section>([\s\S]*?)<\/section>/g)].map((m) => m[1]);
 const sectionOf = (html, heading) => {
@@ -18,7 +18,7 @@ const sectionOf = (html, heading) => {
 };
 const buttons = (html) => [...html.matchAll(/<button\b[^>]*>([^<]*)<\/button>/g)].map((m) => m[1].trim());
 const strongs = (html) => [...html.matchAll(/<strong>([^<]*)<\/strong>/g)].map((m) => m[1].trim());
-const linkedPages = (html) => [...new Set([...html.matchAll(/href="(\/(?:authoring|console|manage))[#"?]/g)].map((m) => m[1]))];
+const linkedPages = (html) => [...new Set([...html.matchAll(/href="(\/(?:authoring|console|manage|board|budgets|sharing))[#"?]/g)].map((m) => m[1]))];
 
 // 안내가 강조한 버튼 이름마다, 그 절이 링크한 화면에 같은 텍스트의 <button>이 없으면 그 이름을 돌려준다.
 const missingButtons = (guide, served) => {
@@ -85,6 +85,40 @@ test('test_tc_0046_start_steps_follow_the_authoring_legend_order', () => {
   const confirm = at('>통과한 후보를 수업 버전으로 확정</button>');
   assert.ok(l05 < confirm && confirm < l06, '확정은 05');
   assert.ok(l06 < at('<legend>07 · '), '학생에게 보내기는 06');
+});
+
+const DAY = '수업 당일 진행';
+
+// TC-0379
+test('test_tc_0379_start_has_one_class_day_section_linking_the_four_screens', () => {
+  const section = sectionOf(start, DAY);
+  assert.equal((start.match(/<h2>수업 당일 진행<\/h2>/g) || []).length, 1);
+  for (const p of ['/manage', '/board', '/budgets', '/sharing'])
+    assert.ok(linkedPages(section).includes(p), p + ' 링크');
+});
+
+// TC-0380
+test('test_tc_0380_class_day_steps_are_an_ordered_list_before_during_after', () => {
+  const section = sectionOf(start, DAY);
+  const ol = section.match(/<ol>([\s\S]*?)<\/ol>/);
+  assert.ok(ol, '번호 목록');
+  const items = [...ol[1].matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
+  const at = (label) => items.findIndex((t) => t.startsWith(label));
+  const [before, during, after] = [at('수업 전'), at('수업 중'), at('수업 후')];
+  assert.ok(before >= 0 && before < during && during < after, '수업 전, 수업 중, 수업 후 순서');
+});
+
+// TC-0381
+test('test_tc_0381_class_day_emphasised_buttons_exist_on_the_linked_screens', () => {
+  const section = sectionOf(start, DAY);
+  const names = strongs(section);
+  assert.ok(names.length >= 1, '강조한 버튼 이름');
+  const links = linkedPages(section);
+  for (const name of names)
+    assert.ok(links.some((p) => buttons(pages[p]).includes(name)), name + ' 는 링크된 화면의 버튼이다');
+  assert.deepEqual(missingButtons(start, pages), []);
+  const broken = { ...pages, '/board': pages['/board'].replace('보드 열기 →', '보드 열기') };
+  assert.notDeepEqual(missingButtons(start, broken), [], '이름이 다르면 실패한다');
 });
 
 // TC-0049
