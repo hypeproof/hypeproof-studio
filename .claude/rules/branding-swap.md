@@ -10,7 +10,9 @@ One SVG drives everything. Edit these three (same logo, three crops) and run `ic
 - `vscodium-base/icons/stable/codium_cnl_w80_b8.svg` — 80 width, 8 border variant
 - `vscodium-base/icons/stable/codium_clt.svg` — CLI icon
 
-`build_icons.sh` regenerates `.icns`, `.ico`, and PNGs for Mac, Win, Linux, server. Do not hand-edit the generated binaries.
+The Mac app icon is separate: `assets/brand/hp-studio-app.icns`, a finished file that `install-brand-assets.sh` puts into the build (how to make it: `docs/brand/hp-studio/README.md`).
+
+`build_icons.sh` regenerates `.icns` (only if none is there), `.ico`, and PNGs for Mac, Win, Linux, server. Do not hand-edit the generated binaries.
 
 ## File checklist
 

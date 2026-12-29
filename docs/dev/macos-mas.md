@@ -102,11 +102,10 @@ without them. A check for something that must not be there also goes into `WATCH
   (error 90546, studio-mas-build 49998390680). Apple's `altool --validate-app` did not catch it;
   the refusal came only while App Store Connect processed the upload. The step therefore needs
   macOS with Xcode. The source is the reviewed macOS master of the HP Studio mark,
-  `docs/brand/hp-studio/hp-studio-app-icon-macos-1024.png` (`--app-icon` overrides it), and not the
-  release's `.icns`: that file keeps its 256 to 1024 px images as JPEG 2000, which macOS 27 cannot
-  decode (`iconutil` drops them and `sips` refuses them). So the store edition shows the new mark,
-  like the iOS app, while the direct download keeps its icon until its own full build moves to the
-  mark. `sips` draws every macOS slot (16 to 512 at 1x and 2x) from the master, and `actool` compiles
+  `docs/brand/hp-studio/hp-studio-app-icon-macos-1024.png` (`--app-icon` overrides it), the
+  same one the direct download's `.icns` is made from. Releases up to v2026.1228.0 kept their 256 to
+  1024 px images as JPEG 2000, which macOS 27 cannot decode (`iconutil` drops them and `sips` refuses
+  them) and which the Finder of macOS 15.7.7 shows as an empty icon. `sips` draws every macOS slot (16 to 512 at 1x and 2x) from the master, and `actool` compiles
   them into `Contents/Resources/Assets.car` and `AppIcon.icns`. As in an Xcode build,
   `CFBundleIconFile` and `CFBundleIconName` both become `AppIcon`. `actool` exits 0 for an incomplete
   set, so the step reads the catalog back with `assetutil --info` and refuses one that lacks any of
