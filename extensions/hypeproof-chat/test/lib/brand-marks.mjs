@@ -14,8 +14,11 @@ export const VENDOR_CODICONS = new Set(['github', 'github-alt', 'github-inverted
 export const IMAGE = /\.(svg|png|jpe?g|gif|webp|ico|icns|bmp|avif)$/i;
 // Directories whose files are packaged into the app or its built-in extension.
 export const SHIPPED = ['assets', 'extensions/hypeproof-chat/media', 'extensions/hypeproof-chat/webview-ui/src', 'extensions/hypeproof-chat/webview-ui/styles', 'extensions/hypeproof-chat/src'];
-// Rasters cannot be read for a mark; each one must be named here after a person looked at it. None today.
-const REVIEWED_RASTERS = new Set();
+// Rasters cannot be read for a mark; each one must be named here after a person looked at it.
+const REVIEWED_RASTERS = new Set([
+  // The Mac app icon: ten sizes of docs/brand/hp-studio/hp-studio-app-icon-macos-1024.png. The owner looked at it on 2026-12-29.
+  'assets/brand/hp-studio-app.icns',
+]);
 export const HP_BRAND = ['assets/brand/hypeproof-mark.svg', 'assets/brand/hypeproof-watermark.svg', 'assets/brand/hypeproof_cnl.svg', 'assets/brand/hypeproof_cnl_w80_b8.svg', 'assets/brand/hypeproof_clt.svg'];
 
 export const walk = (dir) => fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.name === 'node_modules' ? [] : e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]) : [];

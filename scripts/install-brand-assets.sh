@@ -37,6 +37,11 @@ for pair in "${MAP[@]}"; do
   echo "  installed $(basename "$dst")"
 done
 
+# The Mac app icon ships as a finished file: build_icons.sh leaves an existing code.icns alone.
+python3 "$REPO_ROOT/scripts/check-icns.py" "$SRC/hp-studio-app.icns" >/dev/null
+cp "$SRC/hp-studio-app.icns" "$REPO_ROOT/vscodium-base/src/stable/resources/darwin/code.icns"
+echo "  installed darwin/code.icns"
+
 echo
 echo "Done. Now regenerate platform icons:"
 echo "  cd vscodium-base && bash icons/build_icons.sh"
