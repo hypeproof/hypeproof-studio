@@ -8,6 +8,7 @@
 // no ops option. The capabilities are the ones Studio's classroom e2e gives an instructor: the testkit
 // fixture's OPS_ALL plus distribute and lesson_settings. Prints the JSON to stdout only; nothing else.
 import { pathToFileURL } from "node:url";
+import { isMainModule } from "./review-pr-main.mjs";
 import { join } from "node:path";
 
 export const EXTRA_REVIEW_OPS = ["distribute", "lesson_settings"];
@@ -63,7 +64,7 @@ export async function mintReviewOpsIssuer(workerDir, argv, secret) {
   return { type: "issuer-token", instructor: a.instructor, scopes, jti, exp_days: a.days, token };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (isMainModule(import.meta.url)) {
   const [workerDir, ...rest] = process.argv.slice(2);
   const secret = process.env.HPS_SIGNING_SECRET ?? "";
   try {

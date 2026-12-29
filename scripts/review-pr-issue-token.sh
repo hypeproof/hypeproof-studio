@@ -55,3 +55,19 @@ sys.stdout.write(text[-8000:])
 PY
   exit 1
 fi
+
+# An issuer that exits 0 without a token (#5378: the ops script once skipped its entry point under a
+# symlinked path) must stop the review here, not at a later 401. Only the field's presence is checked;
+# the value is not printed.
+if ! python3 - "$JSON_OUT" <<'PY'
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    sys.exit(1)
+sys.exit(0 if isinstance(data, dict) and isinstance(data.get("token"), str) and data["token"] else 1)
+PY
+then
+  echo "ERROR: instructor token issue exited 0 but wrote no token JSON ($(wc -c <"$JSON_OUT" | tr -d ' ') bytes)." >&2
+  exit 1
+fi

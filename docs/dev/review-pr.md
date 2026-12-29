@@ -48,6 +48,8 @@ bash scripts/review-pr.sh <PR> --with-chalk --chalk-ref <branch> --provider clau
 
 Everything stays in the review worktree and the local testkit database. The ops helper refuses any Service address that is not `http` on a loopback host. Tokens are never printed. The local Service has no mail provider, so delivery reaches no one; real delivery stays an rc check.
 
+The helpers work from a worktree under a symlinked directory, such as macOS `/var` (#5378). If the instructor token step ends without a token, the review stops there with `ERROR: instructor token issue exited 0 but wrote no token JSON`, not at a later 401.
+
 ## 사전 조건
 
 - `/Applications/HypeProof Studio.app` 설치돼 있어야 함 (base app)
