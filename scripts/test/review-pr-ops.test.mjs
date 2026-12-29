@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { mintReviewOpsIssuer, reviewOpsCapabilities, parseIssuerArgs } from "../review-pr-ops-issuer.mjs";
 import { isMainModule } from "../review-pr-main.mjs";
 import { MIGRATION_LEDGER_CREATE, MIGRATION_LEDGER_SELECT, migrationRecordSql, appliedFromWranglerJson, pendingMigrations } from "../review-pr-ops.mjs";
+import { reviewProfile } from "../review-pr-profiles.mjs";
 import { classroomMigrations, opsFlags, setupReviewRun, assertLocalBase, summaryLine, REVIEW_SEATS, REVIEW_OPS_VERSION, REVIEW_OPS_SETTING_VERSION, REVIEW_OPS_COURSE, REVIEW_HELP_QUESTION, helpSharingAllowed } from "../review-pr-ops.mjs";
 
 const workerDir = dirname(fileURLToPath(import.meta.resolve("@hypeproof/service-testkit/wrangler.toml")));
@@ -236,7 +237,8 @@ await t("negative: the Service refuses a help request from a seat without a conn
 
 // #5392 — review-pr.sh's default run. The tests above use the classroom fixture (an adult profile in another cohort), so
 // they never met the default review profile, a minor one, where the Service turns sharing off. This builds the same
-// fresh store review-pr.sh starts from (no roster, no session) with the cohort and profile it resolves by default.
+// fresh store review-pr.sh starts from (no roster, no session) with the cohort and profile it resolves by default
+// (#5394: the neutral kids template from scripts/review-pr-profiles.mjs).
 const serviceProfile = (role) => spawnSync(process.execPath, ["--import", "@hypeproof/service-testkit/test/harness/loader.mjs", "--experimental-strip-types", "--no-warnings",
   join(dirname(dirname(fileURLToPath(import.meta.url))), "service-profile.mjs"), role], { cwd: join(dirname(fileURLToPath(import.meta.url)), "../.."), encoding: "utf8" }).stdout.trim();
 async function reviewStore(cohort, profile) {
@@ -248,7 +250,7 @@ async function reviewStore(cohort, profile) {
 }
 
 await t("default review profile: the run is set up, the help seed is SKIPPED (minor_profile) and the seats stay untouched", async () => {
-  const cohort = serviceProfile("kids-cohort"), profile = serviceProfile("kids-lower");
+  const kids = await reviewProfile(workerDir, "kids"), cohort = kids.session.cohort_id, profile = kids.id;
   assert.ok(cohort && profile, "review-pr.sh's default cohort and profile resolve");
   const { db, ask } = await reviewStore(cohort, profile);
   try {
@@ -287,6 +289,33 @@ await t("helpSharingAllowed: the fixture's adult profile may share, the default 
   const local = await freshOps();
   try { assert.deepEqual(await helpSharingAllowed(workerDir, local.profile), { allowed: true }); } finally { local.close(); }
   assert.equal((await helpSharingAllowed(workerDir, serviceProfile("kids-lower"))).allowed, false);
+});
+
+// #5394 — the review shows its cohort and profile on screen and in the log, so the default must name no customer.
+const customerNames = (lines) => {
+  const dir = mkdtempSync(join(tmpdir(), "review-ids-")), file = join(dir, "ids.txt");
+  writeFileSync(file, lines.join("\n"));
+  const r = spawnSync("python3", [join(dirname(dirname(fileURLToPath(import.meta.url))), "check-customer-names.py"), file], { encoding: "utf8" });
+  rmSync(dir, { recursive: true, force: true });
+  return r.status;
+};
+
+await t("review profile: the default is one neutral execution template with the old default's traits", async () => {
+  const kids = await reviewProfile(workerDir, "kids"), { getProfile } = await import("@hypeproof/service-testkit/src/profiles/index.ts");
+  const old = getProfile(serviceProfile("kids-lower"));
+  assert.equal(kids.execution_template, true);
+  assert.ok(!kids.synthetic);
+  for (const k of [(p) => p.game?.template_tier, (p) => p.coach_runtime, (p) => p.minor_cohort, (p) => !!p.session?.requires_open_session, (p) => p.audience?.age_range?.[1] <= 10])
+    assert.equal(k(kids), k(old), "same trait as the earlier default");
+  assert.equal(await helpSharingAllowed(workerDir, kids.id).then((x) => x.allowed), false, "still a minor profile: the help seed is skipped as before");
+  await assert.rejects(reviewProfile(workerDir, "unknown-role"), /unknown review role/);
+});
+
+await t("review profile: the default IDs and name pass the customer-name check; the earlier default fails it (control)", async () => {
+  const kids = await reviewProfile(workerDir, "kids"), { getProfile } = await import("@hypeproof/service-testkit/src/profiles/index.ts");
+  assert.equal(customerNames([kids.id, kids.session.cohort_id, kids.display_name ?? ""]), 0, "no customer name in the review IDs");
+  const old = getProfile(serviceProfile("kids-lower"));
+  assert.equal(customerNames([old.id, old.session.cohort_id]), 1, "the check does flag the earlier customer-derived IDs");
 });
 
 await t("negative: an instructor without ops scopes cannot configure the run", async () => {
