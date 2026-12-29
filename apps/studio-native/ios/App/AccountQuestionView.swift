@@ -65,7 +65,7 @@ struct AccountQuestionView: View {
                     if model.state.answerConfirmed {
                         Button { model.refresh() } label: { Text("다음 질문 보기") }
                             .buttonStyle(.studio(.primary)).disabled(model.state.busy).accessibilityIdentifier("accountQuestionNext")
-                        Text("지금은 닫고 원래 대화로 돌아가도 좋아요.").foregroundStyle(.secondary)
+                        Text("지금은 닫고 원래 대화로 돌아가도 좋아요.").foregroundStyle(StudioToken.secondaryText)
                     }
                     if model.state.canStart {
                         ForEach([("goal", "목표를 정리하고 싶어요"), ("method", "방법이 막혔어요"), ("decision", "결정을 앞두고 있어요")], id: \.0) { choice in
@@ -75,11 +75,11 @@ struct AccountQuestionView: View {
                     }
                     if let card = model.state.card {
                         if let title = card.title { Text(title).font(.headline) }
-                        if let preface = card.preface { Text(preface).foregroundStyle(.secondary) }
+                        if let preface = card.preface { Text(preface).foregroundStyle(StudioToken.secondaryText) }
                         StudioQuestionText(text: card.prompt).accessibilityIdentifier("accountQuestionPrompt")
                         ForEach(Array(card.segments.enumerated()), id: \.offset) { _, segment in
                             VStack(alignment: .leading) {
-                                if let label = segment.label { Text(label).font(.caption).foregroundStyle(.secondary) }
+                                if let label = segment.label { Text(label).font(.caption).foregroundStyle(StudioToken.secondaryText) }
                                 Text(segment.text).textSelection(.enabled)
                             }
                         }
@@ -101,12 +101,12 @@ struct AccountQuestionView: View {
                                 .buttonStyle(.studio(.secondary)).disabled(model.state.busy || !card.available() || (action.needs_answer && model.state.choice == nil && model.state.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                         }
                         if let skip = card.skip { Button { model.answer(skip: true) } label: { Text(skip) }.buttonStyle(.studio(.quiet)).padding(.leading, -10).disabled(model.state.busy) }
-                        if let note = card.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+                        if let note = card.note { Text(note).font(.caption).foregroundStyle(StudioToken.secondaryText) }
                     }
 #if DEBUG
                     if TeamEntryFixture.enabled { TimelineView(.periodic(from: .now, by: 0.25)) { _ in Text("Team entry trace").font(.caption2).accessibilityIdentifier("teamEntryTrace").accessibilityValue(TeamEntryFixture.trace) } }
 #endif
-                }.padding().task(id: model.state.card.map { $0.key + ":" + String($0.attempt) }) {
+                }.padding().frame(maxWidth: .infinity, alignment: .leading).task(id: model.state.card.map { $0.key + ":" + String($0.attempt) }) {
                     if let key = model.state.card?.key { await model.controller?.presented(key) }
                 }
             }.background(StudioToken.canvas).navigationTitle("도착한 질문").navigationBarTitleDisplayMode(.inline)
@@ -132,7 +132,7 @@ struct AccountQuestionCardContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let title = card.title { Text(title).font(.headline) }
-            if let preface = card.preface { Text(preface).foregroundStyle(.secondary) }
+            if let preface = card.preface { Text(preface).foregroundStyle(StudioToken.secondaryText) }
             StudioQuestionText(text: card.prompt).accessibilityIdentifier("accountQuestionPrompt")
             ForEach(Array(card.segments.enumerated()), id: \.offset) { index, segment in
                 VStack(alignment: .leading) {
