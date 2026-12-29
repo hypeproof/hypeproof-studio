@@ -4,11 +4,13 @@
 // No network: requests go to the Service app object. Synthetic ids only; no token value is printed.
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync, mkdtempSync, statSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, statSync, rmSync, symlinkSync, realpathSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { mintReviewOpsIssuer, reviewOpsCapabilities, parseIssuerArgs } from "../review-pr-ops-issuer.mjs";
+import { isMainModule } from "../review-pr-main.mjs";
 import { classroomMigrations, opsFlags, setupReviewRun, assertLocalBase, summaryLine, REVIEW_SEATS } from "../review-pr-ops.mjs";
 
 const workerDir = dirname(fileURLToPath(import.meta.resolve("@hypeproof/service-testkit/wrangler.toml")));
@@ -130,6 +132,44 @@ await t("negative: only http on a loopback host is accepted as the Service base 
     assert.throws(() => assertLocalBase(bad), /local Service only|does not parse/, bad);
   }
 });
+
+console.log("\n=== entry point through a symlinked path (#5378) ===");
+
+// review-pr.sh runs these helpers from the review worktree. Under a symlinked directory (macOS /var is
+// /private/var) the old `import.meta.url === pathToFileURL(argv[1])` check was false, so each helper
+// exited 0 and did nothing. Run the real scripts through a symlink and check that they do their work.
+const scriptsDir = dirname(dirname(fileURLToPath(import.meta.url)));
+const linkDir = join(mkdtempSync(join(tmpdir(), "review-pr-ops-link-")), "scripts");
+symlinkSync(scriptsDir, linkDir, "dir");
+const loader = join(workerDir, "test/harness/loader.mjs");
+const runScript = (script, args, env = {}) => spawnSync(process.execPath,
+  ["--import", pathToFileURL(loader).href, "--experimental-strip-types", "--no-warnings", join(linkDir, script), ...args],
+  { encoding: "utf8", env: { ...process.env, ...env } });
+
+await t("symlink: the link really differs from the real path (guards this group against a no-op setup)", () => {
+  assert.notEqual(join(linkDir, "review-pr-ops.mjs"), realpathSync(join(linkDir, "review-pr-ops.mjs")));
+});
+await t("symlink: isMainModule matches the module through a symlink, a real path, and refuses others", () => {
+  const url = pathToFileURL(join(scriptsDir, "review-pr-ops.mjs")).href;
+  assert.equal(isMainModule(url, join(linkDir, "review-pr-ops.mjs")), true);
+  assert.equal(isMainModule(url, join(scriptsDir, "review-pr-ops.mjs")), true);
+  assert.equal(isMainModule(url, join(scriptsDir, "review-pr-ops-issuer.mjs")), false);
+  assert.equal(isMainModule(url, undefined), false);
+});
+await t("symlink: review-pr-ops.mjs migrations prints the migration files", async () => {
+  const r = runScript("review-pr-ops.mjs", ["migrations", workerDir]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.trim().split("\n"), await classroomMigrations(workerDir));
+});
+await t("symlink: review-pr-ops-issuer.mjs prints the token JSON with ops scopes", async () => {
+  const r = runScript("review-pr-ops-issuer.mjs", [workerDir, ...issuerArgs("c-1", "p-1")], { HPS_SIGNING_SECRET: TEST_SECRET });
+  assert.equal(r.status, 0, "issuer exit status");
+  const out = JSON.parse(r.stdout);
+  assert.equal(typeof out.token, "string");
+  assert.ok(out.token.length > 0, "token present");
+  assert.deepEqual(out.scopes[0].ops, await reviewOpsCapabilities(workerDir));
+});
+rmSync(dirname(linkDir), { recursive: true, force: true });
 
 rmSync(tmp, { recursive: true, force: true });
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
