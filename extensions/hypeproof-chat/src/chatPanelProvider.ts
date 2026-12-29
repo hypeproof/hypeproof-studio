@@ -11765,7 +11765,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           previewUrl: this.liveServer.currentUrl(),
           onDelta,
           // A long message goes out in parts; tell the student what was split.
-          onNotice: (notice) => onDelta(`${notice}\n\n`),
+          // It is a line beside the answer: not in assistantText, the saved turn or the next request's history.
+          onNotice: (notice) => {
+            if (ctrl.signal.aborted || runtimeSettled) return;
+            void this.post({ type: "toolLog", streamId, id: randomId(), icon: "📏", label: notice, state: "done" });
+          },
           onRefusal,
           onCitations,
           onAssetScore,
