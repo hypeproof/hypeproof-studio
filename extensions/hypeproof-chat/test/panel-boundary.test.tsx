@@ -318,6 +318,7 @@ const PANELS: Row[] = [
   // CGP-KNOW-R-002: the same list as the activity home's 자료 view in the task workspace rail.
   { panel: "activity-home-materials", key: "MaterialsPanel.tsx:MaterialsPanel", mode: "personal", config: { materials: true }, tab: "자료" },
   { panel: "help-request", key: "HelpRequest.tsx:HelpRequest", mode: "classroom" },
+  { panel: "help-light", key: "HelpLight.tsx:HelpLight", mode: "classroom", msgs: () => [{ type: "helpLight", view: { phase: "off", long: false, clearFailed: false, resting: false } }] },
   { panel: "evidence", key: "CompletionGate.tsx:CompletionGate", mode: "classroom", msgs: () => [{ type: "learningState", state: learningState({ task: "t", events: [] }) }] },
   { panel: "observation", key: "NativeObservationPanel.tsx:NativeObservationPanel", mode: "classroom", config: { profile: { ...(classroomApp as unknown as { profile: object }).profile, observation: { format: "hps-observation/1", scope: "s", assess: true, record: true } } } },
 ];

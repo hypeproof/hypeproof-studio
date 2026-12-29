@@ -24,7 +24,8 @@ process.env.TZ = "UTC";
 // rail (hps-class-work) and the closed "대화 설정" row, the only changes against main 270b5415f (the same screen as ChatPanel/kids in orchestrator-panel).
 // Re-recorded for one press per step (#5335): the list of step names carries data-one-press and each of its items data-name. With exactly
 // those two attributes removed the render gives the digest from before (the same screen as ChatPanel/kids in orchestrator-panel).
-const EXPECTED = "edee56162de04700ca30b3aa2f2a3679037f617aa19f1cdc5bfc5b0e8d7cc461";
+// Re-recorded for REQ-STUDIO-HELP-LIGHT: useId values shift; with ids normalized the render is byte-identical to main 1296bc029.
+const EXPECTED = "c1f70049f1414e7ef4a4cdfcb6a6b72e583d613a7ed5007bf0956787cdf53eed";
 
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const webviewDir = new URL("../webview-ui/", import.meta.url);

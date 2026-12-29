@@ -115,6 +115,8 @@ import { MaterialsChips, MaterialsPanel, MaterialsScope, MaterialsTags } from '.
 import { NextStepChips, nextStepsCapped } from './NextStepChips';
 import { nextSteps, nextStepsBody } from './nextStepsParser';
 import { ActivityHomeContext } from './activityHome';
+import { HelpLight } from "./HelpLight";
+import type { HelpLightView } from "../../src/helpLight";
 import { HelpRequest } from './HelpRequest';
 import { acceptHelp } from '../../src/classroomHelp';
 import { addImportRef, canUndoImport, dropImportRef, importIntoDraft, type ImportRef, type LastImport } from './draftImport';
@@ -1052,6 +1054,13 @@ export function ChatPanel(props: Props) {
     ask(); document.addEventListener("visibilitychange", ask);
     const stop = () => { off(); document.removeEventListener("visibilitychange", ask); };
     return stop;
+  }, []);
+  // The help light of a children's class: the host holds the state, this only draws it.
+  const [helpLight, setHelpLight] = useState<HelpLightView | null>(null);
+  useEffect(() => {
+    const off = onHostMessage((msg) => { if (msg.type === "helpLight") setHelpLight(msg.view); });
+    postToHost({ type: "helpLightRequest" });
+    return off;
   }, []);
   /**
    * #642/#649 (2026-08-20 review) — the **unguarded window** between pressing a friend
@@ -2400,6 +2409,7 @@ export function ChatPanel(props: Props) {
       {updateBanner}
 
       {classChat && instructorInbox}
+      <PanelBoundary panel="help-light"><HelpLight view={helpLight} post={postToHost} folded={classSeat === "folded"} /></PanelBoundary>
       <ConversationSupport compact={automationCompact || classSeat === "folded"} work={classSeat === "work"} stepId={currentStepId} rehearsal={config?.rehearsalSeat === true}>
         {tipFolded && lessonTipRow}
       {/* AE-01 (#554) — "내 목표": the learner's own goal and completion criteria, in the rail right under region A.

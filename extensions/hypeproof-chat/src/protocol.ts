@@ -1039,6 +1039,8 @@ export type WebviewMessage = (
   | { type: "inboxAnswer"; objectId: string; revision: number; generation: number; answer: import("./classroomInbox").InboxAnswer }
   // #751 native help — every message names the learner-in-class key the view was drawn under; the host ignores a mismatch.
   | { type: "helpRequest" }
+  // The help light of a children's class: press, put out, ask for the present state. No text.
+  | import("./helpLight").HelpLightMessage
   // #751 U1b — the learner opens the approval question for the current index.html (the host asks; nothing is approved or sent by this message).
   | { type: "artifactApprove" }
   | { type: "helpDraft"; key: string; draft: { question: string; turnId: string | null; duration: number } }
@@ -1195,6 +1197,8 @@ export type HostMessage = (
   /** REQ-STUDIO-PAGE-CARD — every page card of the current task this session (in memory only); [] removes them. */
   | { type: "pageCardsState"; cards: import("./pageCard").PageCardView[] }
   | { type: "helpState"; help: import("./classroomHelp").HelpView }
+  /** The help light of a children's class seat; null draws nothing. */
+  | { type: "helpLight"; view: import("./helpLight").HelpLightView | null }
   /** CGP-SHELL-R-026 — confirm an external link before it opens (null closes the dialog). */
   | { type: "linkConfirmPrompt"; prompt: import("./linkConfirm").LinkConfirmPrompt | null }
   | { type: "history"; messages: ChatMessage[] }
