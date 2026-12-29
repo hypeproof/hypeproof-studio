@@ -947,12 +947,7 @@ struct SharedConversationView: View {
                 }
                 HStack(spacing: 4) {
                     if voice.isActive {
-                        Label(voice.activityLabel, systemImage: voice.isCapturing ? "waveform" : "speaker.wave.2").font(.callout)
-                        Spacer()
-                        if voice.turn.mode == .conversation {
-                            Button("음소거") { voice.mute() }.buttonStyle(.studio(.quiet)).accessibilityLabel("음성 음소거").accessibilityIdentifier("sharedVoiceMute")
-                        }
-                        Button("멈춤") { voice.stop() }.buttonStyle(.studio(.secondary)).accessibilityLabel("음성 멈춤").accessibilityIdentifier("sharedVoiceStop")
+                        voiceControls
                     } else {
                         if model.signedIn {
                             Button { focused = false; observationImport = ObservationImportPresentation.make(draft: model.draftText) } label: {
@@ -1041,6 +1036,19 @@ struct SharedConversationView: View {
             }
         }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 8)
             .frame(maxWidth: 672).frame(maxWidth: .infinity).background(StudioToken.canvas)
+    }
+    /// What the voice does now and how to end it. With large text the buttons get a line of their own: "멈춤" must stay one word.
+    private var voiceControls: some View {
+        let row = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
+        return row {
+            Label(voice.activityLabel, systemImage: voice.isCapturing ? "waveform" : "speaker.wave.2").font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 4) {
+                if voice.turn.mode == .conversation {
+                    Button("음소거") { voice.mute() }.buttonStyle(.studio(.quiet)).accessibilityLabel("음성 음소거").accessibilityIdentifier("sharedVoiceMute")
+                }
+                Button("멈춤") { voice.stop() }.buttonStyle(.studio(.secondary)).accessibilityLabel("음성 멈춤").accessibilityIdentifier("sharedVoiceStop")
+            }.fixedSize()
+        }.dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
     private var contextSheet: some View {
         NavigationStack {
