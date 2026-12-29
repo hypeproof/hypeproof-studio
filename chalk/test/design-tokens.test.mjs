@@ -135,6 +135,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       'test/budgets-focus.browser.mjs',
       'test/console-session-focus.browser.mjs',
       'test/connect-panel.browser.mjs',
+      'test/safety-signal-locale.test.mjs',
     ];
     const laterSuffix = laterFiles.map(file => ' && node --experimental-strip-types ' + file).join('');
     function verifyRegistration(candidate) {

@@ -102,6 +102,9 @@ const items = () => list.childNodes.filter((n) => n.nodeType === 1);
   assert.equal(flag.childNodes[0].textContent, '⚠', 'icon');
   assert.equal(flag.textContent, '⚠ 안전 확인 필요', 'icon + text label');
   assert.match(li.textContent, /S02 · kid-S02 — 자해·자살 관련 입력이 차단됨 · \d{2}:\d{2}:\d{2}/, 'seat, category, time');
+  // #5401: the exact local clock time of the block, whatever the runtime locale.
+  const at = new Date(now), two = (n) => String(n).padStart(2, '0');
+  assert.ok(li.textContent.includes(' · ' + two(at.getHours()) + ':' + two(at.getMinutes()) + ':' + two(at.getSeconds())), 'HH:MM:SS of the block time');
   assert.ok(!li.textContent.includes('방법'), 'matched text is never shown');
   ok('a self-harm seat is pinned with icon + "안전 확인 필요", seat, category and time — no matched text');
 }
