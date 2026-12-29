@@ -41,7 +41,7 @@ The cohort and profile appear on screen (cohort picker, course setting picker, s
 
 | Role | Profile kind | What it can exercise | What it cannot |
 |---|---|---|---|
-| `adult` (default) | adult website template | the student side (learner token, chat); sharing; the `--ops` help seed and the help list, opening a request and saving an answer; the instructor seat and the `--ops` run setup | minor-only rules |
+| `adult` (default) | adult website template | learner seats (a learner token is issued); sharing; the `--ops` help seed and the help list, opening a request and saving an answer; the instructor seat and the `--ops` run setup | minor-only rules |
 | `kids` | kids quest template, grades 3–4, minor | instructor surfaces only: the instructor seat, the `--ops` run setup and the lesson setting picker | any learner seat in the template's own cohort (403 `template_not_reviewed` since testkit 0.1.17; a class opened from the template is needed, #5410); sharing and help requests (the `--ops` help seed is SKIPPED); class participation consent |
 
 ```bash
