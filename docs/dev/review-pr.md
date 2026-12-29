@@ -41,8 +41,8 @@ The cohort and profile appear on screen (cohort picker, course setting picker, s
 
 | Role | Profile kind | What it can exercise | What it cannot |
 |---|---|---|---|
-| `kids` (default) | kids quest template, grades 3–4, minor | the minor rules the class runs under; instructor seat, `--ops` board, distribution, lesson settings | sharing and help requests (403 for minors; the `--ops` help seed is SKIPPED); class participation consent (needs a verified guardian) |
-| `adult` | adult website template | sharing; the `--ops` help seed and the help list, opening a request and saving an answer; the instructor seat and other `--ops` surfaces | minor-only rules |
+| `kids` (default) | kids quest template, grades 3–4, minor | the minor rules the class runs under; the instructor seat; the `--ops` run setup and the lesson setting picker | sharing and help requests (403 for minors; the `--ops` help seed is SKIPPED); class participation consent (needs a verified guardian) |
+| `adult` | adult website template | sharing; the `--ops` help seed and the help list, opening a request and saving an answer; the instructor seat and the `--ops` run setup | minor-only rules |
 
 ```bash
 bash scripts/review-pr.sh <PR> --with-chalk --chalk-ref <branch> --provider claude --student-session --ops --profile adult

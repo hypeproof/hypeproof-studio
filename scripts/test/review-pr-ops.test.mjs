@@ -207,6 +207,10 @@ await t("default review profile: the run is set up, the help seed is SKIPPED (mi
     assert.match(summaryLine(result), /; help seed: SKIPPED \(minor_profile: .*--profile.*\)\.$/);
     const status = await ask("GET", `/admin/cohorts/${cohort}/classroom/runs/${result.runId}/status`);
     for (const s of status.json.seats) { assert.equal(s.connection, null, `${s.seat_id} not connected`); assert.equal(s.token, null, `${s.seat_id} no learner token`); }
+    // #5395 docs: the lesson setting picker works on the default profile too.
+    const picker = await ask("GET", `/admin/cohorts/${cohort}/classroom/runs/${result.runId}/setting-options`);
+    assert.equal(picker.status, 200, `setting-options ${picker.status} ${picker.json?.reason ?? ""}`);
+    assert.equal(picker.json.options.filter((o) => o.selectable).length, 2, "both lesson versions are selectable");
     // The pre-check follows the Service: a learner of this profile is refused when it really tries.
     const learner = await ask("POST", `/admin/cohorts/${cohort}/authoring/${REVIEW_OPS_COURSE}/versions/${REVIEW_OPS_VERSION}/participants`, { user: REVIEW_SEATS[0].student_id, hours: 1 });
     assert.equal(learner.status, 200);
