@@ -11,6 +11,7 @@
 // are read from and written to files; they are never printed, and Service error bodies are not echoed.
 import { readFileSync, writeFileSync, chmodSync, existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { isMainModule } from "./review-pr-main.mjs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -128,7 +129,7 @@ async function main(argv) {
   throw new Error("usage: review-pr-ops.mjs migrations <worker-dir> | setup <worker-dir> <base-url> <issuer-token-file> <cohort> <profile> <student-token-out>");
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (isMainModule(import.meta.url)) {
   main(process.argv.slice(2)).catch((e) => {
     process.stderr.write(`review-pr-ops: ${e?.message ?? e}\n`);
     process.exit(1);

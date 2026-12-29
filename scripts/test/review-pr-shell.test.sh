@@ -1133,6 +1133,26 @@ else
   fail "91: review-pr-ops.mjs may print a token"
 fi
 
+# 92. #5378: an issuer that exits 0 without a token must stop the review in the helper, with an error and
+# without printing what it wrote. Both modes: empty output (the old symlink no-op) and JSON with no token.
+NT_TMP="$(mktemp -d)"
+mkdir -p "$NT_TMP/bin" "$NT_TMP/pkg/test/harness" "$NT_TMP/pkg/scripts"
+cp "$TOKEN_HELPER" "$NT_TMP/bin/review-pr-issue-token.sh"
+printf 'export {};\n' > "$NT_TMP/pkg/test/harness/loader.mjs"
+printf '// exits 0 and prints nothing\n' > "$NT_TMP/bin/review-pr-ops-issuer.mjs"
+printf 'console.log(JSON.stringify({ type: "issuer-token", jti: "fixture-jti-value-000000" }));\n' > "$NT_TMP/pkg/scripts/issue-issuer-token.ts"
+RC1=0; RC2=0
+OUT1="$(HPS_SIGNING_SECRET="$TK_SECRET" bash "$NT_TMP/bin/review-pr-issue-token.sh" "$NT_TMP/pkg" "$NT_TMP/1.json" "$NT_TMP/1.err" --instructor t --cohorts c --profiles p --max-hours 4 --days 1 --review-ops 2>&1)" || RC1=$?
+OUT2="$(HPS_SIGNING_SECRET="$TK_SECRET" bash "$NT_TMP/bin/review-pr-issue-token.sh" "$NT_TMP/pkg" "$NT_TMP/2.json" "$NT_TMP/2.err" --instructor t --cohorts c --profiles p --max-hours 4 --days 1 2>&1)" || RC2=$?
+if [[ $RC1 -eq 1 && $RC2 -eq 1 ]] \
+   && grep -q 'wrote no token JSON' <<<"$OUT1" && grep -q 'wrote no token JSON' <<<"$OUT2" \
+   && ! grep -q 'fixture-jti-value' <<<"$OUT2"; then
+  ok "92: token helper fails when the issuer exits 0 without a token (empty output and tokenless JSON)"
+else
+  fail "92: token helper accepted an issuer run with no token (rc=$RC1/$RC2)"
+fi
+rm -rf "$NT_TMP"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $WARN warnings"
 [[ $FAIL -eq 0 ]]
