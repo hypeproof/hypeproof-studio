@@ -3,6 +3,10 @@
 //   node --import <worker-dir>/test/harness/loader.mjs --experimental-strip-types scripts/review-pr-ops.mjs \
 //     migrations <worker-dir>
 //       prints the classroom migration files the Service test harness applies after schema.sql, one per line
+//   node … scripts/review-pr-ops.mjs ledger-sql create | ledger-sql record <migration>
+//       prints the SQL for the local D1's record of applied classroom migrations (#5402)
+//   node … scripts/review-pr-ops.mjs pending <worker-dir> <applied-json-file>
+//       prints the migration files not yet recorded, given `wrangler d1 execute --json` output of the record
 //   node … scripts/review-pr-ops.mjs setup <worker-dir> <base-url> <issuer-token-file> <cohort> <profile> <student-token-out>
 //       opens the class session, adds two synthetic seats to the roster, freezes a two-step synthetic lesson,
 //       configures the run with every ops flag, then freezes a second version for lesson settings and leaves one
@@ -14,7 +18,7 @@
 import { readFileSync, writeFileSync, chmodSync, existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { isMainModule } from "./review-pr-main.mjs";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 
 export const REVIEW_SEATS = [
@@ -40,6 +44,31 @@ export function assertLocalBase(baseUrl) {
   }
   return u.origin;
 }
+
+// #5402 — review-pr.sh --ops keeps a record of the classroom migrations it applied to the local D1 and applies only
+// the ones it has not recorded. A re-run on the same D1 then succeeds whatever a migration contains: an
+// `ALTER TABLE … ADD COLUMN` cannot be written to be applied twice.
+export const MIGRATION_LEDGER = "review_pr_migrations";
+export const MIGRATION_LEDGER_CREATE = `CREATE TABLE IF NOT EXISTS ${MIGRATION_LEDGER} (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`;
+export const MIGRATION_LEDGER_SELECT = `SELECT name FROM ${MIGRATION_LEDGER}`;
+const migrationName = (file) => basename(file).replace(/\.sql$/, "");
+export function migrationRecordSql(name) {
+  if (!/^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$/.test(name)) throw new Error(`not a migration name: ${JSON.stringify(name)}`);
+  return `INSERT OR IGNORE INTO ${MIGRATION_LEDGER} (name, applied_at) VALUES ('${name}', CAST(strftime('%s','now') AS INTEGER))`;
+}
+/** The names in `wrangler d1 execute --json --command "<MIGRATION_LEDGER_SELECT>"` output: `[{ results: [{ name }] }]`. */
+export function appliedFromWranglerJson(text) {
+  const start = text.indexOf("[");
+  if (start < 0) throw new Error("the migration record read returned no JSON");
+  const parsed = JSON.parse(text.slice(start));
+  const names = new Set();
+  for (const part of Array.isArray(parsed) ? parsed : []) {
+    if (part?.success === false) throw new Error("the migration record read failed");
+    for (const row of part?.results ?? []) if (typeof row?.name === "string") names.add(row.name);
+  }
+  return names;
+}
+export const pendingMigrations = (files, applied) => files.filter((f) => !applied.has(migrationName(f)));
 
 export async function classroomMigrations(workerDir) {
   const { CLASSROOM_MIGRATIONS_AFTER_SCHEMA } = await import(pathToFileURL(join(workerDir, "test/harness/classroom-ops.mjs")).href);
@@ -157,6 +186,14 @@ async function main(argv) {
     for (const f of await classroomMigrations(workerDir)) console.log(f);
     return;
   }
+  if (cmd === "ledger-sql" && workerDir === "create" && rest.length === 0) { console.log(MIGRATION_LEDGER_CREATE); return; }
+  if (cmd === "ledger-sql" && workerDir === "select" && rest.length === 0) { console.log(MIGRATION_LEDGER_SELECT); return; }
+  if (cmd === "ledger-sql" && workerDir === "record" && rest.length === 1) { console.log(migrationRecordSql(rest[0])); return; }
+  if (cmd === "pending" && workerDir && rest.length === 1) {
+    const applied = appliedFromWranglerJson(readFileSync(rest[0], "utf8"));
+    for (const f of pendingMigrations(await classroomMigrations(workerDir), applied)) console.log(f);
+    return;
+  }
   if (cmd === "setup" && workerDir && rest.length === 5) {
     const [baseUrl, tokenFile, cohort, profile, studentTokenOut] = rest;
     const origin = assertLocalBase(baseUrl);
@@ -179,7 +216,7 @@ async function main(argv) {
     if (result.help.state !== "OK") process.stderr.write(`WARNING: review-pr-ops: ${summaryLine(result).replace(/^.*; (help seed: )/, "$1")}\n`);
     return;
   }
-  throw new Error("usage: review-pr-ops.mjs migrations <worker-dir> | setup <worker-dir> <base-url> <issuer-token-file> <cohort> <profile> <student-token-out>");
+  throw new Error("usage: review-pr-ops.mjs migrations <worker-dir> | ledger-sql create|select|record <name> | pending <worker-dir> <applied-json-file> | setup <worker-dir> <base-url> <issuer-token-file> <cohort> <profile> <student-token-out>");
 }
 
 if (isMainModule(import.meta.url)) {
