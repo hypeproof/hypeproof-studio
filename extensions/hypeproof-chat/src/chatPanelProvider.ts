@@ -11768,7 +11768,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           // It is a line beside the answer: not in assistantText, the saved turn or the next request's history.
           onNotice: (notice) => {
             if (ctrl.signal.aborted || runtimeSettled) return;
-            void this.post({ type: "toolLog", streamId, id: randomId(), icon: "✂️", label: notice, state: "done" });
+            void this.post({ type: "toolLog", streamId, id: randomId(), icon: "📏", label: notice, state: "done" });
           },
           onRefusal,
           onCitations,
