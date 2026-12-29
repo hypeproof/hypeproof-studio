@@ -1070,11 +1070,11 @@ else
   fail "88: unguarded OPS use: $OPS_BAD"
 fi
 
-# 89. HPS_CLASSROOM_OPS, the classroom migrations, the ops class run and --review-ops appear only inside an --ops block.
+# 89. HPS_CLASSROOM_OPS, HPS_LESSON_BINDINGS, the classroom migrations, the ops class run and --review-ops appear only inside an --ops block.
 OPS_GUARD_OK="$(python3 - "$SCRIPT" <<'PY'
 import re, sys
 lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
-needles = ['HPS_CLASSROOM_OPS="enabled"', 'review-pr-ops.mjs" migrations', 'review-pr-ops.mjs" setup', '_ISSUE_ARGS+=(--review-ops)']
+needles = ['HPS_CLASSROOM_OPS="enabled"', 'HPS_LESSON_BINDINGS="enforce"', 'review-pr-ops.mjs" migrations', 'review-pr-ops.mjs" setup', '_ISSUE_ARGS+=(--review-ops)']
 # Stack of open if-blocks: True when the block is an --ops guard.
 stack, found, ok = [], set(), True
 for line in lines:

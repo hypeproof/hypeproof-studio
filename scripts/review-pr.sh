@@ -307,7 +307,9 @@ EOF
 echo "Created $DEV_VARS with local random signing secret."
 if [[ "$OPS" -eq 1 ]]; then
   echo 'HPS_CLASSROOM_OPS="enabled"' >> "$DEV_VARS"
-  echo "--ops: classroom operations enabled in the local .dev.vars."
+  # Lesson settings are refused (503 lesson_bindings_not_enforced) unless the Service enforces bindings (#5380).
+  echo 'HPS_LESSON_BINDINGS="enforce"' >> "$DEV_VARS"
+  echo "--ops: classroom operations and lesson bindings enabled in the local .dev.vars."
 fi
 
 # Worker deps
