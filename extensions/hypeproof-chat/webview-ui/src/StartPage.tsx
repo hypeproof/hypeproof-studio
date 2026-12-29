@@ -206,7 +206,7 @@ export function StartPage() {
           {allowActivation && <p className="studio-help">요즘의 나와 바꾸고 싶은 것을, 한 가지 질문부터 이야기해요.</p>}
         </div>}
         <div className="studio-process" aria-label={asking ? "질문 받기, 내 말로 답하기, 스스로 정하기" : "목표 정하기, 함께 만들기, 직접 검토하기"}>
-          <div><span>01</span><strong>{asking ? "질문 받기" : state.automationsEnabled ? "업무 설명하기" : "목표 정하기"}</strong><p>{asking ? "하나의 질문에서 시작해요." : state.automationsEnabled ? "매번 어떤 일을 반복하나요?" : "무엇을 바꾸고 싶은가요?"}</p></div>
+          <div><span>01</span><strong>{asking ? "질문 받기" : state.automationsEnabled ? "업무 설명하기" : "목표 정하기"}</strong><p>{asking ? "질문 한 가지로 시작해요." : state.automationsEnabled ? "매번 어떤 일을 반복하나요?" : "무엇을 바꾸고 싶은가요?"}</p></div>
           <div><span>02</span><strong>{asking ? "내 말로 답하기" : state.automationsEnabled ? "AI와 스킬 만들기" : "함께 만들기"}</strong><p>{asking ? "떠오르는 대로 적어도 좋아요." : state.automationsEnabled ? "필요한 것만 하나씩 물어봐요." : copy.stepTwo}</p></div>
           <div><span>03</span><strong>{asking ? "스스로 정하기" : state.automationsEnabled ? "확인하고 실행하기" : "직접 검토하기"}</strong><p>{asking ? "다음 행동은 내가 골라요." : state.automationsEnabled ? "내용을 확인한 뒤 직접 승인해요." : "결과를 확인하고 내 것으로."}</p></div>
         </div>
