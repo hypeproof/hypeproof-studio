@@ -116,9 +116,7 @@ struct ObservationImportView: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .pdf, .plainText]) { result in
                 switch result {
                 case .failure: model.pick(.cancelled)
-                case .success(let url):
-                    let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                    model.pick(.picked(ObservationMaterial(id: url.lastPathComponent, name: url.lastPathComponent, bytes: size)))
+                case .success(let url): model.pick(.fromPickedFile(url))
                 }
             }
         }
