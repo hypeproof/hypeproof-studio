@@ -332,11 +332,11 @@ struct SharedConversationView: View {
                             showAIConsent = false
                             model.send()
                         } label: {
-                            Text("동의하고 보내기")
-                        }.buttonStyle(.studio(.primary, wide: true)).disabled(!model.canSend).accessibilityIdentifier("aiConsentAccept")
+                            Text("동의하고 보내기").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                        }.buttonStyle(.borderedProminent).disabled(!model.canSend).accessibilityIdentifier("aiConsentAccept")
                         Button { showAIConsent = false } label: {
-                            Text("보내지 않기")
-                        }.buttonStyle(.studio(.secondary, wide: true)).accessibilityIdentifier("aiConsentDecline")
+                            Text("보내지 않기").frame(maxWidth: .infinity, minHeight: 44)
+                        }.buttonStyle(.bordered).accessibilityIdentifier("aiConsentDecline")
                     }.padding(16).background(.bar)
                 }
         }
