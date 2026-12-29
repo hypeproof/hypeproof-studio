@@ -6,8 +6,8 @@
 # Wraps studio-dev.py; never touches production values.
 # --vault <path>   explicit path to the curriculum_wiki vault for Chalk knowledge import.
 #                  Falls back to CHALK_VAULT_PATH env var, then auto-detects sibling repo paths.
-# --profile <id>   override the default review profile (default: the grades 3-4 kids track,
-#                  read from the Service registry by scripts/service-profile.mjs).
+# --profile <id>   override the default review profile (default: the Service's neutral kids workshop
+#                  template, grades 3-4, chosen by scripts/review-pr-profiles.mjs; no customer ID).
 # --cohort <id>    override the default review cohort (default: derived from --profile's file).
 #                  If --profile is given without --cohort the cohort is read from that profile file.
 # --no-app         stop before launching the Dev app (step 5); keep the local server running.
@@ -428,9 +428,11 @@ echo "=== [4/6] Instructor token ==="
 # Default review profile and cohort. Override with --profile / --cohort.
 # Reading all *.ts files with grep -m1 emits one line per file; instead we
 # read only the specific profile file so the value is always exactly one line.
-service_profile() { (cd "$WORKTREE_DIR" && node --import @hypeproof/service-testkit/test/harness/loader.mjs --experimental-strip-types --no-warnings scripts/service-profile.mjs "$1"); }
-DEFAULT_PROFILE="$(service_profile kids-lower)"
-DEFAULT_COHORT="$(service_profile kids-cohort)"
+# The default is a neutral execution template, not a customer profile: the cohort and profile appear on screen
+# and in every capture (#5394). The selector comes from this checkout ($REPO), like the other review helpers.
+review_profile() { node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings "$REPO/scripts/review-pr-profiles.mjs" "$WORKER_DIR" "$1" "$2"; }
+DEFAULT_PROFILE="$(review_profile kids profile)"
+DEFAULT_COHORT="$(review_profile kids cohort)"
 
 if [[ -n "$REVIEW_PROFILE_ARG" ]]; then
   PROFILE_ID="$REVIEW_PROFILE_ARG"
@@ -479,7 +481,7 @@ TOKEN_ERR_TMP="$(umask 077; mktemp "$WORKTREE_DIR/.issuer-token-err-XXXXXX")"
 # The helper comes from this checkout ($REPO), not the PR worktree: older PR branches lack it.
 if ! HPS_SIGNING_SECRET="$LOCAL_SECRET" bash "$REPO/scripts/review-pr-issue-token.sh" \
   "$WORKER_DIR" "$TOKEN_JSON_TMP" "$TOKEN_ERR_TMP" \
-  --instructor "jy-review-$$" \
+  --instructor "review-instructor-$$" \
   --cohorts "$COHORT_ID" \
   --profiles "$PROFILE_ID" \
   --max-hours 4 --days 1 \
