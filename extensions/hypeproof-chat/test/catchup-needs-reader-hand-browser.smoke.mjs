@@ -77,7 +77,7 @@ try {
 
   // TC-1449
   await check('test_tc_1449_height_change_with_browser_move_and_no_input_shows_no_button', async () => {
-    await toEnd(); await heightTo(2000); await moveTo(1000); await wait(1200);
+    await wait(1200); await toEnd(); await heightTo(2000); await toEnd(); await moveTo(1000); await wait(1200);
     assert.equal(await run(`${NODE}.scrollHeight`), 2000);
     await run(`(()=>{const n=${NODE};n.querySelector('[data-test-spacer]').style.height=(parseFloat(n.querySelector('[data-test-spacer]').style.height)+600)+'px';n.scrollTop=700})()`); await wait(200);
     assert.equal(await run(`${NODE}.scrollHeight`), 2600); assert.equal(await run(`${NODE}.scrollTop`), 700);

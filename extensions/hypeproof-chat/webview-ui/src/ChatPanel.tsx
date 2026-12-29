@@ -1312,8 +1312,8 @@ export function ChatPanel(props: Props) {
     panel.scrollTop = panelEnd.current;
   };
   // Outside the personal workspace: a reader who scrolled up stays there until the next own message or "최신 메시지".
-  // Up is a step back by the reader's own hand (wheel, touch, scroll bar, key), also while an answer grows, or any step back in a
-  // conversation of the same height; when only its height changes the browser moves the place itself.
+  // Up is a step back right after the reader's own hand (wheel, touch, pointer, key), also while an answer grows. A step without
+  // such input, at the same height or not, is the browser moving the place itself (#5354).
   const reader = useRef({ top: 0, height: 0, up: false });
   const readerHand = useRef(-Infinity);
   const onReaderHand = () => { readerHand.current = performance.now(); };
@@ -1325,7 +1325,7 @@ export function ChatPanel(props: Props) {
     const node = scrollRef.current;
     if (personalWorkspace || !node) return;
     const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight <= 48;
-    readerAt(!atEnd && (reader.current.up || ((node.scrollHeight === reader.current.height || performance.now() - readerHand.current < 1000) && node.scrollTop < reader.current.top - 1)));
+    readerAt(!atEnd && (reader.current.up || (performance.now() - readerHand.current < 1000 && node.scrollTop < reader.current.top - 1)));
   };
   const toNewest = () => {
     readerAt(false);
