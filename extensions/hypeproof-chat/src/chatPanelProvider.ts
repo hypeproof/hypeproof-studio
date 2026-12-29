@@ -13525,7 +13525,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
     }
     // #4936 — the learner-mode header: local state only (the stored choice), never a Lab call.
-    const learnerSeatLabel = learnerSeatLabelFor({ studentSeat: panelMode === "student", storedChoice: readSeatChoice(this.context.globalState, this.accountIdSource?.()) });
+    // The 학생 모드 · 이용권 header names an account pass: a choice made with no account (#5424) does not draw it.
+    const seatAccount = this.accountIdSource?.();
+    const learnerSeatLabel = learnerSeatLabelFor({ studentSeat: panelMode === "student", storedChoice: seatAccount ? readSeatChoice(this.context.globalState, seatAccount) : undefined });
     await this.prepareTaskWorkspace?.(isInstructor);
     if (scope !== activityConnections(this.context)?.scope) return;
     const taskStore = this.currentTaskStore?.();

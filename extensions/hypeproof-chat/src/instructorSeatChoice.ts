@@ -1,7 +1,8 @@
 // #4934 — the seat the instructor picked: "instructor" (강사 모드) or "learner" (학생 모드 · 이용권). The choice is stored
-// with the account id it belongs to (a plain id, never an email or a token). It never moves or deletes the learner
-// credential. A choice is honored only for the account that made it, and it is cleared when the account changes or
-// signs out. Pure: no vscode import. The host passes the memento (globalState) and the secret store.
+// with the account id it belongs to (a plain id, never an email or a token), or with null when no account is signed in
+// (#5424: a choice for this computer). It never moves or deletes the learner credential. A choice is honored only for
+// the account that made it (or, with null, only while no account is signed in), and it is cleared when the account
+// changes or signs out. Pure: no vscode import. The host passes the memento (globalState) and the secret store.
 import type { WhoamiStatus } from "./instructorMode.ts";
 import { decideMode, type PanelMode, type StudentProfileStatus } from "./modeDecision.ts";
 import { removeAccountIssuer, cancelPendingAccountIssuer, leaveInstructorSeat, seatAccountStatus, dropMismatchedAccountIssuer, OPEN_RATE_SENTENCE, type InstructorIssuerOutcome, type SeatAccountStatus } from "./instructorAccountIssuer.ts";
@@ -20,20 +21,22 @@ export interface ChoiceMemento {
 }
 
 /**
- * The stored choice for this account, or undefined. A choice made by another account, or with no account now, is
- * ignored (unknown values read as none).
+ * The stored choice for this account, or undefined. With no account the choice made with no account is read (#5424).
+ * A choice made by another account, or by an account while none is signed in now, is ignored (unknown values read as
+ * none).
  */
 export function readSeatChoice(memento: Pick<ChoiceMemento, "get"> | undefined, accountId: string | undefined): SeatChoice | undefined {
-  if (!memento || !accountId) return undefined;
+  if (!memento) return undefined;
   const value = memento.get<unknown>(SEAT_CHOICE_KEY);
   if (!value || typeof value !== "object") return undefined;
   const stored = value as { choice?: unknown; accountId?: unknown };
-  if (stored.accountId !== accountId) return undefined;
+  if (stored.accountId !== (accountId ?? null)) return undefined;
   return stored.choice === "instructor" || stored.choice === "learner" ? stored.choice : undefined;
 }
 
+/** Stores the choice for this account, or for this computer with no account (accountId null). Undefined clears it. */
 export async function writeSeatChoice(memento: ChoiceMemento, choice: SeatChoice | undefined, accountId: string | undefined): Promise<void> {
-  await memento.update(SEAT_CHOICE_KEY, choice !== undefined && accountId !== undefined ? { choice, accountId } : undefined);
+  await memento.update(SEAT_CHOICE_KEY, choice !== undefined ? { choice, accountId: accountId ?? null } : undefined);
 }
 
 /**
@@ -105,6 +108,25 @@ export interface ReturnToLearnerDeps {
   accountId(): string | undefined;
   refresh(): Promise<void>;
   notify(sentence: string): void;
+}
+
+/**
+ * #5424 — after a typed instructor token is stored ([강사 토큰 입력]): the instructor choice for this account, or for this
+ * computer with no account, then one refresh. A token the Service rejected puts the previous choice back. Returns the
+ * whoami status of that refresh.
+ */
+export async function pickInstructorAfterTypedToken(deps: {
+  memento: ChoiceMemento;
+  accountId: string | undefined;
+  refresh(): Promise<void>;
+  whoamiStatus(): WhoamiStatus;
+}): Promise<WhoamiStatus> {
+  const before = readSeatChoice(deps.memento, deps.accountId);
+  await writeSeatChoice(deps.memento, "instructor", deps.accountId);
+  await deps.refresh();
+  const status = deps.whoamiStatus();
+  if (status === "rejected") await writeSeatChoice(deps.memento, before, deps.accountId);
+  return status;
 }
 
 /**
