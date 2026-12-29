@@ -11,7 +11,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mintReviewOpsIssuer, reviewOpsCapabilities, parseIssuerArgs } from "../review-pr-ops-issuer.mjs";
 import { isMainModule } from "../review-pr-main.mjs";
-import { classroomMigrations, opsFlags, setupReviewRun, assertLocalBase, summaryLine, REVIEW_SEATS, REVIEW_OPS_VERSION, REVIEW_OPS_SETTING_VERSION } from "../review-pr-ops.mjs";
+import { classroomMigrations, opsFlags, setupReviewRun, assertLocalBase, summaryLine, REVIEW_SEATS, REVIEW_OPS_VERSION, REVIEW_OPS_SETTING_VERSION, REVIEW_OPS_COURSE, REVIEW_HELP_QUESTION } from "../review-pr-ops.mjs";
 
 const workerDir = dirname(fileURLToPath(import.meta.resolve("@hypeproof/service-testkit/wrangler.toml")));
 const { localOps } = await import("@hypeproof/service-testkit/test/harness/classroom-ops.mjs");
@@ -29,9 +29,10 @@ const t = async (name, fn) => {
 const tmp = mkdtempSync(join(tmpdir(), "review-pr-ops-"));
 const issuerArgs = (cohort, profile) => ["--instructor", "review-instructor", "--cohorts", cohort, "--profiles", profile,
   "--max-hours", "4", "--days", "1", "--can-start-session", "--max-session-hours", "3"];
-const requester = (local, token) => async (method, path, body) => {
+const requester = (local, token) => async (method, path, body, bearer) => {
+  const as = bearer === undefined ? token : bearer;
   const r = await local.app.fetch(new Request("https://service.test" + path, {
-    method, headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    method, headers: { ...(as ? { authorization: "Bearer " + as } : {}), "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   }), local.env, makeCtx());
   let json; try { json = JSON.parse(await r.text()); } catch { json = undefined; }
@@ -92,7 +93,7 @@ await t("setup: run configured with two synthetic seats, every flag, the frozen 
     const status = await requester(local, token)("GET", `/admin/cohorts/${local.cohort}/classroom/runs/${result.runId}/status`);
     assert.equal(status.status, 200, "instructor reads the board status");
     const line = summaryLine(result);
-    assert.match(line, /^Ops: class run \S+ configured \(2 synthetic seats\); ops scopes active\.$/);
+    assert.match(line, /^Ops: class run \S+ configured \(2 synthetic seats, 1 open help request\); ops scopes active\.$/);
     assert.ok(!line.includes(token), "summary carries no token");
   } finally { local.close(); }
 });
@@ -127,6 +128,52 @@ await t("negative: without the bindings env the same picker read answers 503 les
     const r = await requester(local, token)("GET", `/admin/cohorts/${local.cohort}/classroom/runs/${result.runId}/setting-options`);
     assert.equal(r.status, 503);
     assert.equal(r.json?.reason, "lesson_bindings_not_enforced");
+  } finally { local.close(); }
+});
+
+// #5383 — the help list and the answer form (hypeproof-chalk#171) need one open help request in the review run.
+await t("help request: one open request from the first seat; the instructor opens it and saves an answer", async () => {
+  const local = await freshOps({ ownership: "strict" });
+  try {
+    const { token } = await mintReviewOpsIssuer(workerDir, issuerArgs(local.cohort, local.profile), TEST_SECRET);
+    const ask = requester(local, token);
+    const result = await setupReviewRun({ request: ask, cohort: local.cohort, profile: local.profile, flags: await opsFlags(workerDir), student: "review-student-1" });
+    assert.equal(result.helpRequests, 1);
+    assert.ok(!/eyJ[A-Za-z0-9_-]{8,}/.test(JSON.stringify(result)), "the result carries no token");
+    const shares = `/admin/cohorts/${local.cohort}/classroom/shares`;
+    const open = await ask("GET", `${shares}?session_id=${encodeURIComponent(result.runId)}&kind=help&status=open`);
+    assert.equal(open.status, 200);
+    assert.equal(open.json.shares.length, 1, "exactly one open help request");
+    const item = open.json.shares[0];
+    assert.equal(item.student_id, REVIEW_SEATS[0].student_id);
+    assert.equal(item.kind, "help");
+    const one = await ask("GET", `${shares}/${item.id}`);
+    assert.equal(one.status, 200);
+    assert.equal(one.json.content?.question, REVIEW_HELP_QUESTION);
+    const saved = await ask("PUT", `${shares}/${item.id}`, { expected_revision: one.json.revision, status: "answered", feedback: "검수용 합성 답변", next_action: "검수용 합성 다음 할 일" });
+    assert.equal(saved.status, 200, `answer save ${saved.status} ${saved.json?.reason ?? ""}`);
+    const after = await ask("GET", `${shares}?session_id=${encodeURIComponent(result.runId)}&kind=help&status=open`);
+    assert.equal(after.json.shares.length, 0, "an answered request leaves the open list");
+    const status = await ask("GET", `/admin/cohorts/${local.cohort}/classroom/runs/${result.runId}/status`);
+    const seat1 = status.json.seats.find((s) => s.seat_id === REVIEW_SEATS[0].seat_id), seat2 = status.json.seats.find((s) => s.seat_id === REVIEW_SEATS[1].seat_id);
+    assert.equal(seat1.connection?.state, "active", "the first seat is connected from the synthetic device");
+    assert.equal(seat2.connection, null, "the second seat is left unconnected");
+  } finally { local.close(); }
+});
+
+await t("negative: the Service refuses a help request from a seat without a connection (not_connected)", async () => {
+  const local = await freshOps({ ownership: "strict" });
+  try {
+    const { token } = await mintReviewOpsIssuer(workerDir, issuerArgs(local.cohort, local.profile), TEST_SECRET);
+    const ask = requester(local, token);
+    const result = await setupReviewRun({ request: ask, cohort: local.cohort, profile: local.profile, flags: await opsFlags(workerDir), student: "review-student-1" });
+    const learner = await ask("POST", `/admin/cohorts/${local.cohort}/authoring/${REVIEW_OPS_COURSE}/versions/${REVIEW_OPS_VERSION}/participants`, { user: REVIEW_SEATS[1].student_id, hours: 1 });
+    assert.equal(learner.status, 200);
+    const refused = await ask("POST", "/v1/classroom/shares", { id: "review-negative-0001", recipient_id: "review-instructor", kind: "help", consent: true, duration_minutes: 60, content: { question: REVIEW_HELP_QUESTION } }, learner.json.token);
+    assert.equal(refused.status, 403);
+    assert.equal(refused.json?.reason, "not_connected");
+    const open = await ask("GET", `/admin/cohorts/${local.cohort}/classroom/shares?session_id=${encodeURIComponent(result.runId)}&kind=help&status=open`);
+    assert.equal(open.json.shares.length, 1, "only the seeded request is open");
   } finally { local.close(); }
 });
 
