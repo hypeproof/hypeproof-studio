@@ -6,6 +6,18 @@
 - 출발점: 볼트 `curriculum_wiki/design/lesson-plan-to-steps-mapping.md` (가져온 시점 기준). 이 문서는 그 규칙을 제품 규칙으로 옮기고, 볼트가 비워 둔 두 자리(힌트 출처 · 코치 지시문)를 채운다
 - 전제: E1-1 계획서 규격 `chalk-plan/1`, 원문은 `chalk_plan_files`, `content` 에는 `plan_ref`
 
+> **지금 main 의 코드(2026-12-29 대조, Service `lib/chalk-plan/coach-instructions.ts` · `routes/chalk-courses.ts`).** 아래 설계보다 좁게 구현됐다. 이 표와 본문이 다르면 이 표가 지금의 동작이다.
+>
+> | 칸 | 지금의 동작 |
+> |---|---|
+> | `title` | 계획서의 단계 제목에서 `도입`·`전개N`·`정리` 를 뺀 것. 남는 것이 없으면 단계 ID |
+> | `instructions` | 5절 `learner` 칸 그대로. 다시 쓰지 않는다 |
+> | `hint` | 13절 `min-support`. 한 단계에 막힘이 여럿이면 **마지막 것 하나만** 쓴다(잇지 않는다). 없으면 빈 문자열 |
+> | `acceptance` | 4절에서 그 단계를 가리키는 증거 문장 그대로. 없으면 빈 문자열이고, 그대로는 고정되지 않는다 |
+> | `duration_min` · `requires` · `forbids` · `prohibited_moves` | 변환기가 만들지 않는다 |
+> | 수업 단위 | 계획서에서 `prerequisites`, 승인 프리셋, `plan_ref` 만 옮긴다. 나머지는 초안의 값을 그대로 둔다 |
+> | 코치에게 가는 것 | `coach_brief` 가 아니라 **`coach_instructions`** `{ steps: [{ id, min_support }] }`. §3-2 의 다른 칸은 없다. 16KB 를 넘으면 변환이 실패한다 |
+
 ---
 
 ## 0. 독자가 셋이다
@@ -43,6 +55,7 @@
 
 - 이 표의 "검사" 열은 **변환기 자체 시험**(E5-2)이다. 확정 시점에 막는 검사가 아니다(강의 퀄리티 게이트는 후속). 변환기가 이런 결과를 내면 버그다
 - 다른 코호트의 문장이 섞이는 것(9월 데모 사고)은 변환기가 계획서 밖에서 문장을 가져오지 않으면 생기지 않는다. 변환기는 **계획서 한 장만 입력으로 받는다**
+- **다시 저장할 때**: 계획서에서 오지 않은 수업 단위 칸(`learning`·`assistant`·`model`·`features` 등)은 그대로 둔다. 단계는 전부 바꾸거나 전부 그대로 둔다. 초안에 단계가 없거나, 지금 단계가 지난 변환의 결과와 똑같을 때만(`plan_ref.steps_hash`) 새로 만든다. 누가 단계를 하나라도 고쳤으면(`help`·`ui` 를 더한 것 포함) 단계와 `coach_instructions` 를 건드리지 않고 `kept_web` 으로 알린다. 이때 계획서에서 고친 내용은 단계에 들어가지 않는다. 같은 단계 ID 끼리 합치는 규칙은 없다
 
 ---
 
@@ -83,7 +96,7 @@
 - 코치 프롬프트에는 **JSON 덤프가 아니라 이름 붙은 문장**으로 싣는다. 기존 `learningInstruction()` 이 `learning` 블록을 이름 붙은 문장으로 싣는 방식과 같다(`chat-gate.ts` SX-06~12). `coachVisibleLesson()` 은 JSON 덤프에서 `coach_brief` 를 빼고, 별도 함수가 문장으로 만든다
 - 🔴 **코호트 프로필 지시문을 대체하지 않는다.** 프로필 지시문(안전·모더레이션·도구 경계·말투)은 그대로 먼저 오고, `coach_brief` 는 그 뒤에 **이 강의의 교수 지침**으로 붙는다. 안전 규칙은 강의가 덮을 수 없다
 
-### 3-2. 모양
+### 3-2. 모양 (처음 설계. 지금은 `coach_instructions.steps[].min_support` 만 있다)
 
 ```ts
 coach_brief?: {
@@ -127,7 +140,8 @@ coach_brief?: {
 | 확정본 바이트 / sha256 | `content` 전체 | 그대로 전체(투영은 전달할 때만) |
 
 - 🔴 **두 투영 모두 "새 칸이 없는 옛 강의는 같은 참조를 그대로 돌려준다"** 를 지킨다. 기존 계약(`learning-prompt.ts:72-75`: `coachVisibleLesson` line 76, 옛 강의 코치 프롬프트 바이트 불변)과 시험(`authoring.test.mjs` 의 `T-08/T-09 deliver immutable lesson only to registered students in a matching session` 안 단언, 140행 `system_prompt.includes(JSON.stringify(frozen.content))` — 독립 시험이 아니라 해당 시험 안 단언)이 깨지지 않아야 한다. E5-2 는 이 단언을 통과해야 한다
-- ⚠️ 스택 관계: `chat-gate.ts`·`chat.ts` 는 열린 원격 수업 PR 스택이 바꾼 파일이다(plan §4-1 R1). 투영 변경(E5-2)은 스택 머지 뒤에 하거나, 스택이 건드리지 않은 함수(`coachVisibleLesson` 은 `learning-prompt.ts`)에서만 한다. `/v1/profile` 투영은 `chat.ts` 라 스택 머지 뒤 — **E5-2 착수 시점을 이 이유로 정한다**
+- **지금**: 두 투영 모두 main 에 있다. `studentVisibleLesson()` 이 `prohibited_moves` 와 `coach_instructions` 를 빼고, `coachVisibleLesson()` 은 그 결과에서 `learning.observe`, AI 의 역할·말투, 시작 문장, 스킬 카드도 뺀다. 코치 문장은 `coachInstructionSentences()` 가 만들고, `lessonSeatSystemPrompt()` 가 코호트 지시문 뒤, 수업 JSON 앞에 넣는다. 서버 대화와 구독 리허설이 같은 함수를 쓴다
+- **영향 확인**: `lessonImpact` 는 `coach_instructions` 를 비교하지 않는다. 변환이 만든 `min_support` 는 같은 단계의 `hint` 와 같은 글이므로, 변환으로 생긴 변화는 그 단계의 `hint` 변화로 보인다
 
 ---
 
