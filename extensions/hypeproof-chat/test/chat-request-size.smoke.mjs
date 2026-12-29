@@ -43,7 +43,8 @@ await test("test_tc_1425_exact_limit_is_one_request_unchanged_without_notice", (
   assert.equal(same.notice, null);
 });
 
-test("test_250_bytes_with_limit_100_become_100_100_50", () => {
+// TC-1434
+await test("test_250_bytes_with_limit_100_become_100_100_50", () => {
   const text = "a".repeat(250);
   const { parts, notice } = splitChatRequest(text, 100);
   assert.deepEqual(parts.map(bytes), [100, 100, 50]);
