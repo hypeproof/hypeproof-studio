@@ -47,6 +47,12 @@ public class PressDuringReadTest {
         assertEquals(List.of(WAITS,"앞서 누른 것을 먼저 할게요. 대화를 확인하고 있어요.","앞서 누른 것을 먼저 할게요. 대화를 확인하고 있어요."),said);
         finishOne();assertEquals(List.of("one A"),acted);
     }
+    @Test public void aPressThatAsksTheAIIsWithdrawnWhenThePersonLeaves() {
+        model.refresh();model.pressWhileHere(c->acted.add("again"),said::add);model.withdrawPress();finishOne();
+        assertTrue(acted.isEmpty());assertEquals(2,said.size());assertEquals("앱을 떠나서 다시 답하기를 시작하지 않았어요. 필요하면 다시 눌러 주세요.",said.get(1));
+        model.refresh();press("one");model.withdrawPress();finishOne();assertEquals("other presses stay",List.of("one A"),acted);
+        model.refresh();model.pressWhileHere(c->acted.add("again"),said::add);finishOne();assertEquals("and it acts when the person stays",List.of("one A","again"),acted);
+    }
     @Test public void aReadThatFailsDoesNotDropThePress() {
         read=null;model.refresh();press("one");finishOne();assertEquals(List.of("one A"),acted);
     }

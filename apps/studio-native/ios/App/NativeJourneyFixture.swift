@@ -878,6 +878,11 @@ private final class JourneyStore: @unchecked Sendable {
     }
     private func reflection(acknowledged: String? = nil) -> [String: Any] {
         if NativeJourneyFixture.inlineQuestions {
+            // A person's first question card can arrive before the first message.
+            if ProcessInfo.processInfo.arguments.contains("--journey-without-messages") {
+                return ["state": ["id": "personal-reflection", "revision": 0, "messages": [[String: Any]](), "has_earlier": false, "turn": NSNull()],
+                        "opening": "무엇이 궁금한가요?", "hint": "", "acknowledged_id": NSNull()]
+            }
             return ["state": ["id": "personal-reflection", "revision": 2, "messages": [
                 ["id": "m1", "role": "user", "content": "첫 번째 말", "created_at": 1000],
                 ["id": "m2", "role": "assistant", "content": "두 번째 말", "created_at": 2000]], "has_earlier": false, "turn": NSNull()],

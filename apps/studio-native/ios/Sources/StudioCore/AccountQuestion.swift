@@ -38,6 +38,11 @@ public struct AccountQuestion: Codable, Sendable {
         if let text { guard (1...2000).contains(text.max), safe(text.label), safe(text.placeholder), text.value.map({ safe($0, text.max) }) ?? true else { throw SyncFailure.invalidResponse } }
     }
     public func available(now: Double = Date().timeIntervalSince1970) -> Bool { expires_at.map { $0 > now * 1000 } ?? true }
+    /// At the largest text sizes the starter choices scroll with the conversation. They must not stand below a send that
+    /// needs attention, nor below a card the person can still answer. An expired card no longer holds them back.
+    public static func startersFollowConversation(card: AccountQuestion?, requestStatus: String?, now: Double = Date().timeIntervalSince1970) -> Bool {
+        card?.available(now: now) != true && (requestStatus == nil || requestStatus == "completed")
+    }
     public func answer(action: String?, choice: String?, words: String) throws -> [String: String] {
         guard available(), choice == nil || choices.contains(where: { $0.id == choice }),
               words.isEmpty || (text != nil && words.count <= text!.max), !words.contains("\0") else { throw SyncFailure.invalidResponse }

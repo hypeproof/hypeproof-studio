@@ -1049,6 +1049,8 @@ export type WebviewMessage = (
   | { type: "helpDiscard"; key: string; requestId: string }
   | { type: "helpConfirm"; key: string; id: string; revision: number }
   | { type: "helpWithdraw"; key: string; id: string }
+  | { type: "helpDecide"; key: string; id: string; revision: number; decision: string; reason: string }
+  | { type: "helpAudit"; key: string; id: string }
   | { type: "traceTrialStart"; taskLabel?: string }
   | { type: "traceTrialEnd"; trialId: string }
   | {

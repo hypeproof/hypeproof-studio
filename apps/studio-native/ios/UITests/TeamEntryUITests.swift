@@ -415,8 +415,7 @@ final class TeamEntryUITests: XCTestCase {
         app.launchEnvironment["HP_TEAM_ENTRY"] = "1"
         app.launch()
         XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10)); app.buttons["linkDesktop"].tap()
-        let entry = app.buttons["teamRequestHomeEntry"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 10)); entry.tap()
+        openFromMenu(app, "teamRequestEntry")
         func reveal(_ element: XCUIElement, line: UInt = #line) { listReveal(app, element, line: line) }
         let text = app.textViews["teamRequestBody"]
         XCTAssertTrue(text.waitForExistence(timeout: 10)); text.tap(); text.typeText("Internal request 4340")
@@ -426,7 +425,7 @@ final class TeamEntryUITests: XCTestCase {
         send.tap(); app.alerts.buttons["보내기"].tap()
         let receipt = app.staticTexts["teamRequestReceipt"]
         XCTAssertTrue(receipt.waitForExistence(timeout: 10)); XCTAssertTrue(receipt.label.contains("trq_"))
-        app.buttons["teamRequestClose"].tap(); entry.tap()
+        app.buttons["teamRequestClose"].tap(); openFromMenu(app, "teamRequestEntry")
         let trace = app.staticTexts["teamRequestTrace"]
         XCTAssertTrue(trace.waitForExistence(timeout: 10)); XCTAssertTrue((trace.value as? String ?? "").contains("\"requestPosts\":1"))
         let discussion = app.buttons["요청과 논의 보기"]; reveal(discussion); discussion.tap()
@@ -470,14 +469,13 @@ final class TeamEntryUITests: XCTestCase {
         app.launchEnvironment["HP_TEAM_ENTRY"] = "1"
         app.launch()
         XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10)); app.buttons["linkDesktop"].tap()
-        let entry = app.buttons["teamRequestHomeEntry"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 10)); entry.tap()
+        openFromMenu(app, "teamRequestEntry")
         func reveal(_ element: XCUIElement, line: UInt = #line) { listReveal(app, element, line: line) }
         let body = app.textViews["teamRequestBody"]
         XCTAssertTrue(body.waitForExistence(timeout: 10)); body.tap(); body.typeText("Workflow request 4342")
         let sendRequest = app.buttons["teamRequestSend"]; reveal(sendRequest); sendRequest.tap(); app.alerts.buttons["보내기"].tap()
         XCTAssertTrue(app.staticTexts["teamRequestReceipt"].waitForExistence(timeout: 10))
-        app.buttons["teamRequestClose"].tap(); entry.tap()
+        app.buttons["teamRequestClose"].tap(); openFromMenu(app, "teamRequestEntry")
         let discussion = app.buttons["요청과 논의 보기"]; reveal(discussion); discussion.tap()
         let workflow = app.buttons["teamWorkflowEntry"]; XCTAssertTrue(workflow.waitForExistence(timeout: 10)); reveal(workflow); workflow.tap()
         let reason = app.textViews["teamWorkflowReason"]
@@ -502,14 +500,14 @@ final class TeamEntryUITests: XCTestCase {
         app.launchEnvironment["HP_TEAM_REQUEST_RESULT"] = "uncertain"
         app.launch()
         XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10)); app.buttons["linkDesktop"].tap()
-        let entry = app.buttons["teamRequestHomeEntry"]; XCTAssertTrue(entry.waitForExistence(timeout: 10)); entry.tap()
+        openFromMenu(app, "teamRequestEntry")
         let text = app.textViews["teamRequestBody"]; XCTAssertTrue(text.waitForExistence(timeout: 10)); text.tap(); text.typeText("Response lost 4340")
         let send = app.buttons["teamRequestSend"]
         listReveal(app, send); send.tap(); app.alerts.buttons["보내기"].tap()
         let recover = app.buttons["teamRequestRecover"]
         XCTAssertTrue(recover.waitForExistence(timeout: 10)); XCTAssertFalse(app.staticTexts["teamRequestReceipt"].exists)
         recover.tap(); XCTAssertTrue(app.staticTexts["teamRequestReceipt"].waitForExistence(timeout: 10))
-        app.buttons["teamRequestClose"].tap(); entry.tap()
+        app.buttons["teamRequestClose"].tap(); openFromMenu(app, "teamRequestEntry")
         let trace = app.staticTexts["teamRequestTrace"]
         XCTAssertTrue(trace.waitForExistence(timeout: 10)); XCTAssertTrue((trace.value as? String ?? "").contains("\"requestPosts\":1"))
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "internal-request-synthetic-recovery-no-post"; shot.lifetime = .keepAlways; add(shot)
@@ -526,7 +524,7 @@ final class TeamEntryUITests: XCTestCase {
         app.launchEnvironment["HP_TEAM_DETAIL_FAILURE"] = "1"
         app.launch()
         XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10)); app.buttons["linkDesktop"].tap()
-        let entry = app.buttons["teamRequestHomeEntry"]; XCTAssertTrue(entry.waitForExistence(timeout: 10)); entry.tap()
+        openFromMenu(app, "teamRequestEntry")
         func reveal(_ element: XCUIElement, line: UInt = #line) { listReveal(app, element, line: line) }
         let text = app.textViews["teamRequestBody"]; XCTAssertTrue(text.waitForExistence(timeout: 10)); text.tap(); text.typeText("Storage request")
         let send = app.buttons["teamRequestSend"]; reveal(send); send.tap(); app.alerts.buttons["보내기"].tap()
@@ -729,17 +727,16 @@ final class TeamEntryUITests: XCTestCase {
         if !composeEntry { app.launchEnvironment["HP_TEAM_SEED_SENT"] = "GitHub fixture request" }
         for (key,value) in flags { app.launchEnvironment[key] = value }; app.launch()
         XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10)); app.buttons["linkDesktop"].tap()
-        XCTAssertTrue(app.buttons["teamRequestHomeEntry"].waitForExistence(timeout: 10))
         if flags["HP_TEAM_DISCUSSION"] == "1" {
-            XCTAssertTrue(app.buttons["teamInboxHomeEntry"].isHittable); app.buttons["teamInboxHomeEntry"].tap()
+            openFromMenu(app, "teamInboxHomeEntry")
             XCTAssertTrue(app.navigationBars["팀 알림함"].waitForExistence(timeout:10)); app.navigationBars["팀 알림함"].buttons["닫기"].tap()
         }
-        XCTAssertTrue(app.buttons["teamRequestHomeEntry"].isHittable); app.buttons["teamRequestHomeEntry"].tap()
+        openFromMenu(app, "teamRequestEntry")
         if composeEntry {
             let body = app.textViews["teamRequestBody"]; XCTAssertTrue(body.waitForExistence(timeout: 10)); body.tap(); body.typeText("GitHub fixture request")
             githubReveal(app, app.buttons["teamRequestSend"]); app.buttons["teamRequestSend"].tap(); app.alerts.buttons["보내기"].tap()
             XCTAssertTrue(app.staticTexts["teamRequestReceipt"].waitForExistence(timeout: 10))
-            app.buttons["teamRequestClose"].tap(); app.buttons["teamRequestHomeEntry"].tap()
+            app.buttons["teamRequestClose"].tap(); openFromMenu(app, "teamRequestEntry")
         }
         // Seeded or composed, the reopened screen must show the acknowledged receipt.
         let receipt = app.staticTexts["teamRequestReceipt"]; XCTAssertTrue(receipt.waitForExistence(timeout: 10))
@@ -1142,10 +1139,10 @@ final class TeamEntryUITests: XCTestCase {
 
     /// After a launch or a logout: signs in when asked, then opens the seeded request's GitHub screen.
     @MainActor private func reopenGitHubAfterLaunch(_ app: XCUIApplication) {
-        let link = app.buttons["linkDesktop"], home = app.buttons["teamRequestHomeEntry"]
+        let link = app.buttons["linkDesktop"], home = app.buttons["sharedSend"]
         XCTAssertTrue(link.waitForExistence(timeout: 15) || home.exists)
         if link.exists { link.tap() }
-        XCTAssertTrue(home.waitForExistence(timeout: 15)); home.tap()
+        XCTAssertTrue(home.waitForExistence(timeout: 15)); openFromMenu(app, "teamRequestEntry")
         XCTAssertTrue(app.staticTexts["teamRequestReceipt"].waitForExistence(timeout: 10))
         githubReveal(app,app.buttons["요청과 논의 보기"]); app.buttons["요청과 논의 보기"].tap()
         XCTAssertTrue(app.buttons["teamRequestTextHistory"].waitForExistence(timeout: 10))
@@ -1308,6 +1305,15 @@ final class TeamEntryUITests: XCTestCase {
         let shot = XCTAttachment(screenshot:app.screenshot()); shot.name="explicit-question-and-selected-reply"; shot.lifetime = .keepAlways; add(shot)
     }
 
+    /// The team rows stand first in the menu behind "⋯". They exist only for a signed-in person, so the send button is awaited first.
+    @MainActor private func openFromMenu(_ app: XCUIApplication, _ id: String, line: UInt = #line) {
+        XCTAssertTrue(app.buttons["sharedSend"].waitForExistence(timeout: 10), "signed in", line: line)
+        app.buttons["conversationSettings"].tap()
+        let row = app.buttons[id]
+        XCTAssertTrue(row.waitForExistence(timeout: 10), id, line: line)
+        XCTAssertTrue(row.isHittable, "\(id) is in view without scrolling", line: line); row.tap()
+        XCTAssertTrue(app.navigationBars["대화 설정"].waitForNonExistence(timeout: 10), "the menu closed", line: line)
+    }
     @MainActor private func closeInboxDetail(_ app: XCUIApplication) {
         let detailBar = app.navigationBars["요청과 논의"]
         XCTAssertTrue(detailBar.waitForExistence(timeout: 10))
@@ -1322,7 +1328,7 @@ final class TeamEntryUITests: XCTestCase {
         app.launchEnvironment["HP_TEAM_ENTRY"] = "1"; app.launchEnvironment["HP_TEAM_INBOX"] = "1"; app.launchEnvironment["HP_TEAM_PUSH"] = permission
         if permission == "warm" { app.launchEnvironment["HP_TEAM_PUSH_CONTEXT"] = "1" }
         app.launch(); XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10)); app.buttons["linkDesktop"].tap()
-        XCTAssertTrue(app.buttons["teamInboxHomeEntry"].waitForExistence(timeout: 10)); return app
+        XCTAssertTrue(app.buttons["sharedSend"].waitForExistence(timeout: 10)); return app
     }
     @MainActor private func enableInboxPush(_ app: XCUIApplication) {
         app.buttons["conversationSettings"].tap(); let entry = app.buttons["openAccountPush"]
@@ -1335,7 +1341,7 @@ final class TeamEntryUITests: XCTestCase {
         enableInboxPush(app)
         let denied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "허용하지"), object: app.staticTexts["pushStatus"])
         XCTAssertEqual(XCTWaiter.wait(for: [denied], timeout: 10), .completed)
-        app.buttons["닫기"].tap(); app.buttons["teamInboxHomeEntry"].tap()
+        app.buttons["닫기"].tap(); openFromMenu(app, "teamInboxHomeEntry")
         let subscribe = app.buttons["teamSubscribe"]; XCTAssertTrue(subscribe.waitForExistence(timeout: 10)); githubReveal(app, subscribe); subscribe.tap(); app.alerts.buttons["저장"].tap()
         let state = app.staticTexts["teamSubscriptionState"]
         let optedIn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "알림 받는 중"), object: state)
@@ -1378,7 +1384,7 @@ final class TeamEntryUITests: XCTestCase {
         app.launchEnvironment["HP_NATIVE_JOURNEY"] = "member-inbox"; app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString; app.launchEnvironment["HP_TEAM_ENTRY"] = "1"
         for (key,value) in flags { app.launchEnvironment[key] = value }; app.launch()
         XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10)); app.buttons["linkDesktop"].tap()
-        XCTAssertTrue(app.buttons["teamRequestHomeEntry"].waitForExistence(timeout: 10)); app.buttons["teamRequestHomeEntry"].tap()
+        openFromMenu(app, "teamRequestEntry")
         let body = app.textViews["teamRequestBody"]; XCTAssertTrue(body.waitForExistence(timeout: 10)); body.tap(); body.typeText("Lab fixture request")
         // The product Picker is segmented (#4432 F24, F1): one tap on the Lab segment, no menu to open.
         let product = app.segmentedControls["teamRequestProduct"]
@@ -1405,7 +1411,7 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertEqual(product.label, "제품", "VoiceOver must name the product control.")
         githubReveal(app, app.buttons["teamRequestSend"]); app.buttons["teamRequestSend"].tap(); app.alerts.buttons["보내기"].tap()
         XCTAssertTrue(app.staticTexts["teamRequestReceipt"].waitForExistence(timeout: 10))
-        app.buttons["teamRequestClose"].tap(); app.buttons["teamRequestHomeEntry"].tap()
+        app.buttons["teamRequestClose"].tap(); openFromMenu(app, "teamRequestEntry")
         githubReveal(app, app.buttons["요청과 논의 보기"]); app.buttons["요청과 논의 보기"].tap()
         return app
     }

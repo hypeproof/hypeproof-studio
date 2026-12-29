@@ -31,13 +31,13 @@ final class ReflectionModel {
     private long epoch;
     private NativeDeviceSignIn.Cancel stopCancel;
     private ResponseFlight responseFlight;
-    private boolean refreshing;
+    boolean refreshing;
     private QueuedSend queuedSend;
     private record QueuedDeletion(String account,Runnable deleted) {}
     /** A confirmed deletion until its request goes out. In memory only: a new start never deletes. */
     private QueuedDeletion queuedDeletion;
     /** A press made during a read of the conversation. It acts once, when that read has ended. In memory only. */
-    private record QueuedPress(NativeDeviceSignIn.Credentials credentials,Consumer<NativeDeviceSignIn.Credentials> action,Consumer<String> say) {}
+    private record QueuedPress(NativeDeviceSignIn.Credentials credentials,Consumer<NativeDeviceSignIn.Credentials> action,Consumer<String> say,boolean onlyHere) {}
     private QueuedPress queuedPress;
     private static final class QueuedSend {
         final NativeDeviceSignIn.Credentials credentials;final long ticket;final String id,text;
@@ -58,6 +58,7 @@ final class ReflectionModel {
     NativeDeviceSignIn.Credentials credentials;
     ReflectionState state;
     boolean busy,signing,readOnly,brokenCredentials,guestReadOnly,stoppingResponse;
+    static final String CHECKED="같은 계정의 대화를 확인했어요.";
     String draft="",guestDraft="",error="",notice="";
     /** What the app is doing about a confirmed account deletion; the screen shows it before anything else. */
     String deletion="";
@@ -233,13 +234,20 @@ final class ReflectionModel {
      * often lands in a read: it then acts once, right after it. When it cannot act, the person hears at once why.
      * Nothing is said when it acts at once.
      */
-    void press(Consumer<NativeDeviceSignIn.Credentials> action,Consumer<String> say){
+    void press(Consumer<NativeDeviceSignIn.Credentials> action,Consumer<String> say){press(action,say,false);}
+    /** For a press that sends something to the AI: like a queued Send it is withdrawn when the person leaves the app. */
+    void pressWhileHere(Consumer<NativeDeviceSignIn.Credentials> action,Consumer<String> say){press(action,say,true);}
+    void withdrawPress(){
+        if(queuedPress==null||!queuedPress.onlyHere())return;
+        Consumer<String> say=queuedPress.say();queuedPress=null;say.accept("앱을 떠나서 다시 답하기를 시작하지 않았어요. 필요하면 다시 눌러 주세요.");
+    }
+    private void press(Consumer<NativeDeviceSignIn.Credentials> action,Consumer<String> say,boolean onlyHere){
         if(closed)return;
         String refusal=pressRefusal();
         if(!refusal.isEmpty()){say.accept(refusal);return;}
         if(!busy){withCurrentAccount(action);return;}
         if(queuedPress!=null){say.accept("앞서 누른 것을 먼저 할게요. 대화를 확인하고 있어요.");return;}
-        queuedPress=new QueuedPress(credentials,action,say);say.accept("대화를 확인한 뒤 바로 할게요.");
+        queuedPress=new QueuedPress(credentials,action,say,onlyHere);say.accept("대화를 확인한 뒤 바로 할게요.");
     }
     private String pressRefusal(){
         if(credentials==null)return "로그인이 끊겨서 하지 못했어요. 다시 로그인해 주세요.";
@@ -409,7 +417,7 @@ final class ReflectionModel {
                         // has no queued permission and keeps its original revision.
                         if(continueSend&&!remoteBusy)next.request.put("expected_revision",next.revision);
                     })){
-                        notice="같은 계정의 대화를 확인했어요.";
+                        notice=CHECKED;
                         if(state.request!=null&&state.status().equals("completed")&&Objects.equals(observedRequest,state.request.optString("id"))){observedRequest=null;observed.accept(NativeProductExperience.Kind.REFLECTION_ANSWERED);}
                         if(continueSend&&!remoteBusy){
                             if(credentials.expiresAt()>System.currentTimeMillis()+90000)retry();

@@ -24,9 +24,38 @@ Sources: Lab PHILOSOPHY.md §§2,5,7; MISSION.md; the 2026-11-08 philosophy revi
 
 ## Design direction and first slice
 
-Use native system typography for readable Korean and Dynamic Type. Light surfaces #F2F2F7/#FFFFFF, text #1A332E, secondary #636366, action #1A332E; dark surfaces follow system grouped backgrounds and action #73D1AB. Left-aligned hierarchy: current thought → human-confirmed intent → conversation; a clearly named '생각 정리' opens an optional five-part notebook. This is a reflection workspace, not a scored form or compulsory onboarding funnel. A searchable project library shows confirmed intent and unsent drafts. The user's words stay editable and exportable.
+Use native system typography for readable Korean and Dynamic Type. Colours and sizes of the start page and the conversation come from one file, `apps/studio-native/design/tokens.json`; `scripts/design-tokens.py` writes the iPhone and Android values from it, so the two apps cannot drift apart. The colours are those of the official mark (`docs/brand/hp-studio/`): lime `#B5F20F`, ink `#0F0F10`, white `#FAF7F5`. The local notebook and the windows and sheets keep their earlier look until they are moved over. Left-aligned hierarchy: current thought → human-confirmed intent → conversation; a clearly named '생각 정리' opens an optional five-part notebook. This is a reflection workspace, not a scored form or compulsory onboarding funnel. A searchable project library shows confirmed intent and unsent drafts. The user's words stay editable and exportable.
 
 First slice ST-REQ-MOBILE-REFLECTION: persist five optional notes (observation, audience, change, experiment, learning), open directly from the active project, preserve v1 records, keep notes out of AI transmissions and confirmed intent, preserve visible edits on save failure/export, and maintain project isolation. Notes may be blank, skipped or written in any order. No automated capability inference. iOS and Android use the same data contract.
+
+### Button ranks and the cut corner
+
+What a button is for decides how it looks. Both apps have the same five ranks (`StudioButtons.swift`, `StudioButtons.java`):
+
+| Rank | Look | Use |
+|---|---|---|
+| Primary | lime, cut top right corner | the one most important action, for example "다시 보내기" when a message did not arrive; at most one on a screen |
+| Secondary | raised grey, cut corner | the next possible action |
+| Quiet | no box | rare actions |
+| Destructive | red, cut corner | cannot be undone |
+| Answer choice | outline | puts words into the message box; sends nothing |
+
+Greeting, question, supporting text, answers, choices and the message box stand on one left edge. When a message did not arrive, its text is followed by what happened, then "다시 보내기", then the quiet actions.
+
+Lime is a fill only. Links, the cursor and system controls use the separate `tint`, which is dark on light backgrounds, because lime text on a light background cannot be read. Everything that can be pressed is at least 44 pt on iPhone and 48 dp on Android. A button that cannot be used now keeps a readable label.
+
+### The question is the largest text
+
+Studio asks questions, so the question that waits for an answer is the largest text on the screen (`StudioText.swift`, `StudioText.java`):
+
+| Text | Size | When |
+|---|---|---|
+| Opening question | 46 | a conversation without messages; over 40 characters, or while the person writes, it has the size of a question |
+| Question | 26 | the last question in Studio's newest reply while nothing is on its way, and the question of a card |
+| Body | 17 | everything else that is said |
+| Smallest | 14 | supporting lines, also the line about storage and AI |
+
+The lime piece of the mark stands behind the question like a cursor: it is the person's turn. Only the look changes: what is said, copied and read aloud stays the same. A question in a list, code, a heading or quotes, or one over 90 characters, stays body text. Questions grow with the text size of the phone up to 60, so that a Korean word still fits on a line. In a row of answer choices the start of the next choice is always visible.
 
 ## Priority and milestones
 
@@ -653,7 +682,7 @@ is established by this implementation.
 | ID | Requirement |
 |---|---|
 | MTR-18 | Team notification subscriptions are explicit product or request opt-ins; request mute overrides product settings. Ambiguous writes retain the exact durable mutation and recover only on explicit action. Conflicts require a fresh revision and explicit choice. |
-| MTR-19 | An authenticated in-app unread/read inbox works without OS notification permission, with bounded explicit pagination/catch-up. Opening a row re-fetches current authorized detail before read acknowledgement and navigation. Preserve unsent drafts across navigation. |
+| MTR-19 | An authenticated in-app unread/read inbox works without OS notification permission, with bounded explicit pagination/catch-up. Opening a row re-fetches current authorized detail before read acknowledgement and navigation. Preserve unsent drafts across navigation. On iPhone the inbox is the first row behind “⋯” and team requests the second; the header carries neither. No mark claims new notices while the app does not know of any. |
 | MTR-20 | Team push capability advertisement intersects implemented formats with freshly admitted server discovery. Missing/unknown support and definitive unsupported responses preserve separately authorized legacy registration; transient discovery failure never falls through to another PUT. Authenticated opened destinations must match request/event identity and re-fetch detail before display. |
 | MTR-21 | New question, reply and discussion labels describe explicit events, never inferred unanswered/resolved state. Discussion inbox reads/acks opt in with include_discussion=true; team_discussion/1 requires team_request/1. Provider acceptance, installed receipt and reporter results remain distinct. |
 

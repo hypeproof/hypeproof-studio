@@ -398,7 +398,7 @@
         "ADM-CMT-06"
       ],
       "inline_prefixes": [],
-      "sha256": "15ff5aa088b5e345a2fed894c0c80e3b2907d37da83809f090eafbf78ed44fc9",
+      "sha256": "9d6e262f0e7893a6324963d6200b9b3111c5709fd6a11b78ee26894686703f30",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/classroom-admin.md",
@@ -1033,7 +1033,7 @@
       "inline_prefixes": [
         "MENT"
       ],
-      "sha256": "4cb230bb27f0da85a00199df59281a33cc4a9bcc251dd075b351834032be8713",
+      "sha256": "9fe99dc5ab87586df4cbb87cb4f6ab431c6f62868ee46c7b562a89fb88a46fdb",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/mobile-growth-roadmap.md",

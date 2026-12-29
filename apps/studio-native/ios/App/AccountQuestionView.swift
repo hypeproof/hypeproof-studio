@@ -133,10 +133,10 @@ struct AccountQuestionCardContent: View {
         VStack(alignment: .leading, spacing: 12) {
             if let title = card.title { Text(title).font(.headline) }
             if let preface = card.preface { Text(preface).foregroundStyle(.secondary) }
-            Text(card.prompt).font(.title3).accessibilityIdentifier("accountQuestionPrompt")
+            StudioQuestionText(text: card.prompt).accessibilityIdentifier("accountQuestionPrompt")
             ForEach(Array(card.segments.enumerated()), id: \.offset) { index, segment in
                 VStack(alignment: .leading) {
-                    if let label = segment.label { Text(label).font(.caption).foregroundStyle(.secondary) }
+                    if let label = segment.label { Text(label).font(.subheadline).foregroundStyle(StudioToken.secondaryText) }
                     Text(segment.kind == "own_words" ? "“\(segment.text)”" : segment.text).textSelection(.enabled)
                         .accessibilityIdentifier(segment.kind == "own_words" ? "questionOwnWords-\(index)" : "questionSegment-\(index)")
                 }
@@ -145,8 +145,8 @@ struct AccountQuestionCardContent: View {
                 Button {
                     if card.select == "tap" { answer(nil, option.id, false) } else { pick(option.id) }
                 } label: {
-                    HStack { Text(option.label); if choice == option.id { Image(systemName: "checkmark") } }.frame(minHeight: 44)
-                }.buttonStyle(.bordered).disabled(busy || !card.available()).accessibilityIdentifier("questionChoice-" + option.id)
+                    HStack { Text(option.label); if choice == option.id { Image(systemName: "checkmark") } }
+                }.buttonStyle(.studio(.choice)).disabled(busy || !card.available()).accessibilityIdentifier("questionChoice-" + option.id)
             }
             if let input = card.text {
                 Text(input.label).font(.headline)
@@ -161,16 +161,17 @@ struct AccountQuestionCardContent: View {
                     .lineLimit(1...8).textFieldStyle(.roundedBorder).disabled(busy).accessibilityIdentifier("accountQuestionAnswer")
             }
             ForEach(card.actions) { action in
-                Button { answer(action.id, nil, false) } label: { Text(action.label).frame(minHeight: 44) }
-                    .buttonStyle(.bordered)
+                Button { answer(action.id, nil, false) } label: { Text(action.label) }
+                    .buttonStyle(.studio(.secondary))
                     .disabled(busy || (try? card.answer(action: action.id, choice: choice, words: words)) == nil)
                     .accessibilityIdentifier("questionAction-" + action.id)
             }
             if let skip = card.skip {
-                Button { answer(nil, nil, true) } label: { Text(skip).frame(minHeight: 44) }
+                Button { answer(nil, nil, true) } label: { Text(skip) }
+                    .buttonStyle(.studio(.quiet))
                     .disabled(busy || !card.available()).accessibilityIdentifier("questionSkip")
             }
-            if let note = card.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+            if let note = card.note { Text(note).font(.subheadline).foregroundStyle(StudioToken.secondaryText) }
         }
     }
 }
@@ -185,9 +186,9 @@ struct ConversationQuestionCard: View {
                     edit: model.editQuestion, pick: model.pickQuestion,
                     answer: { model.answerQuestion(action: $0, choice: $1, skip: $2) })
                 if model.questionFailed && !model.questionSaving {
-                    Text(QuestionAnswerSaver.saveError).font(.callout).foregroundStyle(.red)
+                    Text(QuestionAnswerSaver.saveError).font(.callout).foregroundStyle(StudioToken.destructive)
                         .accessibilityIdentifier("inlineQuestionError")
-                    Button("다시 시도") { model.retryQuestion() }.frame(minHeight: 44).accessibilityIdentifier("inlineQuestionRetry")
+                    Button("다시 시도") { model.retryQuestion() }.buttonStyle(.studio(.secondary)).accessibilityIdentifier("inlineQuestionRetry")
                 }
                 if model.questionSaving { ProgressView().accessibilityIdentifier("inlineQuestionSaving") }
             }

@@ -24,6 +24,7 @@ import { sdkPromptWithImages } from "./visionInput.ts";
 import { requireTurnTools, toolsForTurn, turnToolMode, turnToolsAvailability, userTextForTurn, type TurnToolMode } from './turnTools';
 import { SdkWebCitations } from './sdkWebCitations';
 import { canonicalizeExistingPath } from "./workspaceRouting.ts";
+import { envWithoutToolsWindow } from "./missingAppleTools.ts";
 import { isWriteToolName, withResolvedWritePath, WRITE_SCOPE_CHANGED_MESSAGE, writeScopeCovered, writeScopeKeys } from "./writeApprovalPaths.ts";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import * as fs from "node:fs";
@@ -808,7 +809,7 @@ export async function runSdkCoach(args: SdkCoachArgs): Promise<SdkTurnEnd> {
       storeRun: args.storeRun,
       token: args.token,
       cwd: args.cwd,
-      baseEnv: process.env,
+      baseEnv: envWithoutToolsWindow(process.env, sdkConfigDir),
       configDir: sdkConfigDir,
       // W4a — explicit binary path (setting/env/seeded). Undefined for the
       // node-modules source: the option is omitted and the SDK's own

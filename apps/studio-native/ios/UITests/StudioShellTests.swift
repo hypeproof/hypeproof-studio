@@ -873,6 +873,15 @@ final class StudioJourneyTests: XCTestCase {
         let observation = XCTAttachment(string: String(data: try JSONSerialization.data(withJSONObject: observed, options: [.sortedKeys]), encoding: .utf8)!)
         observation.name = name + "-synthetic-trace"; observation.lifetime = .keepAlways; add(observation)
     }
+    /// Everything that can be pressed on the start page and in a conversation is at least 44 pt high and wide.
+    /// Every button in view can be hit with a finger: 44 pt, with a hair of room for the arithmetic of the screen.
+    @MainActor private func buttonsAreLargeEnough(_ screen: String, _ app: XCUIApplication) throws {
+        let bounds = app.windows.firstMatch.frame
+        let buttons = snapshotNodes(try app.snapshot()) { $0.elementType == .button && !$0.frame.isEmpty && bounds.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
+        XCTAssertGreaterThanOrEqual(buttons.count, 4, "\(screen): the buttons of the screen were not found")
+        let small = buttons.filter { $0.frame.width < 43.9 || $0.frame.height < 43.9 }.map { "\($0.identifier) \($0.label) \($0.frame)" }
+        XCTAssertEqual(small, [], "\(screen): too small to press")
+    }
     @MainActor func testOrdinaryAccountDoesNotShowMemberApprovalEntry() throws {
         let app = launch("first-answer"); signIn(app)
         let observed = app.descendants(matching: .any).matching(identifier: "nativeJourneyTrace").firstMatch
@@ -1172,6 +1181,22 @@ final class StudioJourneyTests: XCTestCase {
         input.tap(); input.typeText("계속 쓸게요")
         XCTAssertEqual(input.value as? String, "계속 쓸게요")
         XCTAssertTrue(app.buttons["sharedSend"].isEnabled)
+        app.terminate()
+        // Without any message the page starts at its opening question. A card longer than the screen must still be followed to its end.
+        let first = launch("inline-question", arguments: ["--journey-without-messages", "--journey-reduce-motion", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        tapComposerTargetOnce("linkDesktop", app: first)
+        XCTAssertTrue(first.staticTexts["reflectionOpening"].waitForExistence(timeout: 10))
+        XCTAssertFalse(first.staticTexts["sharedReply"].exists)
+        enabled(first.buttons["questionFixtureArrive"]); first.buttons["questionFixtureArrive"].tap()
+        // Before the first message only this entry and a notification look for a card.
+        enabled(first.buttons["accountQuestionsEntry"]); first.buttons["accountQuestionsEntry"].tap()
+        let skip = first.buttons["questionSkip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 10), "The end of the card must be drawn.")
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: skip)
+        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed, "The end of the card must be in view above the message box.")
+        XCTAssertLessThanOrEqual(skip.frame.maxY, field(first).frame.minY)
+        XCTAssertFalse(first.scrollViews["emptyStartQuestions"].exists, "At this size the starter choices would push the card out of view.")
+        let firstShot = XCTAttachment(screenshot: first.screenshot()); firstShot.name = "inline-question-card-without-messages"; firstShot.lifetime = .keepAlways; add(firstShot)
     }
     // TC-1092
     @MainActor func testObservationImportWithoutUploadServiceKeepsMaterialOnDeviceAndCancelKeepsDraft() throws {
@@ -1399,9 +1424,9 @@ final class StudioJourneyTests: XCTestCase {
         reply.press(forDuration: 1.2)
         let read = app.buttons["readAloudReply"].firstMatch
         let choosable = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", "소리 내어 읽기"), object: read)
-        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The menu must offer 소리 내어 읽기.")
-        read.tap()
+            predicate: NSPredicate(format: "exists == 1 AND label == %@", "소리 내어 읽기"), object: read)
+        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 20), .completed, "The menu must offer 소리 내어 읽기.")
+        tapInReplyMenu(read)
         let status = app.staticTexts["sharedVoiceStatus"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
         XCTAssertEqual(status.label, "답변을 읽고 있어요. 마이크는 꺼져 있어요.")
@@ -1440,13 +1465,14 @@ final class StudioJourneyTests: XCTestCase {
         // menu's "복사", which existed before it could be chosen (runs 48290777159, 48299159646).
         let copy = app.buttons["copyReply"].firstMatch
         let choosable = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", "답변 복사"),
+            predicate: NSPredicate(format: "exists == 1 AND label == %@", "답변 복사"),
             object: copy)
-        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The person must be able to choose 답변 복사.")
+        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The menu must offer 답변 복사.")
+        tapInReplyMenu(copy)
     }
-    /// Taps 답변 복사 once, when the menu stands still, and checks that the menu closed. In main run 52060387653 the
+    /// Taps a row of the reply menu once, when the menu stands still, and checks that the menu closed. In main run 52060387653 the
     /// menu took the touch but chose no row and stayed open; the case went on and failed at the paste instead.
-    @MainActor private func tapCopyInReplyMenu(_ copy: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+    @MainActor private func tapInReplyMenu(_ copy: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         // The menu still moves when its rows appear, and `isHittable` can stay false for a row that takes a tap. So wait until
         // the row has kept its place between two looks.
         var place = CGRect.null, still = false
@@ -1457,10 +1483,12 @@ final class StudioJourneyTests: XCTestCase {
             still = !now.isEmpty && now == place
             place = now
         }
-        XCTAssertTrue(still, "The reply menu did not come to rest, so 답변 복사 was not tapped.", file: file, line: line)
+        XCTAssertTrue(still, "The reply menu did not come to rest, so its row was not tapped.", file: file, line: line)
         guard still else { return }
-        copy.tap()
-        XCTAssertTrue(copy.waitForNonExistence(timeout: 3), "The menu stayed open after the tap on 답변 복사, so nothing was copied.", file: file, line: line)
+        // Touch the middle of the row on the screen, as a person does. Xcode 27.3 once refused to work out a tap point
+        // for a menu row in plain view ("Activation point invalid", #5352); a touch in the middle worked every time.
+        copy.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 3), "The menu stayed open after the tap, so nothing was chosen.", file: file, line: line)
     }
     // TC-0276
     @MainActor func testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard() throws {
@@ -1474,7 +1502,7 @@ final class StudioJourneyTests: XCTestCase {
         let copy = app.buttons["copyReply"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 답변 복사 in its menu.")
         XCTAssertEqual(copy.label, "답변 복사")
-        tapCopyInReplyMenu(copy)
+        tapInReplyMenu(copy)
         // The runner process may not read another app's pasteboard (Operation not authorized), so
         // paste what the app put on UIPasteboard.general into the composer and read it back.
         let composer = field(app)
@@ -1525,10 +1553,10 @@ final class StudioJourneyTests: XCTestCase {
         let report = app.buttons["reportReply"].firstMatch
         for (item, label) in [(copy, "답변 복사"), (report, "이 답변 신고")] {
             let choosable = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", label), object: item)
+                predicate: NSPredicate(format: "exists == 1 AND label == %@", label), object: item)
             XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The menu must offer \(label).")
         }
-        tapCopyInReplyMenu(copy)
+        tapInReplyMenu(copy)
         XCTAssertFalse(app.textViews["feedbackText"].exists)
         XCTAssertFalse(app.navigationBars["의견·문제 보내기"].exists)
         let composer = field(app)
@@ -2420,7 +2448,10 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-background-draft", app: app)
     }
     @MainActor func testFailedSendRetainsOutboxAndRetriesSameRequestAfterRelaunch() throws {
-        let app = launch("retry-once", arguments: ["--seed-retry-draft"]); signIn(app)
+        let app = launch("retry-once", arguments: ["--seed-retry-draft"])
+        // This case passes every main screen of the conversation, so the sizes of their buttons are measured here.
+        _ = field(app); try buttonsAreLargeEnough("signed out", app)
+        signIn(app)
         // Runs 45828625133 and 45842954516: the typed characters arrived late; Send cleared the
         // field before they landed. This case tests the outbox, so the fixture seeds the unsent
         // account draft instead of typing it. Other gate cases cover typing into the composer.
@@ -2428,8 +2459,13 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(input.value as? String, "Keep my unfinished question", "the unsent draft did not reach the field before Send")
         // Send is enabled only after the personal conversation arrives after sign-in
         // (canSend needs it). Typing used to cover that time; state it now.
-        enabled(app.buttons["sharedSend"]); app.buttons["sharedSend"].tap()
-        enabled(app.buttons["sharedRetry"])
+        enabled(app.buttons["sharedSend"]); try buttonsAreLargeEnough("start page", app)
+        app.buttons["sharedSend"].tap()
+        enabled(app.buttons["sharedRetry"]); try buttonsAreLargeEnough("a send that failed", app)
+        // What happened, then the way out, then the quieter actions; all on the edge of the message box.
+        let failed = [app.staticTexts["sharedError"], app.buttons["sharedRetry"], app.buttons["sharedResponseStop"], app.buttons["retryConversationSync"]].map(\.frame)
+        XCTAssertEqual(failed.map(\.minY), failed.map(\.minY).sorted(), "order of a failed send: \(failed)")
+        XCTAssertEqual(failed[0].minX, 16, accuracy: 1); XCTAssertEqual(failed[1].minX, 16, accuracy: 1)
         let pendingWords = app.scrollViews["conversationTimeline"].staticTexts.matching(NSPredicate(
             format: "identifier == 'sharedMessage' AND label == %@", "내 메시지. Keep my unfinished question"
         )).firstMatch
@@ -2444,7 +2480,10 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(retry.isHittable); XCTAssertGreaterThanOrEqual(retry.frame.width, 44); XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
         let target = XCTAttachment(string: "Retry before single tap: frame=\(retry.frame), enabled=\(retry.isEnabled), hittable=\(retry.isHittable)")
         target.name = "retry-single-touch-target"; target.lifetime = .keepAlways; add(target)
-        retry.tap(); answer(app)
+        retry.tap(); answer(app); try buttonsAreLargeEnough("conversation", app)
+        // The large question changes the look only: VoiceOver finds the reply once, with every word in order.
+        let replies = snapshotNodes(try app.snapshot()) { $0.elementType == .staticText && $0.label.contains("What small change would make tomorrow better?") }
+        XCTAssertEqual(replies.map(\.label), ["HP Studio의 답변. What small change would make tomorrow better?"])
         let after = try trace(app)
         XCTAssertEqual(after["retry_stages"] as? [String], ["touch", "attempt", "admitted", "post"])
         XCTAssertEqual(after["submitted_ids"] as? [String], [firstIDs[0], firstIDs[0]], "Retry must preserve the durable request ID.")

@@ -16,9 +16,26 @@ if [[ $# -lt 3 ]]; then
 fi
 WORKER_DIR="$1"; JSON_OUT="$2"; ERR_OUT="$3"; shift 3
 
+# --review-ops (review-pr.sh --ops, #5355): the testkit issuer CLI has no ops option, so the Studio
+# script mints the same token with classroom operations scopes. It is not passed on to either script.
+ISSUER_SCRIPT="$WORKER_DIR/scripts/issue-issuer-token.ts"
+ISSUER_ARGS=()
+for _ARG in "$@"; do
+  if [[ "$_ARG" == "--review-ops" ]]; then
+    ISSUER_SCRIPT="$(cd "$(dirname "$0")" && pwd)/review-pr-ops-issuer.mjs"
+  else
+    ISSUER_ARGS+=("$_ARG")
+  fi
+done
+
 set +e
-node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types \
-  "$WORKER_DIR/scripts/issue-issuer-token.ts" "$@" >"$JSON_OUT" 2>"$ERR_OUT"
+if [[ "$ISSUER_SCRIPT" == "$WORKER_DIR/scripts/issue-issuer-token.ts" ]]; then
+  node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types \
+    "$ISSUER_SCRIPT" ${ISSUER_ARGS[@]+"${ISSUER_ARGS[@]}"} >"$JSON_OUT" 2>"$ERR_OUT"
+else
+  node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings \
+    "$ISSUER_SCRIPT" "$WORKER_DIR" ${ISSUER_ARGS[@]+"${ISSUER_ARGS[@]}"} >"$JSON_OUT" 2>"$ERR_OUT"
+fi
 RC=$?
 set -e
 
