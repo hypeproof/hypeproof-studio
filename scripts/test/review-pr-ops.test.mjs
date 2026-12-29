@@ -263,6 +263,32 @@ await t("review profile: the default IDs and name pass the customer-name check; 
   assert.equal(customerNames([old.id, old.session.cohort_id]), 1, "the check does flag the earlier customer-derived IDs");
 });
 
+// #5395 — `--profile adult`: a neutral adult template where sharing and the help request flow are on.
+await t("review profile adult: one neutral adult template; its IDs and name pass the customer-name check", async () => {
+  const adult = await reviewProfile(workerDir, "adult");
+  assert.equal(adult.execution_template, true);
+  assert.ok(!adult.synthetic && !adult.session?.requires_open_session);
+  assert.deepEqual(await helpSharingAllowed(workerDir, adult.id), { allowed: true });
+  assert.equal(customerNames([adult.id, adult.session.cohort_id, adult.display_name ?? ""]), 0);
+});
+
+await t("review profile adult: --ops on a fresh store seeds the help request, which the instructor opens and answers", async () => {
+  const adult = await reviewProfile(workerDir, "adult"), cohort = adult.session.cohort_id, profile = adult.id;
+  const { db, ask } = await reviewStore(cohort, profile);
+  try {
+    const result = await setupReviewRun({ request: ask, cohort, profile, flags: await opsFlags(workerDir), student: "review-student-1", helpSharing: await helpSharingAllowed(workerDir, profile) });
+    assert.deepEqual(result.help, { state: "OK", requests: 1 });
+    assert.match(summaryLine(result), /; help seed: OK \(1 open help request\)\.$/);
+    const shares = `/admin/cohorts/${cohort}/classroom/shares`;
+    const open = await ask("GET", `${shares}?session_id=${encodeURIComponent(result.runId)}&kind=help&status=open`);
+    assert.equal(open.json.shares.length, 1);
+    const one = await ask("GET", `${shares}/${open.json.shares[0].id}`);
+    assert.equal(one.json.content?.question, REVIEW_HELP_QUESTION);
+    const saved = await ask("PUT", `${shares}/${one.json.id}`, { expected_revision: one.json.revision, status: "answered", feedback: "검수용 합성 답변", next_action: "검수용 합성 다음 할 일" });
+    assert.equal(saved.status, 200);
+  } finally { db.close(); }
+});
+
 await t("negative: an instructor without ops scopes cannot configure the run", async () => {
   const local = await freshOps({ ownership: "strict" });
   try {

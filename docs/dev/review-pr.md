@@ -37,6 +37,17 @@ The review app runs with the in-memory secret store (`--inmemory-secrets`), so m
 
 The cohort and profile appear on screen (cohort picker, course setting picker, status bar) and in the log, so every capture carries them. By default a review runs on one of the Service's reviewed, institution-neutral execution templates, not on a customer profile (#5394). `scripts/review-pr-profiles.mjs` chooses it by traits from the PR worktree's pinned Service package: the role `kids` is the grades 3–4 kids quest template (minor, SDK runtime), the same kind of profile as the earlier default. The review instructor ID is `review-instructor-<pid>`. `--profile <id>` and `--cohort <id>` still select any other profile; a customer profile then appears in captures again.
 
+`--profile` also takes a role name (#5395). The role gives the profile and, unless `--cohort` is given, its cohort:
+
+| Role | Profile kind | What it can exercise | What it cannot |
+|---|---|---|---|
+| `kids` (default) | kids quest template, grades 3–4, minor | the minor rules the class runs under; instructor seat, `--ops` board, distribution, lesson settings | sharing and help requests (403 for minors; the `--ops` help seed is SKIPPED); class participation consent (needs a verified guardian) |
+| `adult` | adult website template | sharing; the `--ops` help seed and the help list, opening a request and saving an answer; the instructor seat and other `--ops` surfaces | minor-only rules |
+
+```bash
+bash scripts/review-pr.sh <PR> --with-chalk --chalk-ref <branch> --provider claude --student-session --ops --profile adult
+```
+
 ## Instructor seat
 
 Step 4 issues a local instructor token and writes it to a file in the review worktree. The Dev app stores it at startup, so the app opens on the instructor seat with every `--provider` value, the default `service` included (#5347). The seed runs only in the Dev app, against a loopback `http` Service, outside e2e runs and outside a Mac App Store build. Use `--student-session` when the review needs a started class session. The token value is never printed.
