@@ -272,6 +272,8 @@ class JourneyNames(unittest.TestCase):
               'TC-0777': 'testOverlongDraftShowsLengthNoticeBlocksSendAndClearsWhenShortened',
               'TC-0750': 'testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync',
               'TC-0726': 'testContextStorageGuidanceUsesDeviceNeutralCopy',
+              'TC-1098': 'testContextStorageGuidanceUsesDeviceNeutralCopy',
+              'TC-1097': 'testFirstInstallExplainsAccountStorageWithoutASeparateForm',
               'TC-0704': 'testEmptyStartClassChipsFillDraftWithoutSending',
               'TC-0678': 'testDictationFailureGuidanceAndRecovery',
               'TC-0659': 'testSavedNotebookDateIsKoreanAfterRelaunch',
