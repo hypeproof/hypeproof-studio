@@ -172,8 +172,8 @@ fi
 
 # 21. Default profile hardcoded (not from grep on all *.ts)
 # Old pattern: grep -h -m1 ... worker/src/profiles/*.ts (multiline)
-# New pattern: DEFAULT_PROFILE from one registry lookup (scripts/service-profile.mjs)
-if grep -q 'DEFAULT_PROFILE="$(service_profile ' "$SCRIPT"; then
+# New pattern: DEFAULT_PROFILE from one registry lookup (scripts/review-pr-profiles.mjs, #5394)
+if grep -q 'DEFAULT_PROFILE="$(review_profile kids profile)"' "$SCRIPT" && grep -q 'DEFAULT_COHORT="$(review_profile kids cohort)"' "$SCRIPT"; then
   ok "DEFAULT_PROFILE comes from one registry lookup (not grep on all *.ts)"
 else
   fail "DEFAULT_PROFILE registry lookup not found"
@@ -1152,6 +1152,17 @@ else
   fail "92: token helper accepted an issuer run with no token (rc=$RC1/$RC2)"
 fi
 rm -rf "$NT_TMP"
+
+# 93. #5394: the default review profile is a neutral execution template chosen by this checkout's selector, run
+# with the PR worktree's pinned Service package; no customer-profile role is used for the default, and the
+# instructor ID names no person.
+if grep -q 'review_profile() { node --import "$WORKER_DIR/test/harness/loader.mjs" .* "$REPO/scripts/review-pr-profiles.mjs" "$WORKER_DIR"' "$SCRIPT" \
+   && ! grep -qE 'service_profile (kids-lower|kids-cohort|kids-upper|copyclone|search-teaser|pilot-cohort)' "$SCRIPT" \
+   && grep -q -- '--instructor "review-instructor-\$\$"' "$SCRIPT"; then
+  ok "93: default review profile comes from the neutral-template selector; neutral instructor ID"
+else
+  fail "93: default review profile or instructor ID is not the neutral one"
+fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $WARN warnings"

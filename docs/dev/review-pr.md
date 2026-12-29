@@ -33,6 +33,10 @@ bash scripts/review-pr.sh <PR번호-또는-브랜치> [--provider claude|codex|s
 
 The review app runs with the in-memory secret store (`--inmemory-secrets`), so macOS shows no keychain prompt. The store is emptied when the app closes, and each review launches a fresh app. To keep the Dev copy's secrets on disk across window reopen (for flows that restart the app), set `HPS_REVIEW_PERSIST_SECRETS=1`. The Dev copy then reads the same `HypeProof Studio Safe Storage` keychain key as the release app, so it creates no new item. Do not delete that item: deleting it stops the release app from reading its saved secrets. When macOS asks, choose "Allow" once, not "Always Allow"; a person enters the login password.
 
+## Review profile and cohort
+
+The cohort and profile appear on screen (cohort picker, course setting picker, status bar) and in the log, so every capture carries them. By default a review runs on one of the Service's reviewed, institution-neutral execution templates, not on a customer profile (#5394). `scripts/review-pr-profiles.mjs` chooses it by traits from the PR worktree's pinned Service package: the role `kids` is the grades 3–4 kids quest template (minor, SDK runtime), the same kind of profile as the earlier default. The review instructor ID is `review-instructor-<pid>`. `--profile <id>` and `--cohort <id>` still select any other profile; a customer profile then appears in captures again.
+
 ## Instructor seat
 
 Step 4 issues a local instructor token and writes it to a file in the review worktree. The Dev app stores it at startup, so the app opens on the instructor seat with every `--provider` value, the default `service` included (#5347). The seed runs only in the Dev app, against a loopback `http` Service, outside e2e runs and outside a Mac App Store build. Use `--student-session` when the review needs a started class session. The token value is never printed.
