@@ -1226,11 +1226,15 @@ final class StudioJourneyTests: XCTestCase {
         let app = launch("observation-import")
         let signIn = app.buttons["linkDesktop"]
         enabled(signIn); signIn.tap()
+        // The message box moves when sign-in ends; a tap aimed at its old place lands on an answer choice.
+        let entry = app.buttons["observationImportEntry"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
         let input = field(app)
         input.tap(); input.typeText("삼각형 넓이")
+        // On a slow machine the last letters arrive after typeText has returned.
+        valueContains(input, "삼각형 넓이")
         let draftBefore = input.value as? String
         XCTAssertTrue(draftBefore?.hasSuffix("삼각형 넓이") == true)
-        let entry = app.buttons["observationImportEntry"]
         enabled(entry); entry.tap()
         XCTAssertTrue(app.navigationBars["관찰 가져오기"].waitForExistence(timeout: 10))
         // Nothing is chosen on its own, and this build has no upload service: no send control at all.
