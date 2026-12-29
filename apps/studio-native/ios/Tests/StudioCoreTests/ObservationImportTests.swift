@@ -60,7 +60,66 @@ final class ObservationImportTests: XCTestCase {
         XCTAssertEqual(state.attachments.count, 0); XCTAssertEqual(state.message, AttachmentCheck.unsupported.reason)
     }
 
+    private let unknownSentence = "파일 크기를 확인할 수 없어요. 다른 파일을 골라 주세요."
+
+    // TC-1112
+    func test_tc_1112_unknown_size_is_refused_with_its_own_sentence() {
+        let check = AttachmentValidator.check(name: "a.png", bytes: nil)
+        XCTAssertEqual(check, .unknownSize)
+        XCTAssertEqual(check.reason, unknownSentence)
+        XCTAssertEqual(AttachmentValidator.check(name: "a.exe", bytes: nil), .unsupported)
+    }
+
+    // TC-1113
+    func test_tc_1113_size_boundary_is_kept() {
+        let ten = 10 * 1024 * 1024
+        XCTAssertEqual(ten, 10_485_760)
+        XCTAssertEqual(AttachmentValidator.check(name: "a.png", bytes: 10_485_761), .tooLarge)
+        XCTAssertEqual(AttachmentCheck.tooLarge.reason, "파일이 너무 커요. 10MB 이하로 골라 주세요.")
+        XCTAssertEqual(AttachmentValidator.check(name: "a.png", bytes: 10_485_760), .accepted)
+        XCTAssertEqual(AttachmentValidator.check(name: "a.png", bytes: 0), .accepted)
+    }
+
+    // TC-1111
+    func test_tc_1111_unreadable_size_pick_changes_nothing_and_shows_the_sentence() {
+        var state = ObservationImportState(draft: "적던 글")
+        state.chooseProject("P1")
+        state.apply(.picked(photos[0]))
+        let before = state
+        state.apply(.unreadableSize(name: "big.png"))
+        XCTAssertEqual(state.attachments, before.attachments)
+        XCTAssertEqual(state.sendList, before.sendList)
+        XCTAssertEqual(state.draft, "적던 글")
+        XCTAssertEqual(state.projectID, "P1")
+        XCTAssertEqual(state.message, unknownSentence)
+        state.apply(.unreadableSize(name: "a.exe"))
+        XCTAssertEqual(state.message, AttachmentCheck.unsupported.reason)
+        XCTAssertEqual(state.attachments, before.attachments)
+    }
+
+    // TC-1110
+    func test_tc_1110_picked_file_size_is_read_and_a_missing_file_is_size_unknown() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let readable = dir.appendingPathComponent("관찰.png")
+        try Data(repeating: 7, count: 1_234).write(to: readable)
+        XCTAssertEqual(ObservationPickResult.fromPickedFile(readable),
+                       .picked(ObservationMaterial(id: "관찰.png", name: "관찰.png", bytes: 1_234)))
+        let empty = dir.appendingPathComponent("빈.txt")
+        try Data().write(to: empty)
+        XCTAssertEqual(ObservationPickResult.fromPickedFile(empty),
+                       .picked(ObservationMaterial(id: "빈.txt", name: "빈.txt", bytes: 0)))
+        let missing = dir.appendingPathComponent("없는.png")
+        XCTAssertEqual(ObservationPickResult.fromPickedFile(missing), .unreadableSize(name: "없는.png"))
+        var state = ObservationImportState(draft: "글")
+        state.apply(.fromPickedFile(missing))
+        XCTAssertTrue(state.attachments.isEmpty)
+        XCTAssertEqual(state.message, unknownSentence)
+    }
+
     // TC-1091
+    // TC-1115
     func test_tc_1091_interrupted_upload_stays_pending_and_retries_once_online() async {
         let transport = FlakyTransport()
         let queue = ObservationUploadQueue(transport: transport)
