@@ -13,6 +13,8 @@
 //       configures the run with every ops flag, then freezes a second version for lesson settings and leaves one
 //       open synthetic help request from the first seat where the profile allows sharing; prints one line that
 //       always says how the help seed went (OK, SKIPPED or FAILED). A help seed problem does not stop the review.
+//   node … scripts/review-pr-ops.mjs end-class-sql <class-id> | ended-count <wrangler-json-file>
+//       the SQL that ends one class in the local D1, and the count of rows it changed (#5499)
 //
 // Local only: a base URL that is not http on a loopback host is refused before any request. Token values
 // are read from and written to files; they are never printed, and Service error bodies are not echoed.
@@ -181,6 +183,30 @@ export function summaryLine(result) {
   return `Ops: class run ${result.runId} configured (${result.seats} synthetic seats); ops scopes active; ${seed}.`;
 }
 
+// #5499 — review-pr.sh --seed-ended-class: after the reviewer opened a class in the Dev app, end it in the local D1 so the
+// Service answers 403 opening_expired for it (a class cannot be opened with a past end date). Only ends_at of that one
+// class changes, and only if the class is not revoked and started before the new end. scripts/review-pr-end-class.sh runs
+// this SQL through `wrangler d1 execute --local` only.
+export const CLASS_ID_RE = /^class-[A-Za-z0-9_-]{1,120}$/;
+export function endClassSql(classCohort, now) {
+  if (!CLASS_ID_RE.test(classCohort)) throw new Error(`not a class id: ${JSON.stringify(classCohort)}`);
+  if (!Number.isInteger(now) || now <= 0) throw new Error("now must be a positive integer (ms)");
+  const end = now - 1000;
+  return `UPDATE authoring_openings SET ends_at=${end} WHERE class_cohort='${classCohort}' AND revoked=0 AND starts_at<${end} RETURNING class_cohort`;
+}
+/** The number of rows that `wrangler d1 execute --json --command "<endClassSql>"` reports as changed. */
+export function endedClassCount(text) {
+  const start = text.indexOf("[");
+  if (start < 0) throw new Error("the end-class command returned no JSON");
+  const parsed = JSON.parse(text.slice(start));
+  let rows = 0;
+  for (const part of Array.isArray(parsed) ? parsed : []) {
+    if (part?.success === false) throw new Error("the end-class command failed");
+    rows += (part?.results ?? []).length;
+  }
+  return rows;
+}
+
 async function main(argv) {
   const [cmd, workerDir, ...rest] = argv;
   if (cmd === "migrations" && workerDir) {
@@ -195,6 +221,8 @@ async function main(argv) {
     for (const f of pendingMigrations(await classroomMigrations(workerDir), applied)) console.log(f);
     return;
   }
+  if (cmd === "end-class-sql" && workerDir && rest.length === 0) { console.log(endClassSql(workerDir, Date.now())); return; }
+  if (cmd === "ended-count" && workerDir && rest.length === 0) { console.log(endedClassCount(readFileSync(workerDir, "utf8"))); return; }
   if (cmd === "setup" && workerDir && rest.length === 5) {
     const [baseUrl, tokenFile, cohort, profile, studentTokenOut] = rest;
     const origin = assertLocalBase(baseUrl);
@@ -217,7 +245,7 @@ async function main(argv) {
     if (result.help.state !== "OK") process.stderr.write(`WARNING: review-pr-ops: ${summaryLine(result).replace(/^.*; (help seed: )/, "$1")}\n`);
     return;
   }
-  throw new Error("usage: review-pr-ops.mjs migrations <worker-dir> | ledger-sql create|select|record <name> | pending <worker-dir> <applied-json-file> | setup <worker-dir> <base-url> <issuer-token-file> <cohort> <profile> <student-token-out>");
+  throw new Error("usage: review-pr-ops.mjs migrations <worker-dir> | ledger-sql create|select|record <name> | pending <worker-dir> <applied-json-file> | setup <worker-dir> <base-url> <issuer-token-file> <cohort> <profile> <student-token-out> | end-class-sql <class-id> | ended-count <wrangler-json-file>");
 }
 
 if (isMainModule(import.meta.url)) {

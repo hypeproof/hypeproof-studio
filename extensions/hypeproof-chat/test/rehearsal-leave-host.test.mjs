@@ -1,5 +1,6 @@
-// #4514 — the band button ("rehearsalSeatEnd") asks the after-report question only after a 200 from the report route in
-// this seat. The real ChatPanelProvider is bundled with a scripted `vscode`; the seat host is set through the same
+// #4514 — the band button ("rehearsalSeatEnd") and the report route in this seat. #5485 changed the band: after a 200 report
+// it returns at once (no question); otherwise it asks once in the panel ("rehearsalLeaveConfirm"), never in a notification.
+// The report's own after-report question (a notification) is unchanged. The real ChatPanelProvider is bundled with a scripted `vscode`; the seat host is set through the same
 // setRehearsalSeatHost that activate() uses (rehearsalSeatHost.ts). Every question shown by showInformationMessage is
 // recorded. Positive control first: the report's own question must appear, or the detector is blind.
 // Run: node --experimental-strip-types --test test/rehearsal-leave-host.test.mjs
@@ -89,13 +90,14 @@ function window_({ withSeat }) {
     store: async (k, v) => { store.set(k, v); },
     delete: async k => { store.delete(k); },
   };
-  // SeatHost for the leave questions. Only the questions and the mark are exercised; a return is never chosen here.
+  // SeatHost for the leave paths. `opened` records each move home (#5485: the band returns at once after a sent report).
+  const opened = [];
   const host = {
     secrets,
     currentRoot: () => FOLDER,
     rehearsalFolderFor: () => FOLDER,
     makeFolder() {},
-    openFolder: async () => { throw new Error('not used in this test'); },
+    openFolder: async (folder) => { opened.push(folder); },
     bindStudentToken: async () => {},
     releaseStudentBinding: async () => {},
     askResume: async () => undefined,
@@ -110,61 +112,80 @@ function window_({ withSeat }) {
     secrets,
   };
   const provider = new ChatPanelProvider(context, {}, {});
-  provider.post = async () => true;
+  const posts = [];
+  provider.post = async (m) => { posts.push(m); return true; };
   provider.cachedProfile = {
     rehearsal: { path: 'subscription', id: 'rh-1', course_id: 'course-1' },
     lesson: { sha256: 'b'.repeat(64), content: { steps: [{ id: 's1', title: '단계 1', help: { default: 'hint', allowed: ['hint'] } }] } },
   };
   setRehearsalSeatHost(host);
-  return { store, provider };
+  return { store, provider, opened, posts };
 }
+const confirms = posts => posts.filter(m => m?.type === 'rehearsalLeaveConfirm').length;
 const steps = [{ id: 's1', visited: true, help_offered: ['hint'], help_default: 'hint', surface: 'text' }];
 const reset = () => { vs.asks.length = 0; fetches.length = 0; };
 const questions = () => vs.asks.map(a => a.message);
 
-test('positive control: a 200 report asks the after-report question, and the band button then asks the same question', async () => {
+test('positive control: a 200 report asks the after-report question; the band button then returns at once, asking nothing', async () => {
   reset(); fetchMode.report = 'ok'; vs.choice = '계속하기';
-  const { store, provider } = window_({ withSeat: true });
+  const { store, provider, opened, posts } = window_({ withSeat: true });
   await provider.sendRehearsalReport(steps, undefined, undefined);
   assert.equal(questions().filter(q => q === LEAVE_AFTER).length, 1, 'the report itself asks the after-report question once');
   assert.equal(store.get(SENT_KEY), REHEARSAL_ID, 'the sent mark is stored for this seat');
   reset();
+  posts.length = 0;
   await provider.handleMessage({ type: 'rehearsalSeatEnd' });
-  assert.equal(questions().filter(q => q === LEAVE_AFTER).length, 1, '(a) the band button asks the after-report text once');
-  assert.equal(questions().filter(q => q === LEAVE_WITHOUT).length, 0, '(a) the without-report text is not asked');
+  assert.deepEqual(questions(), [], '(a) the band button shows no notification');
+  assert.equal(confirms(posts), 0, '(a) and asks nothing in the panel');
+  assert.deepEqual(opened, [HOME], '(a) it returns home once');
 });
 
-test('(b) no report: the band button asks the without-report text', async () => {
+test('(b) no report: the band button asks once in the panel (no notification); its confirmed answer returns', async () => {
   reset(); fetchMode.report = 'ok'; vs.choice = '취소';
-  const { store, provider } = window_({ withSeat: true });
+  const { store, provider, opened, posts } = window_({ withSeat: true });
   await provider.handleMessage({ type: 'rehearsalSeatEnd' });
-  assert.deepEqual(questions(), [LEAVE_WITHOUT], '(b) one without-report question');
+  assert.deepEqual(questions(), [], '(b) no notification');
+  assert.equal(confirms(posts), 1, '(b) one in-panel question');
+  assert.deepEqual(opened, [], '(b) no move before the answer');
+  assert.equal(store.get(RETURN_KEY), ISSUER, '(b) the held return is untouched');
   assert.equal(store.get(SENT_KEY), undefined, 'no mark without a report');
+  await provider.handleMessage({ type: 'rehearsalSeatEnd', confirmed: true });
+  assert.deepEqual(opened, [HOME], '(b) the confirmed answer returns home once');
+  assert.equal(confirms(posts), 1, '(b) the confirmed answer asks nothing more');
 });
 
-test('(c) report refused (409): the band button asks the without-report text', async () => {
+test('(c) report refused (409): the band button asks once in the panel, no notification', async () => {
   reset(); fetchMode.report = 'refused'; vs.choice = '취소';
-  const { store, provider } = window_({ withSeat: true });
+  const { store, provider, opened, posts } = window_({ withSeat: true });
   await provider.sendRehearsalReport(steps, undefined, undefined);
   assert.equal(store.get(SENT_KEY), undefined, 'a refused report writes no mark');
   reset();
+  posts.length = 0;
   await provider.handleMessage({ type: 'rehearsalSeatEnd' });
-  assert.deepEqual(questions(), [LEAVE_WITHOUT], '(c-409) without-report text');
+  assert.deepEqual(questions(), [], '(c-409) no notification');
+  assert.equal(confirms(posts), 1, '(c-409) one in-panel question');
+  assert.deepEqual(opened, [], '(c-409) no move');
 });
 
-test('(c) report fetch throws: the band button asks the without-report text', async () => {
+test('(c) report fetch throws: the band button asks once in the panel, no notification', async () => {
   reset(); fetchMode.report = 'throw'; vs.choice = '취소';
-  const { store, provider } = window_({ withSeat: true });
+  const { store, provider, opened, posts } = window_({ withSeat: true });
   await provider.sendRehearsalReport(steps, undefined, undefined);
   assert.equal(store.get(SENT_KEY), undefined, 'a failed report writes no mark');
   reset();
+  posts.length = 0;
   await provider.handleMessage({ type: 'rehearsalSeatEnd' });
-  assert.deepEqual(questions(), [LEAVE_WITHOUT], '(c-throw) without-report text');
+  assert.deepEqual(questions(), [], '(c-throw) no notification');
+  assert.equal(confirms(posts), 1, '(c-throw) one in-panel question');
+  assert.deepEqual(opened, [], '(c-throw) no move');
 });
 
 test('no seat: the band button asks nothing', async () => {
   reset(); fetchMode.report = 'ok';
-  const { provider } = window_({ withSeat: false });
+  const { provider, opened, posts } = window_({ withSeat: false });
   await provider.handleMessage({ type: 'rehearsalSeatEnd' });
+  await provider.handleMessage({ type: 'rehearsalSeatEnd', confirmed: true });
   assert.deepEqual(questions(), [], 'outside a seat no question');
+  assert.equal(confirms(posts), 0, 'outside a seat no in-panel question');
+  assert.deepEqual(opened, [], 'outside a seat no move');
 });
