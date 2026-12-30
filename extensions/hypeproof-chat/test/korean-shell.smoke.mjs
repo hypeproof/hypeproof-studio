@@ -277,6 +277,11 @@ try {
       assert.equal(head[0].when,to,`${id}: the decided palette value`);
       head[0].when=from;
     }
+    // REQ-H17: one main command may be hidden on a child's seat. Exactly this one palette entry, and nothing else about it.
+    const HIDDEN_ON_CHILD_SEAT={command:'hypeproof-chat.reportProblem',when:'!hypeproof-chat.reportInstead'};
+    const palette=compared.contributes.menus.commandPalette,hidden=JSON.stringify(HIDDEN_ON_CHILD_SEAT);
+    assert.deepEqual(palette.filter(x=>x.command===HIDDEN_ON_CHILD_SEAT.command),[HIDDEN_ON_CHILD_SEAT]);
+    if(!baseManifest.contributes.menus.commandPalette.some(x=>JSON.stringify(x)===hidden))compared.contributes.menus.commandPalette=palette.filter(x=>JSON.stringify(x)!==hidden);
     const only=m=>JSON.stringify(strip(onlyBaseSettings(m)));
     assert.equal(only(compared),only(baseManifest),'package.json differs from main beyond title/category/description/name/enumItemLabels');
     // Defaults, scopes, enums and ids come through stripping untouched; spot-check the security-relevant ones too.
