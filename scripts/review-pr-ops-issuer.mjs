@@ -2,7 +2,11 @@
 //
 //   HPS_SIGNING_SECRET=… node --import <worker-dir>/test/harness/loader.mjs --experimental-strip-types \
 //     scripts/review-pr-ops-issuer.mjs <worker-dir> --instructor <id> --cohorts <c> --profiles <p> \
-//     --max-hours <h> --days <d> [--can-start-session --max-session-hours <h>]
+//     --max-hours <h> --days <d> [--can-start-session --max-session-hours <h>] [--can-open-classes-days <n>]
+//
+// --can-open-classes-days (review-pr.sh --instructor-can-open-classes, #5499): the token also carries
+// can_open_classes: true and can_open_classes_until = now + n days, and lives at least n days. The Service admin route
+// refuses an end date that is not in the future or that falls after the token expiry; classOpeningGrant checks both.
 //
 // Same arguments and the same JSON fields (`token`, `jti`, `scopes`) as the testkit issuer CLI, which has
 // no ops option. The capabilities are the ones Studio's classroom e2e gives an instructor: the testkit
@@ -40,13 +44,33 @@ export function parseIssuerArgs(argv) {
     days: parseInt(value("--days", "1"), 10),
     canStartSession: argv.includes("--can-start-session"),
     maxSessionHours: parseInt(value("--max-session-hours", "4"), 10),
+    canOpenClassesDays: argv.includes("--can-open-classes-days") ? parseInt(value("--can-open-classes-days"), 10) : null,
   };
   if (!args.cohorts.length || !args.profiles.length) throw new Error("--cohorts and --profiles each need at least one value");
   for (const [k, v] of [["--max-hours", args.maxHours], ["--days", args.days], ["--max-session-hours", args.maxSessionHours]]) {
     if (!Number.isInteger(v) || v <= 0) throw new Error(`${k} must be a positive integer`);
   }
   if (args.maxSessionHours > 24) throw new Error("--max-session-hours must be 1..24");
+  if (args.canOpenClassesDays !== null && !(Number.isInteger(args.canOpenClassesDays) && args.canOpenClassesDays >= 1 && args.canOpenClassesDays <= MAX_CAN_OPEN_DAYS)) {
+    throw new Error(`--can-open-classes-days must be 1..${MAX_CAN_OPEN_DAYS}`);
+  }
   return args;
+}
+
+// The Service admin route's issuer lifetime cap (routes/admin.ts MAX_DAYS).
+export const MAX_CAN_OPEN_DAYS = 90;
+
+/**
+ * The class-opening grant for a token that lives `tokenHours` from `now` (ms). The same two rules as the Service admin
+ * route: the end date must be in the future, and it must not fall after the token expiry.
+ */
+export function classOpeningGrant(days, tokenHours, now) {
+  // Whole seconds: the Service signs exp as floor(now / 1000) + hours * 3600, so an end date with this millisecond
+  // part could fall up to one second after the token expiry.
+  const untilMs = Math.floor(now / 1000) * 1000 + days * 86_400_000;
+  if (!(untilMs > now)) throw new Error("can_open_classes_until must be in the future");
+  if (untilMs > now + tokenHours * 3_600_000) throw new Error("can_open_classes_until is after the token expires");
+  return { can_open_classes: true, can_open_classes_until: new Date(untilMs).toISOString() };
 }
 
 export async function mintReviewOpsIssuer(workerDir, argv, secret) {
@@ -60,8 +84,10 @@ export async function mintReviewOpsIssuer(workerDir, argv, secret) {
     ...(a.canStartSession ? { can_start_session: true, max_session_hours: a.maxSessionHours } : {}),
     ops,
   }));
-  const { token, jti } = await issueIssuer({ issuer: a.instructor, scopes }, a.days * 24, secret);
-  return { type: "issuer-token", instructor: a.instructor, scopes, jti, exp_days: a.days, token };
+  const days = a.canOpenClassesDays === null ? a.days : Math.max(a.days, a.canOpenClassesDays);
+  const grant = a.canOpenClassesDays === null ? {} : classOpeningGrant(a.canOpenClassesDays, days * 24, Date.now());
+  const { token, jti } = await issueIssuer({ issuer: a.instructor, scopes, ...grant }, days * 24, secret);
+  return { type: "issuer-token", instructor: a.instructor, scopes, ...grant, jti, exp_days: days, token };
 }
 
 if (isMainModule(import.meta.url)) {

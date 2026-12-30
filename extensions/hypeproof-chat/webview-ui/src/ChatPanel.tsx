@@ -683,10 +683,13 @@ export function ChatPanel(props: Props) {
   const [lessonSteps, setLessonSteps] = useState<Record<string, 'in_progress' | 'submitted'>>({});
   // #751 G2 — the learner's saved work-surface entries for the current lesson digest, and the rehearsal send result.
   const [lessonWork, setLessonWork] = useState<{ sha256: string; work: Record<string, StepWork> } | null>(null);
+  // #5485 — the band asks once in itself before a return with no report sent.
+  const [rehearsalLeaveAsk, setRehearsalLeaveAsk] = useState(false);
   const [rehearsalResult, setRehearsalResult] = useState<{ state: "sending" | "sent" | "error"; verdict?: string; reasons?: string[]; message?: string } | null>(null);
   useEffect(() => onHostMessage((msg) => {
     if (msg.type === "lessonWorkState") setLessonWork({ sha256: msg.sha256, work: msg.work });
     if (msg.type === "rehearsalState") setRehearsalResult({ state: msg.state, verdict: msg.verdict, reasons: msg.reasons, message: msg.message });
+    if (msg.type === "rehearsalLeaveConfirm") setRehearsalLeaveAsk(true);
   }), []);
   // AE-01 (#554) — the learner's own goal for the served lesson, as the host stored it: the newer, by revision, of the
   // goal the current `config` carries and the goal the host's save answers brought (they reach every chat view). Only
@@ -1871,7 +1874,8 @@ export function ChatPanel(props: Props) {
   // #4052 — the rehearsal band rides in the same slot as the update banner. Without the signal that slot is exactly the
   // one main renders, so no sibling's tree position (and no React useId) moves. A new sibling would shift them.
   const updateBanner = config?.rehearsalSeat ? (
-    <>{updateBannerCore}<RehearsalSeatBand visible onEnd={props.onEndRehearsalSeat ?? (() => undefined)} panel={config.rehearsalPanel} onInsertExpected={insertExpected} folded={classChat} /></>
+    <>{updateBannerCore}<RehearsalSeatBand visible onEnd={props.onEndRehearsalSeat ?? (() => undefined)} panel={config.rehearsalPanel} onInsertExpected={insertExpected} folded={classChat}
+      asking={rehearsalLeaveAsk} onConfirm={() => { setRehearsalLeaveAsk(false); postToHost({ type: "rehearsalSeatEnd", confirmed: true }); }} onCancel={() => setRehearsalLeaveAsk(false)} /></>
   ) : updateBannerCore;
   // #1298 — config null means postConfig not yet received; show loading.
   // #3563 — an instructor verified by the Chalk runtime sees the Chalk tab notice, not the student start screen.
@@ -3768,12 +3772,26 @@ export function RehearsalResultLine({ seat, result }: { seat: boolean; result: {
   return <p className="hps-rehearsal-result-line" role="status" data-rehearsal-result-line="">{rehearsalVerdictSentence(result)}</p>;
 }
 
-/** #4048 — the band in a rehearsal seat. Drawn only when the host sent the rehearsal signal; otherwise nothing. */
-export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected, folded = false }: { visible: boolean; onEnd: () => void; panel?: RehearsalPanel; onInsertExpected?: (text: string) => void; /** The route lines and the checklist are one closed row of the band, so the conversation keeps the screen. */ folded?: boolean }) {
+/** #5485 — copies of rehearsalSeat.ts LEAVE_WITHOUT_TEXT and its buttons (test/rehearsal-band-leave.test.tsx pins them). */
+export const BAND_LEAVE_TEXT = "리허설 보고를 보내지 않았습니다. 그래도 강사로 돌아갈까요?";
+export const BAND_LEAVE_GO = "돌아가기";
+export const BAND_LEAVE_CANCEL = "취소";
+
+/** #4048 — the band in a rehearsal seat. Drawn only when the host sent the rehearsal signal; otherwise nothing.
+ * #5485 — `asking`: the host asked to confirm a return with no report sent. The band asks once in itself, in place of its
+ * button (no fading notification): 돌아가기 confirms, 취소 puts the button back. */
+export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected, folded = false, asking = false, onConfirm, onCancel }: { visible: boolean; onEnd: () => void; panel?: RehearsalPanel; onInsertExpected?: (text: string) => void; /** The route lines and the checklist are one closed row of the band, so the conversation keeps the screen. */ folded?: boolean; asking?: boolean; onConfirm?: () => void; onCancel?: () => void }) {
   // Hooks run before the early return so the render stays the same without the signal.
   useSyncExternalStore(subscribeChecklist, checklistVersion, checklistVersion);
   if (!visible) return null;
   const route = panel?.route ? <RehearsalRoute route={panel.route} /> : null, checklist = panel ? <RehearsalChecklist stucks={panel.stucks} onInsert={onInsertExpected} /> : null;
+  const end = asking
+    ? <span className="hps-rehearsal-leave" role="group" aria-label={BAND_LEAVE_TEXT} data-rehearsal-leave-ask="">
+        <span className="hps-rehearsal-leave-text">{BAND_LEAVE_TEXT}</span>
+        <button type="button" className="hp-cta-quiet" data-rehearsal-leave-go="" onClick={onConfirm}>{BAND_LEAVE_GO}</button>
+        <button type="button" className="hp-cta-quiet" data-rehearsal-leave-cancel="" onClick={onCancel}>{BAND_LEAVE_CANCEL}</button>
+      </span>
+    : <button type="button" className="hp-cta-quiet" onClick={onEnd}>끝내고 돌아가기</button>;
   // Folded: one row. Only the label is the live region, so a mark in the opened checklist is not announced as a status. The closed
   // row still says that the class will use another model; what the instructor works with, the checklist, comes first in it.
   if (folded && panel) {
@@ -3782,7 +3800,7 @@ export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected, fol
       <div className="hps-rehearsal-seat">
         <span className="hps-rehearsal-seat-label" role="status">리허설 중</span>
         <details className="hps-rehearsal-notes"><summary>{title}</summary>{checklist}{route}</details>
-        <button type="button" className="hp-cta-quiet" onClick={onEnd}>끝내고 돌아가기</button>
+        {end}
       </div>
     );
   }
@@ -3790,7 +3808,7 @@ export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected, fol
     <>
       <div className="hps-rehearsal-seat" role="status">
         <span className="hps-rehearsal-seat-label">리허설 중</span>
-        <button type="button" className="hp-cta-quiet" onClick={onEnd}>끝내고 돌아가기</button>
+        {end}
       </div>
       {route}
       {checklist}

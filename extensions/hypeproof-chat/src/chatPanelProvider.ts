@@ -158,13 +158,13 @@ import {OBSERVATION_FORMATS, validateFindings, validateObservation, asCapability
 import {acceptSubmit, learningEventRequest, learningState, type CompletionItem} from './learningStateHelpers';
 import {FlowSession, flowErrorCode, flowLessonOf, flowNotice, learningTaskIdOf, runTaskFlowOn, runsTaskFlow, screenFlow, taskRecordIdOf, type FlowLesson, type FlowOutcome, type FlowSignal, type ShownFlow} from './taskFlowHelpers';
 import {observationHeaders} from './proxyClientHelpers.ts';
-import { TOKEN_KEY, resolveWorkspaceRoot, leaveRehearsalAfterReport, leaveRehearsalFromBand, markRehearsalReportSent } from "./extension";
+import { TOKEN_KEY, resolveWorkspaceRoot, leaveRehearsalAfterReport, leaveRehearsalFromBandInPanel, markRehearsalReportSent } from "./extension";
 import { rehearsalSeatActiveFor, rehearsalInsideFor, rehearsalStucksAt, checklistForReport, rehearsalRouteFor } from "./rehearsalSeat";
 import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers";
 import { REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY } from "./rehearsalSeat";
 // #4934 — the picked seat and the open verdict (pure; no secret).
 import { type SeatAccountStatus } from "./instructorAccountIssuer";
-import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, decidedSeat, type DecidedSeat, type InstructorOpenVerdict } from "./instructorSeatChoice";
+import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, INSTRUCTOR_SEAT_CONTEXT_KEY, decidedSeat, type DecidedSeat, type InstructorOpenVerdict } from "./instructorSeatChoice";
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
 import { proxyChat, fetchProfileResult, readSeatRefusal, ProxyAuthError, ProxyTransportError } from "./proxyClient";
@@ -651,6 +651,12 @@ function withFiles<T extends ActivityUnavailable | null | undefined>(unavailable
     const any = top.some(e => e.isFile()) || top.some(e => e.isDirectory() && visible(path.join(root, e.name)).some(i => i.isFile()));
     return any ? { ...unavailable, files: true } : unavailable;
   } catch { return unavailable; }
+}
+
+/** #5479 — the context key of the palette's "HypeProof: 학생 모드로 돌아가기" (instructor seat only). A free function, not a
+ * method: harnesses that build a provider from parts of the prototype reach invalidateProfile without it. */
+function publishInstructorSeatContext(on: boolean): void {
+  void (async () => vscode.commands.executeCommand("setContext", INSTRUCTOR_SEAT_CONTEXT_KEY, on))().catch(() => undefined);
 }
 
 export class ChatPanelProvider implements vscode.WebviewViewProvider {
@@ -1466,7 +1472,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     } catch { this.nativeObservationError='관찰 기록을 연결하지 못했습니다. 기존 작업은 계속할 수 있습니다.'; return null; }
   }
   private persistObservation(recorder: NativeObservationRecorder) {
-    const value=recorder.snapshot(), key=observationKey(value);
+    const snapshot=recorder.snapshot(), key=observationKey(snapshot), loss=recorder.loss;
+    const value=loss?{...snapshot,observation_loss:loss}:snapshot;
     this.observationWrites=this.observationWrites.then(async()=>{await this.context.workspaceState.update(key,value);}).catch(()=>{this.nativeObservationError='관찰 기록 저장에 실패했습니다.';});
   }
   /** Drawer D is open. A view state, so it is never used in a verdict. */
@@ -6513,6 +6520,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.instructorSeatGen = (this.instructorSeatGen ?? 0) + 1;
     this.instructorSeat = false;
     this.decidedSeat = "undecided";
+    publishInstructorSeatContext(false);
     // #1298 — re-check instructor status + brief after token change.
     this._instructorMode.reset();
     // REQ-N11 — sign-out or another seat drops the saved link safety.
@@ -9851,14 +9859,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if(!recorder||recorder.batch.scope!==msg.scope){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:null,error:'수업 연결이 바뀌었습니다. 기록을 다시 확인하세요.'});return;}
         if(msg.type==='observationCorrect'){
           if(typeof msg.text==='string'&&msg.text.trim()&&msg.text.length<=2000){recorder.record(crypto.randomUUID(),'correction',msg.text);this.persistObservation(recorder);await this.observationWrites;}
-          await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:recorder.snapshot(),error:null});return;
+          await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:recorder.snapshot(),error:null});return;
         }
         const snapshot=recorder.snapshot();
-        // A cut event is marked with its range, so the rest of the round can still be assessed with a limited scope.
-        if((snapshot.incomplete&&!recorder.guidance)||recorder.missing.length){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'빠진 기록이 있어 관찰을 요청할 수 없습니다. 작업 파일은 보존돼 있습니다.'});return;}
-        if(this.observationAssessment){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'이미 관찰 중입니다. 완료하거나 취소한 뒤 다시 요청하세요.'});return;}
-        if(JSON.stringify(msg.eventIds)!==JSON.stringify(snapshot.events.map(e=>e.id))){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'새 작업 기록이 추가됐습니다. 보낼 내용을 다시 확인해 주세요.'});return;}
-        if(aiConsentRequired()&&!await ensureAiConsent()){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:AI_CONSENT_REFUSED});return;}
+        // Only a round whose sole loss is cut events with recorded ranges can still be assessed with a limited scope;
+        // events dropped at the cap (or a failed record/copy) refuse it even when a cut event is also present.
+        if((snapshot.incomplete&&!recorder.limitedScopeOnly)||recorder.lostOtherThanCut||recorder.missing.length){await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:snapshot,error:'빠진 기록이 있어 관찰을 요청할 수 없습니다. 작업 파일은 보존돼 있습니다.'});return;}
+        if(this.observationAssessment){await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:snapshot,error:'이미 관찰 중입니다. 완료하거나 취소한 뒤 다시 요청하세요.'});return;}
+        if(JSON.stringify(msg.eventIds)!==JSON.stringify(snapshot.events.map(e=>e.id))){await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:snapshot,error:'새 작업 기록이 추가됐습니다. 보낼 내용을 다시 확인해 주세요.'});return;}
+        if(aiConsentRequired()&&!await ensureAiConsent()){await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:snapshot,error:AI_CONSENT_REFUSED});return;}
         const controller=new AbortController();this.observationAssessment=controller;
         try{
           const scope = this.writeApprovalScope();
@@ -9866,7 +9875,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           // REQ-KNOW-09: the ticked box in the panel is the learner's choice; the host still lists recipient, items and sizes
           // for exactly this body and sends nothing on Cancel. `snapshot` is a structuredClone and assessmentBatch is pure,
           // so the confirmed items and the body below are the same bytes (CR-10 pins the body expression literally).
-          if(!await confirmOutbound({recipient:`관찰 평가 API (원문은 저장하지 않음) · ${new URL(proxy).host}`,items:observationOutboundItems(assessmentBatch(snapshot).events)})||await this.context.secrets.get(TOKEN_KEY)!==token){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'보내지 않았습니다. 기록은 그대로 있습니다.'});return;}
+          if(!await confirmOutbound({recipient:`관찰 평가 API (원문은 저장하지 않음) · ${new URL(proxy).host}`,items:observationOutboundItems(assessmentBatch(snapshot).events)})||await this.context.secrets.get(TOKEN_KEY)!==token){await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:snapshot,error:'보내지 않았습니다. 기록은 그대로 있습니다.'});return;}
           if (controller.signal.aborted || scope !== this.writeApprovalScope()
               || proxy !== vscode.workspace.getConfiguration('hypeproofChat').get<string>('proxyUrl','https://api.hypeproof-ai.xyz/v1')
               || frozen !== JSON.stringify(this.nativeObservation?.snapshot()) || frozen !== JSON.stringify(recorder.snapshot())) {
@@ -9884,8 +9893,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           const findings=validateFindings(result.findings,snapshot,asCapabilityModel(result.capability_model));
           if(this.nativeObservation?.batch.scope!==snapshot.scope || await this.context.secrets.get(TOKEN_KEY)!==token)return;
           await this.context.workspaceState.update('hps.observation.result.'+snapshot.scope+'.'+snapshot.program,{...result,at:Date.now(),event_ids:snapshot.events.map(e=>e.id)});
-          await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:null,findings,capabilityModel:asCapabilityModel(result.capability_model),assessedEventCount:snapshot.events.length});
-        }catch(error){const code=error instanceof Error&&/^[a-z_0-9]{1,80}$/.test(error.message)?error.message:'assessment_failed';if(await this.context.secrets.get(TOKEN_KEY)===token)await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:controller.signal.aborted?'관찰을 취소했습니다. 작업과 기록은 보존돼 있습니다.':'관찰 결과를 확인하지 못했습니다. 작업과 기록은 보존돼 있습니다. ('+code+')'});}finally{if(this.observationAssessment===controller)this.observationAssessment=null;}
+          await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:snapshot,error:null,findings,capabilityModel:asCapabilityModel(result.capability_model),assessedEventCount:snapshot.events.length});
+        }catch(error){const code=error instanceof Error&&/^[a-z_0-9]{1,80}$/.test(error.message)?error.message:'assessment_failed';if(await this.context.secrets.get(TOKEN_KEY)===token)await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:snapshot,error:controller.signal.aborted?'관찰을 취소했습니다. 작업과 기록은 보존돼 있습니다.':'관찰 결과를 확인하지 못했습니다. 작업과 기록은 보존돼 있습니다. ('+code+')'});}finally{if(this.observationAssessment===controller)this.observationAssessment=null;}
         return;
       }
       case 'observationOpen': {
@@ -9894,7 +9903,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         const recorder=await this.prepareObservation(proxy,token,await this.ensureProfile());
         const saved=recorder?this.context.workspaceState.get<{findings:unknown;event_ids:string[];capability_model?:unknown}>('hps.observation.result.'+recorder.batch.scope+'.'+recorder.batch.program):undefined;
         let findings;try{if(saved&&recorder&&saved.event_ids.every(id=>recorder.batch.events.some(e=>e.id===id)))findings=validateFindings(saved.findings,recorder.batch,asCapabilityModel(saved.capability_model));}catch{this.nativeObservationError='이전 관찰 근거를 확인하지 못했습니다.';}
-        await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:recorder?.snapshot()??null,error:this.nativeObservationError,findings,capabilityModel:asCapabilityModel(saved?.capability_model),assessedEventCount:saved?.event_ids.length});
+        await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder?.guidance,batch:recorder?.snapshot()??null,error:this.nativeObservationError,findings,capabilityModel:asCapabilityModel(saved?.capability_model),assessedEventCount:saved?.event_ids.length});
         return;
       }
       case 'learningEvent': {
@@ -10726,9 +10735,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
 
-      // #4048 — the band's button asks first (the host confirms and leaves only on the chosen button).
+      // #4048 / #5485 — the band's button: a sent report returns at once; otherwise the panel asks once in itself (no
+      // fading notification), and only its 돌아가기 (confirmed) leaves.
       case "rehearsalSeatEnd": {
-        await leaveRehearsalFromBand();
+        if (await leaveRehearsalFromBandInPanel(msg.confirmed === true) === "confirm") await this.post({ type: "rehearsalLeaveConfirm" });
         return;
       }
 
@@ -11232,7 +11242,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const recordObservation = (kind: import('./nativeObservationContract').ObservationKind, value: string, extra: Partial<import('./nativeObservationContract').ObservationEvent> = {}) => {
       if (!observation) return;
       try { observation.record(streamId,kind,value,extra);this.persistObservation(observation); }
-      catch { observation.batch.incomplete=true;this.persistObservation(observation);this.nativeObservationError='관찰 기록이 불완전합니다. 이 기록으로 수행 능력을 판단하지 않습니다.'; }
+      catch { observation.markIncomplete();this.persistObservation(observation);this.nativeObservationError='관찰 기록이 불완전합니다. 이 기록으로 수행 능력을 판단하지 않습니다.'; }
     };
     recordObservation('user',text);
     const observationFiles = new Map<string,string>();
@@ -11546,7 +11556,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if (a.kind==='tool_use') this.crSdkResults.onToolUse(a.id, a.name, this.isCurriculumRuntimeEnabled());
         if (observation && (a.kind==='tool_use' || a.kind==='approval')) {
           try { observation.toolRequest(streamId,a.id,`${a.name}(${summarizeToolInput(a.name,a.input,300,this.resolveCoachCwd())})`); this.persistObservation(observation); }
-          catch { observation.batch.incomplete=true;this.persistObservation(observation);this.nativeObservationError='도구 요청 기록이 불완전합니다.'; }
+          catch { observation.markIncomplete();this.persistObservation(observation);this.nativeObservationError='도구 요청 기록이 불완전합니다.'; }
           const file=(a.input as {file_path?:unknown})?.file_path;
           if (['Write','Edit','MultiEdit'].includes(a.name) && typeof file==='string') {
             const absolute=path.resolve(this.resolveCoachCwd()??'',file);
@@ -11571,7 +11581,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
               if(stat.size>FILE_COPY_LIMIT_BYTES) {const rec=omittedRecord(name,stat.size);recordObservation('tool_result',omissionText(rec),{tool_id:toolId,outcome:'success',file_record:rec} as never);return;}
               const bytes=await fs.promises.readFile(file);
               recordObservation('artifact',artifactText(name,bytes.toString('utf8'),OBSERVATION_TEXT_LIMIT),{sha256:createHash('sha256').update(bytes).digest('hex'),file_record:capturedRecord(name,stat.size)} as never);
-            }catch {if(observation){observation.batch.incomplete=true;this.persistObservation(observation);}this.nativeObservationError='산출물 사본을 확인하지 못했습니다.';}
+            }catch {if(observation){observation.markIncomplete();this.persistObservation(observation);}this.nativeObservationError='산출물 사본을 확인하지 못했습니다.';}
           })());
         }
         const log = (id: string, icon: string, label: string, state: "running" | "done" | "error", kind?: "tool") =>
@@ -13500,6 +13510,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.instructorSeat = instructorSeat;
       this.onCoachSurfaceChanged?.();
     }
+    // #5479 — the palette's return command follows this decision. Here, not in postConfig: a start with a stored issuer
+    // decides the seat with no chat view (decideInstructorSeatWithoutView), and the palette must have it there too.
+    if (seatGen === this.instructorSeatGen) publishInstructorSeatContext(instructorSeat);
     this.doctor?.syncSeat?.();
     // #3597 — the release app's instructor CLI gate (re-checked only when its inputs change).
     await refreshReleaseGate(this as unknown as ReleaseGateHost, isInstructor, panelMode);
@@ -13598,7 +13611,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
     }
     // #4936 — the learner-mode header: local state only (the stored choice), never a Lab call.
-    const learnerSeatLabel = learnerSeatLabelFor({ studentSeat: panelMode === "student", storedChoice: readSeatChoice(this.context.globalState, this.accountIdSource?.()) });
+    // The 학생 모드 · 이용권 header names an account pass: a choice made with no account (#5424) does not draw it.
+    const seatAccount = this.accountIdSource?.();
+    const learnerSeatLabel = learnerSeatLabelFor({ studentSeat: panelMode === "student", storedChoice: seatAccount ? readSeatChoice(this.context.globalState, seatAccount) : undefined });
     await this.prepareTaskWorkspace?.(isInstructor);
     if (scope !== activityConnections(this.context)?.scope) return;
     const taskStore = this.currentTaskStore?.();
