@@ -54,10 +54,12 @@ for (const [route, activity_kind] of [['agent-sdk', 'classroom'], ['agent-sdk', 
     }
   });
 
-  test(`${seat}: an edit of it sends the new words only`, async () => {
+  test(`${seat}: it cannot be edited any more; the new words go as a message of their own`, async () => {
     const f = await fixture({ activity_kind, route, storeRoot: root(), failure: [answer('첫답변'), stop, answer('고친답변'), answer('다음답변')] });
-    await say(f, '첫질문', 'u1'); await say(f, STOPPED, 'u2');
-    await say(f, '고친질문', 'u3', { editOf: 'u2', history: [line('u2', 'user', STOPPED)] }); await say(f, '다음질문', 'u4');
+    await say(f, '첫질문', 'u1'); await say(f, STOPPED, 'u2'); f.posts.length = 0;
+    await say(f, '고친질문', 'u3', { editOf: 'u2', history: [line('u2', 'user', STOPPED)] });
+    assert.equal(f.sent.length, 2); assert.ok(f.posts.some(p => p.type === 'inputRejected' && p.text === '고친질문'), 'the words go back to the input box');
+    await say(f, '고친질문', 'u3b'); await say(f, '다음질문', 'u4');
     assert.equal(f.sent.length, 4); for (const request of f.sent.slice(2)) assert.ok(!request.includes(STOPPED));
     assert.ok(f.sent[3].includes('고친질문') && f.sent[3].includes('고친답변'));
   });

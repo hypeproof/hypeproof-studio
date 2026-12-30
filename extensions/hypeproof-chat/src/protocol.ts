@@ -1207,6 +1207,8 @@ export type HostMessage = (
   | { type: "history"; messages: ChatMessage[] }
   /** REQ-CGP-LEARN-13 — the stopped messages of the open conversation. For the chat window only; never sent back. */
   | { type: "stoppedMessages"; messages: import("./stoppedMessages").StoppedMessage[] }
+  /** One request leaves the conversation on screen and takes its place beside it, without a notice of its own. */
+  | { type: "stoppedMessage"; stopped: { message: import("./stoppedMessages").StoppedMessage; shownAttemptId?: string } }
   | { type: "answerAttemptSelected"; root: ChatMessage; scope: string }
   /** REQ-STUDIO-CONTEXT-TRIM-MARKER — first saved message the next model call still sends, when older ones are clamped. */
   | { type: "contextTrim"; boundaryId: string | null }

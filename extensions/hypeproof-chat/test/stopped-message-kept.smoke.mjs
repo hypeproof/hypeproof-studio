@@ -53,6 +53,35 @@ for (const activity_kind of ['classroom', 'personal', 'trial']) {
   });
 }
 
+for (const activity_kind of ['classroom', 'personal']) {
+  test(`${activity_kind}: after a stop the message before it can be edited, as the window offers it`, async () => {
+    const f = await fixture({ activity_kind, route: 'proxy', storeRoot: root(), failure: [answer('답1'), stops.proxy('help'), answer('고친답')] });
+    await say(f, '질문1', 'u1'); await say(f, STOPPED, 's1'); f.posts.length = 0;
+    await say(f, '고친질문', 'u2', { editOf: 'u1' });
+    assert.equal(f.sent.length, 3, JSON.stringify(f.posts.find(p => p.error))); assert.ok(f.sent[2].includes('고친질문') && !f.sent[2].includes(STOPPED));
+  });
+
+  test(`${activity_kind}: 멈춤 in the same moment: no notice of its own, the message takes its place at once`, async () => {
+    let f; const both = (M, args) => { for (const running of f.h.activeStreams.values()) running.abort(); return stops.proxy('help')(M, args); };
+    f = await fixture({ activity_kind, route: 'proxy', storeRoot: root(), failure: both });
+    await say(f, STOPPED, 's1');
+    assert.equal(f.posts.some(p => p.type === 'streamError'), false, 'control: the person stopped it');
+    const quiet = f.posts.filter(p => p.type === 'stoppedMessage'); assert.deepEqual(quiet.map(p => p.stopped.message.text), [STOPPED]);
+    assert.deepEqual((await shown(f)).map(m => m.id), ['s1']);
+  });
+
+  test(`${activity_kind}: with another conversation open by then, it is kept in its own and the window gets the notice only`, async () => {
+    let f, other, back; const change = (M, args) => { other(); return stops.proxy('help')(M, args); };
+    f = await fixture({ activity_kind, route: 'proxy', storeRoot: root(), failure: change });
+    const own = f.h.currentTaskStore?.();
+    if (own) { const second = new f.M.TaskWorkspaceStore(root(), 'scope-b'); await second.initialize(); other = () => { f.h.currentTaskStore = () => second; }; back = () => { f.h.currentTaskStore = () => own; }; }
+    else { other = () => { f.h.nativeHistoryScope = 'task-b'; }; back = () => { f.h.nativeHistoryScope = 'task-a'; }; }
+    await say(f, STOPPED, 's1');
+    const live = f.posts.find(p => p.type === 'streamError'); assert.ok(live.safetyNotice); assert.equal(live.stopped, undefined);
+    assert.deepEqual(await shown(f), []); back(); assert.deepEqual((await shown(f)).map(m => m.id), ['s1']);
+  });
+}
+
 test('a real error keeps no such record', async () => {
   const f = await fixture({ activity_kind: 'classroom', route: 'proxy', storeRoot: root(), failure: technical });
   await say(f, STOPPED, 's1'); assert.deepEqual(await shown(f), []); assert.equal(f.posts.some(p => p.stopped), false);

@@ -709,15 +709,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   }
   /**
    * CGP-CHAT-R-002 — the prompts an edit may target: the saved conversation plus a failed request
-   * newer than it (failed turns are not saved, but their bubble is the latest one on screen).
+   * newer than it (failed turns are not saved, but their bubble is the latest one on screen; a stopped one has left it).
    */
   private editableHistory(): ChatMessage[] {
     const history = this.getHistory();
     const ids = new Set(history.map(message => message.id));
     const lastSaved = latestUserTurn(history)?.message.createdAt ?? -1;
-    const scope = this.turnRequestScope();
+    const scope = this.turnRequestScope(), stopped = this.stoppedTurns();
     const failed = [...(this.turnRequests ?? new Map()).values()]
-      .filter(value => value.scope === scope && !ids.has(value.message.id) && value.message.createdAt > lastSaved).map(value => value.message);
+      .filter(value => value.scope === scope && !ids.has(value.message.id) && !stopped.has(value.message.id) && value.message.createdAt > lastSaved).map(value => value.message);
     return [...history, ...failed.slice(-1)];
   }
   /** Refuses an edit of anything but the latest prompt group, and any edit from instructor mode. */
@@ -12252,13 +12252,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       // read a deliberate stop as "연결이 끊겼어요". The stop notice was already posted by whoever stopped it.
       // #751 U3 — a turn the Service refused under the lesson-binding contract is closed from the Service's record of it.
       const refused = bindingKey ? bindingRefusalCode(err) : null;
+      const here = turnTaskStore === this.currentTaskStore?.() && turnTaskId === (turnTaskStore?.getView().activeTaskId ?? undefined) && turnHistoryKey === this.historyKey();
       if (refused && !ctrl.signal.aborted) await this.endRefusedTurn({ code: refused, streamId, proxyUrl, token, text, images, toolMode: mode });
       else if (!ctrl.signal.aborted) {
         // An edited request with no answer has not reached persisted history.
         // Preserve it through the existing durable recovery path before reporting the error.
         if (!safetyStop && (mode === 'web-search' || (versionOf && assistantText.length === 0))) await this.post({ type: 'inputRejected', text, images, toolMode: mode });
-        await this.handleSendError(err, streamId, { profile, proxyUrl, token, signal: ctrl.signal, stopped });
-      }
+        await this.handleSendError(err, streamId, { profile, proxyUrl, token, signal: ctrl.signal, stopped: here ? stopped : undefined });
+      } else if (stopped && here) await this.post({ type: 'stoppedMessage', stopped }); // 멈춤 was pressed in the same moment: no notice of its own, it takes its place quietly
       // #1298 — revert model choice if a direct-entry model caused this turn to fail.
       await this._instructorMode.revertModelOnTurnError(c => Promise.resolve(this.context.workspaceState.update('hps.modelChoice', c)));
     } finally {

@@ -156,6 +156,7 @@ type Action =
   | { type: "config"; config: ChatConfig }
   | { type: "history"; messages: ChatMessage[] }
   | { type: "stoppedMessages"; messages: StoppedMessage[] }
+  | { type: "stoppedMessage"; stopped: { message: StoppedMessage; shownAttemptId?: string } }
   | { type: "streamStart"; streamId: string; messageId: string; userMessageId?: string }
   | { type: "streamChunk"; delta: string }
   | { type: "streamCitations"; citations: Citation[] }
@@ -238,6 +239,7 @@ const initialState: State = {
   publish: null,
 };
 
+const withStopped = (list: StoppedMessage[], message: StoppedMessage) => [...list.filter(known => known.id !== message.id), message];
 function stoppedOut(timeline: TimelineState, stopped: { message: StoppedMessage; shownAttemptId?: string }): TimelineState {
   return { ...timeline, items: withoutStoppedTry(timeline.items, stopped.message.id, stopped.shownAttemptId) };
 }
@@ -250,6 +252,8 @@ function reducer(state: State, action: Action): State {
       return { ...state, timeline: { ...state.timeline, items: applyAttemptSelection(state.timeline.items, action.root) } };
     case "stoppedMessages":
       return { ...state, stopped: action.messages };
+    case "stoppedMessage":
+      return { ...state, timeline: stoppedOut(state.timeline, action.stopped), stopped: withStopped(state.stopped, action.stopped.message), stopResend: false };
     case "history":
       // 대화·툴·에러가 한 번에 갈린다. Clear 를 눌러도 직전 턴의 툴 호출 목록이
       // 화면에 남아 있었다(2026-07-27 실사용) — 이제 툴이 타임라인의 일부라
@@ -377,7 +381,7 @@ function reducer(state: State, action: Action): State {
         ...state,
         streamId: null,
         timeline: action.stopped ? stoppedOut(timelineEnd(state.timeline, Date.now()), action.stopped) : timelineEnd(state.timeline, Date.now()),
-        ...(action.stopped ? { stopped: [...state.stopped.filter(known => known.id !== action.stopped!.message.id), action.stopped.message] } : {}),
+        ...(action.stopped ? { stopped: withStopped(state.stopped, action.stopped.message) } : {}),
         error: action.error,
         activityUnavailable: action.activityUnavailable,
         errorRetryable: action.retryable !== false,
@@ -656,6 +660,7 @@ export function App() {
         // A safety stop also closes a report offer that was already open above the conversation.
         case "streamError": if (msg.safetyNotice) setProblemOffer(null); dispatch({ type: "streamError", error: msg.error, activityUnavailable: msg.activityUnavailable, requestId: msg.requestId, runbookUrl: msg.runbookUrl, retry: msg.retry, retryAfterSeconds: msg.retryAfterSeconds, retryable: msg.retryable, trialEndCard: msg.trialEndCard, safetyNotice: msg.safetyNotice, stopped: msg.stopped }); break;
         case "stoppedMessages": dispatch({ type: "stoppedMessages", messages: msg.messages }); break;
+        case "stoppedMessage": dispatch({ type: "stoppedMessage", stopped: msg.stopped }); break;
         case "actionResult": /* not yet routed to UI */ break;
         case "attachImage": setIncomingImage({ dataUrl: msg.dataUrl, nonce: Date.now(), name: msg.name }); break;
         case "webviewTestCrash": setShouldCrash(true); break;

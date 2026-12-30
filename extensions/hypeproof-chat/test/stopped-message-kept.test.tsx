@@ -57,6 +57,11 @@ async function main(){
   const base={...chatPanelInitialState,timeline:{...chatPanelInitialState.timeline,items:[...said,{id:'s1',role:'user',content:'질문4',createdAt:50,retryOf:'u4'}].map(m=>m.id==='u4'?{...m,visibleAttemptId:'s1'}:m)}} as any;
   const after=chatPanelReducer(base,{type:'streamError',error:'x',safetyNotice:notice,stopped:{message:{...message,text:'질문4'},shownAttemptId:'u4'}} as any);
   assert.deepEqual(after.timeline.items.map((m:any)=>m.id),said.map(m=>m.id));assert.equal((after.timeline.items as any[]).find(m=>m.id==='u4').visibleAttemptId,'u4');
+  // 멈춤 pressed in the same moment: it takes its place without a live notice, and nothing offers to send it again.
+  const ended=chatPanelReducer({...base,delay:'slow',streamId:'s'} as any,{type:'streamStopped'} as any);assert.equal(ended.stopResend,true,'control');
+  const quiet=chatPanelReducer(ended,{type:'stoppedMessage',stopped:{message:{...message,text:'질문4'},shownAttemptId:'u4'}} as any);
+  assert.deepEqual(quiet.timeline.items.map((m:any)=>m.id),said.map(m=>m.id));assert.deepEqual(quiet.stopped.map((m:any)=>m.id),['s1']);
+  assert.equal(quiet.safetyNotice,null);assert.equal(quiet.stopResend,false);assert.equal(quiet.stopNotice,ended.stopNotice,'the word about 멈춤 stays');
   for(const kind of ['classroom','personal'])await screen(kind);
   console.log('stopped-message-kept: ok');process.exit(0);
 }
