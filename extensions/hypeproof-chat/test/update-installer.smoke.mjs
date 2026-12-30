@@ -19,7 +19,10 @@ if (process.platform === 'win32') {
       const bin = join(dir, 'bin');
       mkdirSync(bin, { recursive: true });
       const oldAppPath = join(dir, "Studio 한글 ' $test.app");
-      const newAppPath = join(dir, 'download.app');
+      // #5430: the download sits in its own temp folder, removed after a successful install. quit-success names
+      // the folder outside the hps-update-* pattern, so the script's own guard must keep it.
+      const cleanupDir = join(dir, scenario === 'quit-success' ? 'not-a-download' : 'hps-update-0.1.51-fixture');
+      const newAppPath = join(cleanupDir, 'download.app');
       for (const [app, marker] of [[oldAppPath, 'old'], [newAppPath, 'new']]) {
         mkdirSync(join(app, 'Contents'), { recursive: true });
         const id = scenario === 'wrong-bundle' && marker === 'new' ? 'wrong.id' : 'ai.hypeproof.studio';
@@ -55,7 +58,7 @@ case "$SCENARIO" in non-notarized) echo 'source=Developer ID';; assessment-disab
       };
       for (const [name, body] of Object.entries(commands)) writeFileSync(join(bin, name), '#!/bin/bash\n' + body + '\n', { mode: 0o755 });
       const script = join(dir, 'installer.sh');
-      const rendered = renderInstallerScript({ newAppPath, oldAppPath, expectedBundleId: 'ai.hypeproof.studio', newVersion: '0.1.51', oldVersion: '0.1.50', logPath: join(dir, 'update.log'), relaunch: !scenario.startsWith('quit-') });
+      const rendered = renderInstallerScript({ newAppPath, oldAppPath, expectedBundleId: 'ai.hypeproof.studio', newVersion: '0.1.51', oldVersion: '0.1.50', logPath: join(dir, 'update.log'), relaunch: !scenario.startsWith('quit-'), cleanupDir });
       assert.ok(!rendered.includes('xattr'), 'no production quarantine bypass');
       // Replace only absolute Apple tool paths in this test copy; shipped code has no override.
       writeFileSync(script, rendered.replaceAll('/usr/libexec/PlistBuddy', join(bin, 'PlistBuddy')).replaceAll('/usr/bin/codesign', join(bin, 'codesign')).replaceAll('/usr/sbin/spctl', join(bin, 'spctl')));
@@ -77,6 +80,7 @@ case "$SCENARIO" in non-notarized) echo 'source=Developer ID';; assessment-disab
         if (scenario === 'success') assert.equal(readFileSync(env.OPEN_LOG, 'utf8'), `${oldAppPath}|unset|unset|unset\n`, '#3210: the relaunch inherits no ELECTRON_*/VSCODE_* variable');
       }
       if (scenario === 'running' || scenario.startsWith('quit-')) assert.equal(existsSync(env.OPEN_LOG), false);
+      assert.equal(existsSync(cleanupDir), scenario !== 'success', `${scenario}: the download folder is removed only after a successful install, and only an hps-update-* folder`);
       console.log(`PASS bash swap/rollback fixture with mocked Apple tools: ${scenario}`);
     }
   } finally { rmSync(root, { recursive: true, force: true }); }

@@ -208,6 +208,30 @@ try {
       console.log('PASS background Apple verification rejection preserves the app and prior verified stage');
     }
 
+    // #5430: a failed prepare (rejected verification above, failed download here) leaves no download folder;
+    // the staged one carries this app's owner mark, and the start-up sweep keeps it while it waits.
+    {
+      const downloads = () => fs.readdirSync(dir).filter(n => n.startsWith('hps-update-')).sort();
+      assert.deepEqual(downloads().map(n => n.replace(/-[^-]+$/, '')), ['hps-update-0.1.51'], 'the rejected candidate left no folder');
+      const realFetch = vmFetch.current;
+      // Answer after the sleep helper's spawn has settled: killing a helper whose spawn failed before its
+      // 'error' event signals the whole process group (pid undefined → kill(0); #5449).
+      vmFetch.current = async () => { await new Promise(r => setTimeout(r, 300)); return new Response('fixture outage', { status: 500 }); };
+      await assert.rejects(stageUpdateInBackground({ ...info, version: '0.1.53' }, context));
+      vmFetch.current = realFetch;
+      assert.deepEqual(downloads().map(n => n.replace(/-[^-]+$/, '')), ['hps-update-0.1.51'], 'a failed download left no folder');
+      const [waiting] = downloads();
+      assert.ok(fs.readFileSync(path.join(dir, waiting, '.hps-owner'), 'utf8').length === 64, 'owner mark written at creation');
+      // An older download of this app that no record points to (record replaced or lost) is swept; the waiting one is not.
+      const orphan = path.join(dir, 'hps-update-0.1.49-orphan');
+      fs.mkdirSync(orphan); fs.copyFileSync(path.join(dir, waiting, '.hps-owner'), path.join(orphan, '.hps-owner'));
+      const old = new Date(Date.now() - 2 * 24 * 3600 * 1000); fs.utimesSync(orphan, old, old);
+      assert.deepEqual([...module.exports.sweepOrphanUpdateDownloads(context, Date.now() + 2 * 24 * 3600 * 1000)], ['hps-update-0.1.49-orphan']);
+      assert.deepEqual(downloads(), [waiting], 'the waiting download survives the sweep, even when old');
+      assert.equal(stagedUpdateVersion(context), '0.1.51');
+      console.log(`PASS ${platform}: failed prepare leaves no download; start-up sweep keeps the waiting one`);
+    }
+
     // 4b. Idle restart through the real scheduler: a running turn never applies, however long idle.
     let now = 1_000_000, focused = false, focusListener;
     const activity = { turnRunning: true, queuedUnsent: false, unsentDraft: false, processRunning: false, previewRunning: false, classHeld: false, chatIdleMs: 0 };

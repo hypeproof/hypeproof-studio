@@ -19,6 +19,7 @@ public class PressDuringReadTest {
             calls.add((body==null?"GET ":"POST ")+path);
             if(path.equals("/auth/refresh"))return new NativeDeviceSignIn.Reply(200,Map.of("access_token","fresh","refresh_token","fresh-refresh","expires_in",3600,"session_id","session"));
             if(path.equals("/me"))return new NativeDeviceSignIn.Reply(200,Map.of("account_id","A","session_id","session","account_status","active"));
+            if(path.endsWith("/cancel"))read=turn("cancelled");
             return read;
         }
         @Override public NativeDeviceSignIn.Reply deleteAccount(String bearer,NativeDeviceSignIn.Cancel cancel){calls.add("DELETE /me");return new NativeDeviceSignIn.Reply(200,Map.of("ok",true));}
@@ -30,9 +31,36 @@ public class PressDuringReadTest {
         try{JSONObject value=ReflectionStateTest.reply(2,new JSONArray(),turn);Map<String,Object> body=new HashMap<>();for(Iterator<String> it=value.keys();it.hasNext();){String k=it.next();body.put(k,value.opt(k));}return new NativeDeviceSignIn.Reply(200,body);}
         catch(Exception e){throw new AssertionError(e);}
     }
+    private static NativeDeviceSignIn.Reply turn(String status){
+        try{return snapshot(new JSONObject().put("id",ID).put("text","한 질문").put("status",status).put("created_at",1000).put("updated_at",1000));}catch(Exception e){throw new AssertionError(e);}
+    }
+    private static final String ID="22222222-2222-4222-8222-222222222222";
     private void finishOne(){worker.one();while(!ui.isEmpty())ui.remove().run();}
     private void press(String name){model.press(c->acted.add(name+" "+c.account()),said::add);}
 
+    @Test public void stopStaysDuringAReadAndActsOnceAfterIt() {
+        // An answer that was started before the app was opened again: nothing of this session is on its way.
+        read=turn("running");model.refresh();finishOne();assertTrue(model.canStopResponse());
+        String cancel="POST /me/reflection/turns/"+ID+"/cancel";
+        model.refresh();assertTrue("a read does not take Stop away",model.canStopResponse());
+        model.stopResponse();model.stopResponse();assertFalse(calls.contains(cancel));assertFalse(model.stoppingResponse);
+        finishOne();assertTrue("the press was lost",model.stoppingResponse);finishOne();
+        assertEquals(1,Collections.frequency(calls,cancel));assertEquals("cancelled",model.state.status());assertFalse(model.canStopResponse());
+    }
+    @Test public void stopDuringAReadThatBringsTheAnswerAsksForNothing() {
+        read=turn("running");model.refresh();finishOne();model.refresh();model.stopResponse();
+        read=turn("completed");finishOne();
+        assertFalse(model.stoppingResponse);assertEquals("",model.notice);assertTrue(calls.stream().noneMatch(c->c.endsWith("/cancel")));
+    }
+    @Test public void stopNeverReachesAnotherQuestionThatTheReadBrings()throws Exception {
+        read=turn("running");model.refresh();finishOne();model.refresh();model.stopResponse();
+        String other="33333333-3333-4333-8333-333333333333";
+        read=snapshot(new JSONObject().put("id",other).put("text","다른 기기의 질문").put("status","running").put("created_at",2000).put("updated_at",2000));
+        finishOne();assertEquals(other,model.state.request.getString("id"));
+        assertFalse(model.stoppingResponse);assertEquals("",model.notice);assertTrue(model.canStopResponse());
+        while(!worker.tasks.isEmpty())finishOne();
+        assertTrue(calls.stream().noneMatch(c->c.endsWith("/cancel")));
+    }
     @Test public void aPressOutsideAReadActsAtOnceAndSaysNothing() {
         press("one");assertEquals(List.of("one A"),acted);assertTrue(said.isEmpty());
     }
