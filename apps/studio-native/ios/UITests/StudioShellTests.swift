@@ -2576,10 +2576,21 @@ final class StudioJourneyTests: XCTestCase {
             let release = app.buttons["nativeJourneyReleaseHistory"]; enabled(release); release.tap()
         }
         // A read completing after restart without user intent must not replay the POST.
-        try armOrdinaryRead(); releaseRead()
+        // A tap on "대화 다시 확인" during that read is kept and done once after it (#5441); it sends nothing either.
+        let check = app.buttons["retryConversationSync"]
+        func reads(_ trace: [String: Any]) -> Int { (trace["paths"] as? [String] ?? []).filter { $0 == "GET /v1/me/reflection" }.count }
+        try armOrdinaryRead()
+        XCTAssertTrue(check.isEnabled, "A running read keeps the sync retry button on."); check.tap()
+        XCTAssertTrue(check.waitForNonExistence(timeout: 5), "The press shows progress at once.")
+        let waiting = try trace(app)
+        XCTAssertEqual(waiting["active_history_reads"] as? Int, 1, "No second read beside the held one.")
+        releaseRead()
         _ = try waitForTraceCount("history_barrier_completions", atLeast: 1, in: app)
-        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], ids)
-        // #4456: a quiet periodic read keeps "대화 다시 확인" in place (only disabled), so
+        XCTAssertTrue(check.waitForExistence(timeout: 5))
+        let checked = try trace(app)
+        XCTAssertGreaterThan(reads(checked), reads(waiting), "The check runs after the held read.")
+        XCTAssertEqual(checked["submitted_ids"] as? [String], ids)
+        // #4456: a quiet periodic read keeps "대화 다시 확인" in place, so
         // "다시 보내기" does not move under the tap. Compare before and during the held read.
         let retry = app.buttons["sharedRetry"]
         let syncRetry = app.buttons["retryConversationSync"]
@@ -2587,7 +2598,7 @@ final class StudioJourneyTests: XCTestCase {
         let retryFrame = retry.frame, syncRetryShown = syncRetry.exists
         try armOrdinaryRead()
         XCTAssertEqual(syncRetry.exists, syncRetryShown, "A quiet read must not add or remove the sync retry button.")
-        if syncRetryShown { XCTAssertFalse(syncRetry.isEnabled, "A running read disables the sync retry button.") }
+        XCTAssertTrue(app.buttons["sharedResponseStop"].isEnabled, "A running read keeps the way back to the message box on.")
         XCTAssertEqual(retry.frame, retryFrame, "A quiet read must not move the retry button.")
         XCTAssertTrue(retry.isEnabled, "A background read must not swallow the user's explicit retry.")
         XCTAssertTrue(retry.isHittable)

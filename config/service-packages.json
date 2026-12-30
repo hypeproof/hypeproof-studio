@@ -13,9 +13,9 @@
       "sha256": "a43c6c62fdbc212df3f14f6ed3be33a522c091d80697062ee87e3ba298b0bed6"
     },
     {
-      "asset": "hypeproof-service-contracts-0.1.12.tgz",
-      "tag": "service-contracts-v0.1.12-private.1",
-      "sha256": "5c53236941a9215d992ddf43182752050cb8474aedd5b68b52e200f2b26d3092"
+      "asset": "hypeproof-service-contracts-0.1.14.tgz",
+      "tag": "service-contracts-v0.1.14-private.1",
+      "sha256": "ce4872005b618b2edfdf212de90858c7015969c4fee3608a65fc68148ab54d5a"
     },
     {
       "asset": "hypeproof-measurement-0.3.5.tgz",
@@ -23,9 +23,9 @@
       "sha256": "3bcc62170870a5ba881f3e7607740aaff2576920350ddb5097e6f71d7658c0d7"
     },
     {
-      "asset": "hypeproof-service-testkit-0.1.17.tgz",
-      "tag": "service-testkit-v0.1.17-private.1",
-      "sha256": "65e9f5dc6a251f699300d3084eb9bc006395fa3a0ff0492fe188d4619464a66f"
+      "asset": "hypeproof-service-testkit-0.1.19.tgz",
+      "tag": "service-testkit-v0.1.19-private.1",
+      "sha256": "6215d981591a6659a989ad301c0b908007d5ffc85bf6ed58523b1602052cce50"
     },
     {
       "asset": "hypeproof-measurement-core-0.1.1.tgz",

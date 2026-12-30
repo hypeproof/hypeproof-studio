@@ -322,8 +322,10 @@ def register_account_protocol(app, state):
 
 def settings_for(existing, service, branch, account_preview=False, no_workspace_trust=False):
     result = dict(existing)
+    # hypeproofChat.autoUpdate (#5430): the copy reports an old bundle version, so every release looks newer and each
+    # launch would download and stage a full update into the temp folder; review cleanup then drops the staged record.
     result.update({'update.mode': 'none', 'extensions.autoUpdate': False,
-                   'extensions.autoCheckUpdates': False,
+                   'extensions.autoCheckUpdates': False, 'hypeproofChat.autoUpdate': False,
                    'window.title': '[DEV · ' + service + ' · ' + branch + '] ${activeEditorShort} — ${rootName}',
                    'hypeproofChat.proxyUrl': 'http://127.0.0.1:8787/v1' if service == 'local' else 'https://api.hypeproof-ai.xyz/v1'})
     if account_preview:
