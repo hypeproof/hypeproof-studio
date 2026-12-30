@@ -1062,7 +1062,7 @@ else
 fi
 
 # 88. Every OPS reference in review-pr.sh is the default, the flag, or a guard. No unguarded --ops work.
-OPS_REFS="$(grep -n 'OPS' "$SCRIPT" | grep -v 'OPS_MIGRATIONS\|HPS_CLASSROOM_OPS\|^[0-9]*:#' || true)"
+OPS_REFS="$(grep -n 'OPS' "$SCRIPT" | grep -v 'HPS_CLASSROOM_OPS\|^[0-9]*:#' || true)"
 OPS_BAD="$(grep -v -E 'OPS=0$|--ops\) OPS=1; shift ;;|if \[\[ "\$OPS" -eq 1 \]\]|\[\[ "\$OPS" -eq 0 \]\]' <<<"$OPS_REFS" || true)"
 if [[ -n "$OPS_REFS" && -z "$OPS_BAD" ]]; then
   ok "88: every OPS use in review-pr.sh is the default, the flag or a guard"
@@ -1070,11 +1070,12 @@ else
   fail "88: unguarded OPS use: $OPS_BAD"
 fi
 
-# 89. HPS_CLASSROOM_OPS, HPS_LESSON_BINDINGS, the classroom migrations and their record (#5402), the ops class run and --review-ops appear only inside an --ops block.
+# 89. HPS_CLASSROOM_OPS, HPS_LESSON_BINDINGS, the ops class run and --review-ops appear only inside an --ops block.
+# The migrations and their record are not --ops work any more (#5497, test 89b).
 OPS_GUARD_OK="$(python3 - "$SCRIPT" <<'PY'
 import re, sys
 lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
-needles = ['HPS_CLASSROOM_OPS="enabled"', 'HPS_LESSON_BINDINGS="enforce"', 'ledger-sql create', 'ledger-sql select', 'pending "$WORKER_DIR" "$_MIG_APPLIED_JSON"', 'ledger-sql record "$_NAME"', '_mig_d1 --file "$_MIGRATION"', 'review-pr-ops.mjs" setup', '_ISSUE_ARGS+=(--review-ops)']
+needles = ['HPS_CLASSROOM_OPS="enabled"', 'HPS_LESSON_BINDINGS="enforce"', 'review-pr-ops.mjs" setup', '_ISSUE_ARGS+=(--review-ops)']
 # Stack of open if-blocks: True when the block is an --ops guard.
 stack, found, ok = [], set(), True
 for line in lines:
@@ -1094,6 +1095,45 @@ if [[ $OPS_GUARD_OK -eq 1 ]]; then
   ok "89: ops-only lines sit inside if [[ \$OPS -eq 1 ]] blocks"
 else
   fail "89: an ops-only line is outside its --ops block"
+fi
+
+# 89b. #5497 — the migrations newer than schema.sql (the testkit's CLASSROOM_MIGRATIONS_AFTER_SCHEMA, read through
+# review-pr-ops.mjs, never listed here) and their record (#5402) are applied with or without --ops: every migration
+# step comes after schema.sql and sits outside every --ops block. And --ops changes only the local .dev.vars, the
+# instructor token arguments and the class run: every other line inside an `if [[ "$OPS" -eq 1 ]]` block is a
+# comment, an echo, an exit or a nested if/fi.
+MIG_GUARD_OK="$(python3 - "$SCRIPT" <<'MIGPY'
+import re, sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+mig = ['ledger-sql create', 'ledger-sql select', 'pending "$WORKER_DIR" "$_MIG_APPLIED_JSON"', 'ledger-sql record "$_NAME"', '_mig_d1 --file "$_MIGRATION"']
+allowed = re.compile(r'^(#|echo\b|exit 1$|fi$|_ISSUE_ARGS\+=\(--review-ops\)$|node --import "\$WORKER_DIR/test/harness/loader\.mjs" --experimental-strip-types --no-warnings \\$|"\$REPO/scripts/review-pr-ops\.mjs" setup |"\$ISSUER_TOKEN_FILE" )')
+stack, found, inside, bad = [], set(), [], []
+schema_at = first_mig = None
+for i, line in enumerate(lines):
+    code = line.strip()
+    is_if = re.match(r'^if\b', code) is not None
+    if is_if:
+        stack.append('"$OPS" -eq 1' in code)
+    if schema_at is None and '--file schema.sql' in line:
+        schema_at = i
+    for n in mig:
+        if n in line:
+            found.add(n)
+            first_mig = i if first_mig is None else first_mig
+            if any(stack):
+                inside.append(n)
+    if any(stack) and not is_if and not allowed.match(code):
+        bad.append(code[:80])
+    if re.match(r'^fi\b', code) and stack:
+        stack.pop()
+ok = found == set(mig) and not inside and not bad and schema_at is not None and first_mig is not None and schema_at < first_mig
+print("1" if ok else f"0 found={len(found)}/{len(mig)} inside={inside} other_ops_work={bad[:3]} order={schema_at}<{first_mig}")
+MIGPY
+)"
+if [[ "$MIG_GUARD_OK" == "1" ]]; then
+  ok "89b: migrations run after schema.sql outside every --ops block; --ops blocks only touch .dev.vars, the token and the class run"
+else
+  fail "89b: $MIG_GUARD_OK"
 fi
 
 # 90. The token helper: without --review-ops it runs the testkit CLI with the same arguments; with it, the
