@@ -271,17 +271,28 @@ if [[ -n "$PJSON" ]]; then
   fi
 fi
 
-# 10. Icon is HPS (Mac .icns)
-ICNS="$APP/Contents/Resources/Code.icns"
-[[ -f "$ICNS" ]] || ICNS=$(find "$APP/Contents/Resources" -name "*.icns" -maxdepth 1 | head -1)
+# 10. Icon is HPS (Mac .icns). Info.plist names the app's icon file. Beside it lie about 28 icons for file types,
+# so the file is never searched for or guessed. plistlib, because PlistBuddy exists on macOS only.
+ICON_FILE=$(python3 - "$APP/Contents/Info.plist" 2>/dev/null <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    name = plistlib.load(f).get("CFBundleIconFile")
+if not isinstance(name, str) or not name.strip() or "/" in name:
+    sys.exit(1)
+print(name if name.endswith(".icns") else name + ".icns")
+PY
+) || ICON_FILE=""
+ICNS="$APP/Contents/Resources/$ICON_FILE"
 SCRIPTS="$(dirname "${BASH_SOURCE[0]}")"
-if [[ -f "$ICNS" ]]; then
+if [[ -z "$ICON_FILE" ]]; then
+  bad "App icon unknown: Info.plist cannot be read or names no CFBundleIconFile"
+elif [[ -f "$ICNS" ]]; then
   if cmp -s "$ICNS" "$SCRIPTS/../assets/brand/hp-studio-app.icns"; then ok "App icon is assets/brand/hp-studio-app.icns"
   else bad "App icon is not assets/brand/hp-studio-app.icns"; fi
   if ICON_STATE=$(python3 "$SCRIPTS/check-icns.py" "$ICNS"); then ok "App icon: $ICON_STATE"
   else bad "App icon cannot be shown by macOS: $ICON_STATE"; fi
 else
-  bad "App icon (.icns) missing"
+  bad "App icon file missing: Contents/Resources/$ICON_FILE (CFBundleIconFile)"
 fi
 
 # 11. Webview inline-script CSP hash (#898). `pre/index.html` carries the SHA-256
