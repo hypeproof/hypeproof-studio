@@ -26,7 +26,7 @@ export type ModeDecisionInput = {
   studentProfileStatus: StudentProfileStatus;
   now?: number; // seconds since epoch; defaults to Date.now() / 1000
   // #4934 — the seat the instructor picked. "instructor" opens the instructor seat over a held learner credential.
-  // "learner" or no choice keeps the rules below.
+  // "learner" opens the learner seat (#5424); no choice keeps the rules below.
   seatChoice?: "instructor" | "learner";
 };
 
@@ -44,6 +44,8 @@ export function decideMode(input: ModeDecisionInput): PanelMode {
 
   // #4934 — the instructor picked the instructor seat: the learner credential is set aside, not deleted.
   if (input.seatChoice === "instructor") return "instructor";
+  // #5424 — the person picked the learner seat (학생 모드로 돌아가기): the learner start, also with no learner token.
+  if (input.seatChoice === "learner") return "student";
 
   // No student token → instructor may open.
   if (!studentToken) return "instructor";

@@ -19,6 +19,8 @@ export interface HelpHostDeps {
   token(): Promise<string>;
   /** This window's LIVE class connection (null when not paired, ended, revoked or replaced). */
   connection(): Conn;
+  /** #5484 — true in a rehearsal seat (the band's own check). Nothing is read from or sent to the Service there. */
+  rehearsal?(): Promise<boolean>;
   base(): string;
   history(): Array<{ id: string; role: string; content: string; createdAt: number }>;
   post(view: HelpView): void;
@@ -81,6 +83,8 @@ export class ClassroomHelpHost {
   /** Who is here now: the stored learning token + this window's live connection, and they must be the same learner. */
   private async who(): Promise<{ token: string; binding: HelpBinding | null; reason: string | null; conn: Conn }> {
     const token = (await this.deps.token()) || "", conn = this.deps.connection();
+    // #5484 — first: a rehearsal seat is never a class seat, so no class reason (not_paired, no_token) applies to it.
+    if (await this.deps.rehearsal?.().catch(() => false)) return { token, binding: null, reason: "rehearsal", conn };
     if (!token) return { token, binding: null, reason: "no_token", conn };
     if (!conn) return { token, binding: null, reason: "not_paired", conn };
     const binding = bindingOf(token, conn);
