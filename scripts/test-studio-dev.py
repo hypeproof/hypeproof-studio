@@ -465,6 +465,13 @@ class DevLauncherTests(unittest.TestCase):
         self.assertEqual(result['update.mode'],'none')
         self.assertNotIn('window.title',source)
 
+    def test_dev_copy_never_stages_an_app_update(self):
+        # #5430: an inherited `true` must not survive; the Dev copy never downloads a release into the temp folder.
+        for source in ({}, {'hypeproofChat.autoUpdate': True}):
+            for service in ('local', 'live'):
+                self.assertIs(dev.settings_for(source, service, 'test')['hypeproofChat.autoUpdate'], False)
+        self.assertIs(dev.settings_for({}, 'local', 'account', True)['hypeproofChat.autoUpdate'], False)
+
     def test_account_preview_is_local_and_explicit(self):
         preview = dev.settings_for({}, 'local', 'account', True)
         self.assertTrue(preview['hypeproofChat.accountsPreview'])
