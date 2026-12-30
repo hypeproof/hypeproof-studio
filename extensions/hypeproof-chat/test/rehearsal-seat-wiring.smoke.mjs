@@ -23,7 +23,8 @@ await t('the config carries rehearsalSeat only in a rehearsal seat (absent other
 });
 
 await t('#5160 — the way back to a window without a folder closes the rehearsal folder', () => {
-  assert.match(ext, /openFolder: async \(folder\) => \{\s*if \(folder\) await vscode\.commands\.executeCommand\("vscode\.openFolder"[^\n]*\n\s*else await vscode\.commands\.executeCommand\("workbench\.action\.closeFolder"\);/);
+  // #5425 — one same-process line (Dev in-memory secrets only, rehearsal-seat-dev-inmemory.smoke.mjs) comes first.
+  assert.match(ext, /openFolder: async \(folder\) => \{\n[^\n]*\n\s*if \(currentSeatReopenMode\(\) === "same-process"\) return reopenInProcess\(vscodeWorkspaceFolderEdit, folder\);\s*if \(folder\) await vscode\.commands\.executeCommand\("vscode\.openFolder"[^\n]*\n\s*else await vscode\.commands\.executeCommand\("workbench\.action\.closeFolder"\);/);
 });
 
 await t('the palette context key follows the same signal', () => {
