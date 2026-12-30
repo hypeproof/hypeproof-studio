@@ -101,8 +101,8 @@ t("help lines: 109 and 1388 as plain text with their labels, no link, the teache
   eq(JSON.stringify(numbers), JSON.stringify(["109", "1388"]), "numbers");
   ok(n.textContent.includes("자살예방상담전화 109") && n.textContent.includes("청소년상담 1388"), "labels beside numbers");
   ok(n.textContent.includes("청소년상담 1388 (휴대전화는 지역번호+1388, 문자는 1388)"), "how to call and text 1388 from a mobile phone");
-  ok(!/109 \(/.test(n.textContent), "109 needs no area code, so it carries no note");
-  const order = ["잠깐 멈췄어요", "지금 옆에 있는 선생님께 이야기해 주세요. 말하기 어려우면 이 화면을 보여 줘도 돼요.", "전화나 문자로도 이야기할 수 있어요.", "109", "1388"].map((w) => n.textContent.indexOf(w));
+  ok(n.textContent.includes("자살예방상담전화 109 (문자도 109)"), "109 also takes a text message");
+  const order = ["잠깐 멈췄어요", "지금 옆에 있는 선생님께 이야기해 주세요. 말하기 어려우면 이 화면을 보여 줘도 돼요.", "언제든 이야기할 수 있어요.", "109", "1388"].map((w) => n.textContent.indexOf(w));
   ok(order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1])), `the person comes first, then the numbers: ${order}`);
   ok(!n.textContent.includes(SENTENCE), "the Service sentence is replaced");
   eq(n.findAll((e) => e.localName === "a" || e.getAttribute("href") !== null).length, 0, "no link (no tel:, nothing leaves the safe session)");

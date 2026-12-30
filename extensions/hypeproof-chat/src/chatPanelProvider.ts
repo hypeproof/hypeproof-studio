@@ -4226,11 +4226,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private noteSendFailure(err: unknown, current?: { profile: ResolvedProfile | null }): void {
     // A trial, free allowance or pass that ended is an account state the person was told about, not a fault.
     if (trialEnding(err, !!current?.profile?.pass) || freeDailyCapReached(err) || passSpentNotice(err) || accountAllowanceEnding(err) || (isFreeSeat(current?.profile) && freeProxyEnding(err))) return;
-    if (moderationBlockOf(err)) {
-      // A safety stop is Studio working as intended: never a repeated problem, never the report offer.
-      this.noteProblem({ step: "safety", code: "safety_blocked", requestId: err instanceof ModerationBlockError ? err.requestId : undefined }, { fault: false });
-      return;
-    }
+    // A safety stop is not a technical fault either: no signal, no repeat count, no report offer (REQ-H10, REQ-H12).
+    if (moderationBlockOf(err)) return;
     const evidence: FailureEvidence = err instanceof ProxyAuthError || err instanceof ProxyTransportError
       ? { ...err.evidence, ...(err instanceof ProxyAuthError ? { kind: err.kind } : {}) }
       : err && typeof err === "object" ? { status: (err as FailureEvidence).status, ...(err as { evidence?: FailureEvidence }).evidence } : {};
@@ -4242,18 +4239,17 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   }
 
   /** Records one failure; sends the content-free signal when the setting is on; offers the form on a repeat. */
-  noteProblem(facts: FailureFacts, { fault = true }: { fault?: boolean } = {}): void {
+  noteProblem(facts: FailureFacts): void {
     // Hosts assembled without the constructor (unit tests) have no tracker and record nothing.
     if (!this.problemTracker) return;
     const version = this.context?.extension?.packageJSON?.version;
     const diagnostic = problemDiagnostic(facts, { appVersion: typeof version === "string" ? version : "unknown", platform: process.platform, arch: process.arch });
-    if (fault) this.lastProblem = { diagnostic, at: Date.now() };
+    this.lastProblem = { diagnostic, at: Date.now() };
     this.coachLine(`[problem] ${diagnostic.step} ${diagnostic.code}${diagnostic.http_status ? ` http ${diagnostic.http_status}` : ""}${diagnostic.request_id ? ` request ${diagnostic.request_id}` : ""}`);
     const note = this.problemTracker.note(diagnostic);
     if (note.send && autoProblemReportEnabled(this.context?.globalState)) {
       void postAutoReport(vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1"), diagnostic);
     }
-    if (!fault) return;
     if (note.offer) void this.post({ type: "problemReportOffer", offer: { reason: "repeat" } });
     this.doctor?.noteFailure();
   }

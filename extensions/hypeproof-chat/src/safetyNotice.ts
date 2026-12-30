@@ -19,16 +19,18 @@ export type ModerationCategory = (typeof MODERATION_CATEGORIES)[number];
 export const MODERATION_BLOCK_FALLBACK =
   "이 이야기는 여기서 함께 다룰 수 없는 내용이에요. 다른 궁금한 것을 물어봐 줄래요?";
 export const SAFETY_NOTICE_TITLE = "잠깐 멈췄어요";
-export const SAFETY_HELP_INTRO = "혼자 고민하지 않아도 돼요. 전화나 문자로도 이야기할 수 있어요.";
+export const SAFETY_HELP_INTRO = "혼자 고민하지 않아도 돼요. 언제든 이야기할 수 있어요.";
 /** One help line. `notes` say how to reach it when the number alone is not enough; each stays on one line. */
 export interface SafetyHelpLine { label: string; number: string; notes?: string[] }
 /**
  * The two Korean help lines (REQ-CGP-LEARN-13 (a)). Numbers are shown as text, never as links.
- * A call to 1388 from a mobile phone needs an area code in front; a text message does not. 109 needs none
+ * 1388: a call from a mobile phone needs an area code in front, a text message does not
  * (https://www.mogef.go.kr/cc/ccy/cc_ccy_f001.do, read 2026-12-30).
+ * 109: a text message to 109 also starts a consultation, day and night
+ * (https://www.korea.kr/multi/visualNewsView.do?newsId=148974736, 2026-11-02, read 2026-12-30).
  */
 export const SAFETY_HELP_LINES: ReadonlyArray<SafetyHelpLine> = [
-  { label: "자살예방상담전화", number: "109" },
+  { label: "자살예방상담전화", number: "109", notes: ["문자도 109"] },
   { label: "청소년상담", number: "1388", notes: ["휴대전화는 지역번호+1388", "문자는 1388"] },
 ];
 /** With the help lines on, Studio's own words replace the Service's sentence: the person in the room comes first. */
