@@ -2951,6 +2951,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   });
 
   private readonly publishReadGate = new PublishReadGate();
+  /** The decision the publish panel was last drawn under; undefined before the first drawing (REQ-STUDIO-PUBLISH-RIGHTS). */
+  private postedLinkRefusal: string | null | undefined;
 
   /** Post the publish panel state (null hides it with the switch off). */
   private async postPublishState(extra: { error?: string; errorLines?: string[]; shareUrl?: string } = {}): Promise<void> {
@@ -2958,7 +2960,13 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       await this.post({ type: "publishState", view: null, ...extra });
       return;
     }
-    await this.publishReadGate.read(() => this.readPublishView(), async view => { await this.post({ type: "publishState", view, ...extra }); });
+    await this.publishReadGate.read(() => this.readPublishView(), async view => {
+      // The decision of the moment of drawing. It is kept as what the open panel shows, also when the rows are old.
+      const refusal = newLinkRefusal(this.cachedProfile);
+      this.postedLinkRefusal = refusal;
+      const { shareUrl, ...rest } = extra;
+      await this.post({ type: "publishState", view: view.available ? { ...view, new_link_refusal: refusal } : view, ...rest, ...(shareUrl && !refusal ? { shareUrl } : {}) });
+    });
   }
 
   /** The last read that answered, kept per scope: a failed read shows it marked stale, never as current. */
@@ -6514,7 +6522,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         this.profileFetchPromise = null;
         this.syncPlanFirstWithProfile();
         // REQ-STUDIO-PUBLISH-RIGHTS — an open panel drawn under another decision is drawn again.
-        if (this.publishReadGate?.canRefresh && this.lastGoodPublish && this.lastGoodPublish.view.new_link_refusal !== newLinkRefusal(p)) void this.postPublishState();
+        if (this.publishReadGate?.canRefresh && this.postedLinkRefusal !== undefined && this.postedLinkRefusal !== newLinkRefusal(p)) void this.postPublishState();
         // #278 — gate the "페이지를 코치에게" toolbar button to opted-in cohorts.
         void vscode.commands.executeCommand(
           "setContext",

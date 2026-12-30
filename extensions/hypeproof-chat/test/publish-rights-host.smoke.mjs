@@ -179,6 +179,29 @@ assert.equal(state.view.read_failed, true); assert.equal(state.view.experiments.
 assert.equal(state.view.new_link_refusal, PUBLISH_MINOR_REFUSAL, "under the decision of now");
 ok("R8 an open panel and an old reading follow the seat's present decision");
 
+// Off, then allowed while the sharing read fails, then off again: the panel is compared with what it was last given, not with the last good read.
+const drawn = () => posted.filter((m) => m.type === "publishState");
+const until = async (count) => { for (let i = 0; i < 40 && drawn().length < count; i++) await new Promise((r) => setTimeout(r, 5)); return drawn().at(-1); };
+await act(LINKS(false), { type: "publishOpen" });
+assert.equal(drawn().at(-1).view.new_link_refusal, TEST_LINKS_OFF);
+posted = []; offline = true; await seat(ADULT); state = await until(1); offline = false;
+assert.equal(state.view.read_failed, true); assert.equal(state.view.new_link_refusal, null, "the old rows are drawn as allowed");
+posted = []; await seat(LINKS(false)); state = await until(1);
+assert.equal(state?.view.new_link_refusal, TEST_LINKS_OFF, "off again: the panel is drawn again");
+assert.equal(state.view.experiments[0].links[0].state, "live", "the link stays in the list and can be switched off");
+await act(LINKS(false), { type: "publishRevoke", linkId: "a" }); assert.equal(sent().length, 1);
+posted = []; await seat(LINKS(false)); await new Promise((r) => setTimeout(r, 30));
+assert.equal(drawn().length, 0, "the same decision draws nothing again");
+ok("R11 off, allowed with a failed read, off: the open panel ends under the present decision");
+
+// The seat changes in the read after a link was made: its address is not shown beside the refusal.
+await act(ADULT, { type: "publishOpen" });
+atRead = async () => { if (sent().length) { atRead = async () => {}; await seat(YOUNG); } };
+await act(ADULT, LINK); state = await until(1); atRead = async () => {};
+assert.equal(sent().length, 1); assert.equal(state.view.new_link_refusal, PUBLISH_MINOR_REFUSAL);
+assert.ok(drawn().every((m) => !m.view?.new_link_refusal || !m.shareUrl), "no new address beside a refusal");
+ok("R12 a new address is not shown beside a refusal");
+
 for (const next of [YOUNG, LINKS(false), null]) {
   // The last thing awaited before the copy is the sign-in, after the link was read again.
   atRead = async () => { atToken = async () => { atToken = async () => {}; await seat(next); }; };
