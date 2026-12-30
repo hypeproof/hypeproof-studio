@@ -98,6 +98,7 @@ assert.doesNotMatch(renderToStaticMarkup(<ActivityStatus status={{cause:'exhaust
     const html = renderToStaticMarkup(<ActivityStatus status={{ cause, audience: 'classroom', ...(files ? { files } : {}) }} onOpen={noop} onExport={noop} onRecover={noop} onSupport={noop} />);
     for (const words of [headline, '내 파일 열기', '내 파일 내보내기', '상태 다시 확인']) assert.ok(html.includes(words), `${cause}: ${words}`);
     assert.equal(html.includes('만든 것은 이 컴퓨터에 그대로 있어요.'), !!files, `${cause}: the files are named only when there are some`);
+    assert.equal(html.includes('수업이 다시 열리면 &#x27;상태 다시 확인&#x27;을 눌러 주세요.'), cause === 'class_closed', `${cause}: only a class that can open again names the way on`);
     assert.doesNotMatch(html, /정책|담당자|막았|장애|실행되지 않|사용할 수 없|참여 코드|지원/);
   }
   assert.equal(activityFailure({ status: 403, type: 'session_window', code: 'trial_expired' }, 'classroom')?.cause, 'expired');

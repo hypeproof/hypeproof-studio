@@ -2819,7 +2819,7 @@ body.vscode-high-contrast-light .hps-perf-trace-pill { border-color: var(--hp-te
 .hps-activity-status-can + .hps-activity-status-actions { margin-top: var(--ds-c-studio-styles-space-2); }
 .hps-activity-status-can > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ds-c-studio-styles-space-2); min-width: 0; }
 .hps-activity-status-can > li > span { flex: 1 1 var(--ds-c-studio-styles-size-54); min-width: 0; }
-.hps-activity-status .hps-activity-status-contact { margin: var(--ds-c-studio-styles-space-1) 0 var(--ds-c-studio-styles-space-2); }
+.hps-activity-status :is(.hps-activity-status-contact, .hps-activity-status-way-on) { margin: var(--ds-c-studio-styles-space-1) 0 var(--ds-c-studio-styles-space-2); }
 
 /* DES-CGP-AGENT-52: bounded local diff, glyphs alongside theme colors. */
 .hps-turn-review { min-width: 0; font-size: var(--hp-font-caption); }

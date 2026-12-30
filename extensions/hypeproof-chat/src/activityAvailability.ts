@@ -9,6 +9,8 @@ export const TAKEAWAY_CAUSES: readonly ActivityCause[] = ['ended', 'class_over']
 export const ACCOUNT_OR_PASS_CAUSES: readonly ActivityCause[] = ['auth', 'expired', 'ended', 'class_over', 'class_closed', 'paused', 'exhausted', 'forbidden', 'not_started', 'revoked'];
 /** A class seat outside its class: over by the clock, or no class open now (not begun, or closed by the instructor; the Service cannot tell which). An ordinary state, not a fault. */
 export const CLASS_CLOSED_CAUSES: readonly ActivityCause[] = ['class_over', 'class_closed'];
+/** The way on when no class is open: the same class can open again, and this seat then goes on without a new code. */
+export const CLASS_REOPENS_COPY = "수업이 다시 열리면 '상태 다시 확인'을 눌러 주세요.";
 /** `reopens` — set only when the host knows that this seat's free use opens again at midnight (#2442). */
 export interface ActivityUnavailable { cause: ActivityCause; audience: 'solo' | 'classroom'; reopens?: 'midnight'; /** The work folder holds files: only then the screen says that they are still here. */ files?: true }
 export interface FailureEvidence { status?: number; code?: string; type?: string; kind?: string }

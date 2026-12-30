@@ -253,6 +253,9 @@ t("D-036: cause headline, 아직 할 수 있는 것 list with enabled own-file b
     ok(over ? !contact : contact && contact.textContent.startsWith("다시 쓰려면"), `${cause}: contact line`);
     ok(over || contact.textContent.includes(config === classroom ? "강사" : "HypeProof 지원팀"), `${cause}: contact names the right person`);
     ok(h.announcer().textContent.includes(ACTIVITY_CAUSE_HEADLINE[cause]), `${cause}: the live region announces the headline`);
+    const wayOn = cause === "class_closed" ? "수업이 다시 열리면 '상태 다시 확인'을 눌러 주세요." : undefined;
+    eq(h.status().findAll((e) => cls(e).includes("hps-activity-status-way-on"))[0]?.textContent, wayOn, `${cause}: only a class that can open again names the way on`);
+    ok(h.announcer().textContent.includes("다시 열리면") === !!wayOn, `${cause}: the live region says the way on too`);
     ok(!/구매|결제|이용권 보기/.test(h.status().textContent), `${cause}: no payment on any seat, even with a card sent`);
   }
 });

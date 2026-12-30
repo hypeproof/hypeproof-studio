@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { CLASS_CLOSED_CAUSES, ACTIVITY_CAUSE_COPY, ACTIVITY_CAUSE_HEADLINE, TAKEAWAY_CAUSES, type ActivityUnavailable } from '../../src/activityAvailability';
+import { CLASS_CLOSED_CAUSES, CLASS_REOPENS_COPY, ACTIVITY_CAUSE_COPY, ACTIVITY_CAUSE_HEADLINE, TAKEAWAY_CAUSES, type ActivityUnavailable } from '../../src/activityAvailability';
 /**
  * REQ-KNOW-68 / CGP-KNOW-D-036: the activity status screen. ChatPanel draws it in the composer area
  * (the input card is hidden, the draft is kept) instead of a banner in the message list: a one-line
@@ -16,7 +16,9 @@ export function ActivityStatus({ status, onOpen, onExport, onRecover, onSupport,
   // No class now: the made things and the way to them, nothing about a cause to be cleared up. True as well when the class opens again.
   const over = CLASS_CLOSED_CAUSES.includes(status.cause);
   const copy = over && !status.files ? '' : ACTIVITY_CAUSE_COPY[status.cause] ?? ACTIVITY_CAUSE_COPY.unknown;
-  const spoken = over ? `${headline}. ${copy}`.trim() : `지금은 AI를 사용할 수 없습니다. ${headline}`;
+  // A class over by the clock does not open again, so only "no class is open" names the way on.
+  const wayOn = status.cause === 'class_closed' ? CLASS_REOPENS_COPY : '';
+  const spoken = over ? [`${headline}.`, copy, wayOn].filter(Boolean).join(' ') : `지금은 AI를 사용할 수 없습니다. ${headline}`;
   // The live region exists empty first and is filled after mount, so assistive technology announces the
   // screen when it appears (a region inserted together with its text is often read silently).
   const [announced, setAnnounced] = useState('');
@@ -46,6 +48,7 @@ export function ActivityStatus({ status, onOpen, onExport, onRecover, onSupport,
       {token && <li><span>참여 코드를 다시 확인할 수 있습니다.</span><button type="button" onClick={onToken}>참여 코드 확인</button></li>}
     </ul>
     {!over && <p className="hps-activity-status-contact"><strong>다시 쓰려면</strong> {status.audience === 'classroom' ? '강사에게 활동 상태와 참여 코드를 확인해 주세요. 서비스 장애는 HypeProof 지원팀에 문의해 주세요.' : 'HypeProof 지원팀에 이용 상태를 문의해 주세요.'}</p>}
+    {wayOn && <p className="hps-activity-status-way-on">{wayOn}</p>}
     <div className="hps-activity-status-actions">
       <button type="button" onClick={onRecover}>상태 다시 확인</button>
       {!over && <button type="button" onClick={onSupport}>HypeProof 지원 문의</button>}
