@@ -1,4 +1,5 @@
 import { ReportInstead } from './reportInstead';
+import { withoutReportHint } from '../../src/childSeatReport';
 import { FolderConsentDialog } from './FolderConsentDialog';
 import { DoctorNoticeLine, ProblemReportDialog, ProblemReportOffer } from './ProblemReportDialog';
 import type { DoctorNotice } from '../../src/studioDoctor';
@@ -896,7 +897,7 @@ export function App() {
     </PanelBoundary>
     <ChatErrorBoundary onReset={() => { setShouldCrash(false); postToHost({ type: "ready" }); }}>
       <CrashIfFlagged crash={shouldCrash} />
-      {shownNotice && <DoctorNoticeLine onSeen={setNoticeSeen} notice={shownNotice} onAnswer={fix=>{postToHost({type:'doctorNoticeAnswer',id:shownNotice.id,fix});setDoctorNotice(null);}}/>}
+      {shownNotice && <DoctorNoticeLine onSeen={setNoticeSeen} notice={{...shownNotice,text:withoutReportHint(shownNotice.text,state.config?.reportInstead)}} onAnswer={fix=>{postToHost({type:'doctorNoticeAnswer',id:shownNotice.id,fix});setDoctorNotice(null);}}/>}
       {problemOffer && !problemForm && <ProblemReportOffer reason={problemOffer} instead={problemInstead ?? state.config?.reportInstead} onAnswer={accept=>{postToHost({type:'problemReportOfferAnswer',reason:problemOffer,accept});setProblemOffer(null);}}/>}
       {folderConsent && <FolderConsentDialog key={folderConsent.id} prompt={folderConsent} textSize={state.config?.textSize} onAnswer={(id,level)=>{postToHost({type:'folderConsentAnswer',id,level});setFolderConsent(null);dispatch({type:"visibleProgress"});}}/>}
       {linkConfirm && <LinkConfirmDialog key={linkConfirm.id} prompt={linkConfirm} textSize={state.config?.textSize} onAnswer={(id,choice)=>{postToHost({type:'linkConfirmAnswer',id,choice});setLinkConfirm(null);}}/>}

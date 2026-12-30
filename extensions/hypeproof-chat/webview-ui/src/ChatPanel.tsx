@@ -1,6 +1,7 @@
 import { webPhoto } from "./webPhoto";
 import { FEEDBACK_ENTRY_LABEL } from '../../src/problemReport';
 import { AskAdult, useReportInstead } from './reportInstead';
+import { withoutReportHint } from '../../src/childSeatReport';
 import { useMenuTypeahead } from './menuTypeahead';
 import { citationKindLabel } from './citationKind';
 import { elapsedWorkLabel } from '../../src/turnElapsed';
@@ -2590,7 +2591,7 @@ export function ChatPanel(props: Props) {
           ) : delegations.grouped.has(m.id) ? null : isCompactionLine(m) ? (
             <ContextNote text={CONTEXT_COMPACT_NOTE} />
           ) : isDegradedLine(m) ? (
-            m.tool?.label === props.noticeAbove ? null : <ContextNote text={m.tool?.label ?? ""} />
+            m.tool?.label === props.noticeAbove ? null : <ContextNote text={withoutReportHint(m.tool?.label ?? "", config?.reportInstead)} />
           ) : m.role === "tool" && delegations.rows.has(m.id) ? (
             helperGroups.has(m.id) ? <PanelBoundary panel="delegation"><DelegationGroup
               views={helperGroups.get(m.id)!}
@@ -3904,7 +3905,7 @@ export function ToolLine({ message, onReport }: { message: ChatMessage; onReport
           and drops a label's leading copy of it. The state mark has a Korean name: it is the only
           place that says whether the step failed. */}
       <span className="hps-tool-icon" data-glyph={t.icon}><ChatIcon kind={glyphIconKind(t.icon)} size={16} /></span>
-      <span className="hps-tool-label">{stripLeadingGlyph(t.label)}</span>
+      <span className="hps-tool-label">{withoutReportHint(stripLeadingGlyph(t.label), reportInstead)}</span>
       <span className="hps-tool-mark">
         {t.state === "running" ? <ChatIcon kind="dots" size={16} label="처리 중" /> : t.state === "error" ? <ChatIcon kind="alert" size={16} label="실패" /> : <ChatIcon kind="check" size={16} label="완료" />}
       </span>
@@ -4459,7 +4460,7 @@ function ErrorBanner({
       <div className="hps-error-banner-icon"><ChatIcon kind={glyphIconKind(icon)} size={24} /></div>
       <div className="hps-error-banner-body">
         <div className="hps-error-banner-title">{title}</div>
-        <div className="hps-error-banner-msg">{message}</div>
+        <div className="hps-error-banner-msg">{withoutReportHint(message, reportInstead)}</div>
         {runbookUrl && (
           <div className="hps-error-banner-runbook">
             {/* CGP-ART-R-008: the host decides where a link opens; a raw target=_blank anchor would reach the system browser. */}

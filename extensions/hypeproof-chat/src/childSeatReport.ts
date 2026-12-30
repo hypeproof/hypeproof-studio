@@ -9,6 +9,13 @@ export const ASK_ADULT_IN_ROOM = "손을 들고 가까운 어른을 불러 주�
 export const ASK_ADULT_AT_HOME = "가까운 어른을 불러 주세요.";
 
 /**
+ * Solo-seat copy (seatVocabulary, denialSource) ends with "‘문제 신고하기’로 알려 주세요". Where the sentence stands
+ * instead of the form, that copy names a grown-up too, never a button that is not there.
+ */
+export const withoutReportHint = (text: string, instead: string | null | undefined): string =>
+  instead ? text.replaceAll("‘문제 신고하기’로 알려 주세요", "가까운 어른께 알려 주세요") : text;
+
+/**
  * globalState: the last profile served on this computer was a child's. Written and taken back only by a served profile,
  * so it outlives a disconnect and a restart (like the browser settings lock, REQ-N11, but never set by an adult class).
  */

@@ -10,6 +10,9 @@ import {ToolLine} from '../webview-ui/src/ChatPanel';
 import {ActivityStatus} from '../webview-ui/src/ActivityStatus';
 import {ChatErrorBoundary} from '../webview-ui/src/ChatErrorBoundary';
 import {ReportInstead} from '../webview-ui/src/reportInstead';
+import {TRANSPORT_FAILURE_SOLO,degradedRemedy} from '../src/seatVocabulary';
+import {denialCopy} from '../src/denialSource';
+import {withoutReportHint} from '../src/childSeatReport';
 import {denialNotice,denialNoticeLabel} from '../src/denialNotice';
 for(const name of ['Node','Element','HTMLElement'])(globalThis as any)[name]??=(globalThis.window as any).Element;
 const act=(React as any).act, LINE='손을 들고 가까운 어른을 불러 주세요.';
@@ -28,9 +31,10 @@ async function app(child:boolean){
   const host:any=mountPoint(),root=createRoot(host);
   await act(async()=>root.render(<App/>));await send({type:'config',config:config(child)});
   await send({type:'streamStart',streamId:'s',messageId:'a'});
-  await send({type:'streamError',streamId:'s',error:'문제가 발생했습니다.'});
+  await send({type:'streamError',streamId:'s',error:TRANSPORT_FAILURE_SOLO});
   check('error card',host.textContent,child);
   assert.ok(host.querySelector('.hps-error-banner'),'the error card is drawn');
+  assert.equal(host.textContent.includes('계속되면 가까운 어른께 알려 주세요.'),child,'the solo hint names a grown-up on a child seat only');
   await act(async()=>root.unmount());
 
   const second:any=mountPoint(),again=createRoot(second);
@@ -51,6 +55,10 @@ async function main(){
     await app(child);
     const within=(node:any)=>renderToStaticMarkup(<ReportInstead.Provider value={child?LINE:undefined}>{node}</ReportInstead.Provider>);
     check('denied step',within(<ToolLine message={{id:'d',role:'tool',content:'',tool:{icon:'🔒',label:denialNoticeLabel(denialNotice('safety',true)),state:'error'}} as any} onReport={()=>{}}/>),child);
+    const solo=denialCopy({source:'safety'},'solo');
+    assert.match(solo,/문제 신고하기/,'control: the solo copy names the button');
+    assert.equal(/문제 신고하기/.test(within(<ToolLine message={{id:'f',role:'tool',content:'',tool:{icon:'🔒',label:solo,state:'error'}} as any} onReport={()=>{}}/>)),!child,'step line');
+    assert.equal(/문제 신고하기/.test(withoutReportHint(degradedRemedy('solo'),child?LINE:undefined)),!child,'fallback note');
     check('AI status screen',within(<ActivityStatus status={{cause:'unknown',audience:'classroom'} as any} onOpen={()=>{}} onExport={()=>{}} onRecover={()=>{}} onSupport={()=>{}}/>),child);
     const crash=new ChatErrorBoundary({children:null});(crash as any).context=child?LINE:undefined;(crash as any).state={err:new Error('x')};
     check('crash card',renderToStaticMarkup(<>{crash.render()}</>),child);
