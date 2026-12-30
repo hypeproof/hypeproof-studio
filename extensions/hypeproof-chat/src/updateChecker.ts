@@ -39,6 +39,7 @@ import {
 import {
   downloadVerifiedUpdate,
   fetchLatestUpdateRelease,
+  releaseWithdrawn,
   isUpdateAccessError,
   isUpdateDeferredError,
   mirrorRefusalStore,
@@ -224,6 +225,19 @@ export function sweepOrphanUpdateDownloads(context: vscode.ExtensionContext, now
 /** #5430: the folder an installer may delete after success, only when it passes the download guard. */
 function cleanupDirFor(workDir: string): string | undefined {
   return isUpdateDownloadDir(workDir, os.tmpdir()) ? workDir : undefined;
+}
+
+/**
+ * REQ-I23: a version that waits for the next quit can be taken back meanwhile. Asked only when the newest release is
+ * another one; dropped only on a clear answer about this very version. An installer that has already started keeps it.
+ */
+export async function dropWithdrawnUpdate(context: vscode.ExtensionContext, newest: Pick<UpdateInfo, "version" | "source">): Promise<boolean> {
+  const update = stagedUpdate(context), waiting = update.waiting();
+  if (!waiting || !newest.source || waiting.version === newest.version) return false;
+  if (!(await releaseWithdrawn(waiting.version, newest.source)) || !update.clear(waiting.id)) return false;
+  removeUpdateDownload(waiting.script);
+  console.warn(`[hypeproof-chat/update] ${waiting.version} was taken back; the waiting download is removed`);
+  return true;
 }
 
 /**
@@ -847,6 +861,8 @@ export function scheduleUpdateChecks(deps: SchedulerDeps): vscode.Disposable {
       return; // A failed check must not erase a previously confirmed update.
     }
     retries = 0;
+    if (disposed) return;
+    try { await dropWithdrawnUpdate(deps.context, info); } catch (error) { console.warn(`[hypeproof-chat/update] waiting update not checked: ${(error as Error).message}`); }
     if (disposed) return;
     if (!info.available) {
       deps.pushUpdateBanner(null);

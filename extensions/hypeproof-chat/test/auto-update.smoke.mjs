@@ -176,7 +176,7 @@ try {
       setTimeout: (fn, ms) => { timers.push({ fn, ms }); return 0; }, clearTimeout() {},
       setInterval: (fn, ms) => { timers.push({ fn, ms, interval: true }); return 0; }, clearInterval() {},
     });
-    const { stageUpdateInBackground, stagedUpdateVersion, applyStagedUpdateNow, announceAutoUpdate, scheduleIdleApply, scheduleUpdateChecks, installStagedUpdate } = module.exports;
+    const { stageUpdateInBackground, stagedUpdateVersion, applyStagedUpdateNow, announceAutoUpdate, scheduleIdleApply, scheduleUpdateChecks, installStagedUpdate, dropWithdrawnUpdate } = module.exports;
 
     // 4a. Silent background staging: no progress, no modal, no installer, no quit.
     assert.equal(await stageUpdateInBackground(info, context), true);
@@ -331,6 +331,43 @@ try {
     assert.deepEqual(failed.staged, ['0.1.51']); assert.equal(failed.banners.at(-1)?.version, '0.1.51', 'failed staging falls back to the banner');
     const already = await runScheduler({ autoUpdate: true, stagedVersion: '0.1.51', stage: async () => true });
     assert.deepEqual(already.staged, [], 'no second download'); assert.deepEqual(already.banners, [null]);
+    // 4f. REQ-I23: a waiting version that was taken back is dropped, and only on a clear answer about that very version.
+    const updates = path.join(context.globalStorageUri.fsPath, 'updates'), stateDir = path.join(updates, createHash('sha256').update(app).digest('hex'));
+    const waitingStore = new StagedUpdate(stateDir), asked = [];
+    const wait = () => {
+      const folder = fs.mkdtempSync(path.join(dir, 'hps-update-0.1.52-')), script = path.join(folder, 'install-on-quit.sh'), payload = path.join(folder, 'setup.exe');
+      fs.writeFileSync(script, 'x'); fs.writeFileSync(payload, 'y'); waitingStore.stage(platform, script, [payload], '0.1.52'); return folder;
+    };
+    const taken = { tag_name: 'v0.1.52', draft: false, prerelease: true };
+    const answer = reply => { asked.length = 0; vmFetch.current = async (url, init) => { asked.push({ url: String(url), auth: init?.headers?.authorization }); return reply(); }; };
+    const keeps = [
+      ['still public', () => Response.json({ ...taken, prerelease: false })], ['a draft', () => Response.json({ ...taken, draft: true })],
+      ['another version', () => Response.json({ ...taken, tag_name: 'v0.1.53' })], ['no such release', () => Response.json(taken, { status: 404 })],
+      ['rate limited', () => Response.json(taken, { status: 403 })], ['not JSON', () => new Response('<html>')], ['null', () => Response.json(null)],
+      ['prerelease is text', () => Response.json({ ...taken, prerelease: 'true' })], ['offline', () => { throw new Error('offline'); }],
+    ];
+    const kept = wait();
+    for (const [why, reply] of keeps) {
+      answer(reply); assert.equal(await dropWithdrawnUpdate(context, { version: '', source: 'public' }), false, why);
+      assert.equal(waitingStore.stagedVersion(), '0.1.52', `kept: ${why}`); assert.ok(fs.existsSync(kept)); assert.equal(asked.length, 1);
+    }
+    answer(() => Response.json(taken));
+    assert.equal(await dropWithdrawnUpdate(context, { version: '0.1.52', source: 'public' }), false, 'the newest release is not asked about'); assert.equal(asked.length, 0);
+    // Another download took its place while the question was under way: that one stays.
+    answer(() => { waitingStore.stage(platform, path.join(kept, 'install-on-quit.sh'), [path.join(kept, 'setup.exe')], '0.1.53'); return Response.json(taken); });
+    assert.equal(await dropWithdrawnUpdate(context, { version: '', source: 'public' }), false); assert.equal(waitingStore.stagedVersion(), '0.1.53'); assert.ok(fs.existsSync(kept));
+    for (const [source, repo, auth] of [['public', 'hypeproof-studio', undefined], ['member', 'hypeproof-studio-releases', 'Bearer fixture']]) {
+      const folder = wait(); answer(() => Response.json(taken));
+      assert.equal(await dropWithdrawnUpdate(context, { version: '0.1.51', source }), true);
+      assert.deepEqual(asked, [{ url: `https://api.github.com/repos/hypeproof/${repo}/releases/tags/v0.1.52`, auth }]);
+      assert.equal(waitingStore.stagedVersion(), null); assert.ok(!fs.existsSync(folder), 'its download is removed');
+    }
+    assert.equal(await dropWithdrawnUpdate(context, { version: '', source: 'public' }), false, 'nothing waits');
+    // The regular check does it on its own, also with the automatic update off.
+    for (const autoUpdate of [true, false]) {
+      const folder = wait(); vmFetch.current = async url => Response.json(String(url).includes('/tags/') ? taken : release);
+      await runScheduler({ autoUpdate, stage: async () => true }); assert.ok(!fs.existsSync(folder)); assert.equal(waitingStore.waiting(), null);
+    }
     console.log(`PASS real updater: background staging, idle restart never mid-turn, late-turn refusal, notice, scheduler fallback: ${platform}`);
   }
 } finally { fs.rmSync(root, { recursive: true, force: true }); }
