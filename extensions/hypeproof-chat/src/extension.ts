@@ -596,6 +596,9 @@ export async function activate(context: vscode.ExtensionContext) {
       memento: context.globalState,
       accountId: () => accounts?.view().account?.id,
       refresh: () => provider.refreshConfig(),
+      // #5479 — with no learner token the learner screen is the start page (participation code), as at a learner start.
+      // A start with a stored issuer opened none, so the return opens it; the notice follows only after it is open.
+      show: async () => { if (!(await context.secrets.get(TOKEN_KEY))) await startPage.show(); },
       notify: (sentence) => { void vscode.window.showInformationMessage(sentence); },
     });
     rehearsalSeatChannel().appendLine(seatReturnLogLine({ at: Date.now(), result }));

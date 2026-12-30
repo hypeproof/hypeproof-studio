@@ -251,6 +251,32 @@ async function typedIssuerWindow(extra = {}) {
     && /case "returnToLearnerSeat": await this\.returnToLearnerSource\?\.\(\); return;/.test(fs.readFileSync(path.join(ext, 'src/chatPanelProvider.ts'), 'utf8')), 'wiring missing');
 }
 
+// P4 — #5479 Dev check ③: from a start with no chat view (Chalk instructor screen only), the return left an empty window.
+// The steps now open the learner screen after the refresh, and the notice comes only after it is open.
+{
+  const s = await typedIssuerWindow();
+  const order = [];
+  const deps = { ...returnDeps(s, [], { n: 0 }) };
+  const refresh = deps.refresh;
+  deps.refresh = async () => { order.push('refresh'); await refresh(); };
+  deps.show = async () => { order.push('show'); };
+  deps.notify = (m) => { order.push('notify:' + m); };
+  const result = await Seat.returnToLearnerSteps(deps);
+  check('P4a', 'the return opens the learner screen after the refresh and before its notice', result.ok === true && JSON.stringify(order) === JSON.stringify(['refresh', 'show', 'notify:' + Seat.RETURN_TO_LEARNER_SENTENCE]), `order=${JSON.stringify(order)}`);
+}
+{
+  const s = await typedIssuerWindow({ [REHEARSAL_RETURN_KEY]: 'synthetic-held-return' });
+  let shown = 0;
+  const result = await Seat.returnToLearnerSteps({ ...returnDeps(s, [], { n: 0 }), show: async () => { shown++; } });
+  check('P4b', 'a refused return (held rehearsal) opens no screen', result.ok === false && shown === 0, `result=${JSON.stringify(result)} shown=${shown}`);
+}
+{
+  const source = fs.readFileSync(path.join(ext, 'src/extension.ts'), 'utf8');
+  const fn = source.slice(source.indexOf('const returnToLearnerSeat = async'), source.indexOf('rehearsalSeatChannel().appendLine(seatReturnLogLine'));
+  check('P4c', 'the host opens the start page (participation code) when no learner token is stored, before the notice',
+    /show: async \(\) => \{ if \(!\(await context\.secrets\.get\(TOKEN_KEY\)\)\) await startPage\.show\(\); \},/.test(fn) && fn.indexOf('show: async') < fn.indexOf('notify:'), 'wiring missing');
+}
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) { console.log(failures.join('\n')); process.exit(1); }
 fs.rmSync(tmp, { recursive: true, force: true });

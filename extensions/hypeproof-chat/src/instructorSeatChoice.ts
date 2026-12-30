@@ -109,6 +109,8 @@ export interface ReturnToLearnerDeps {
   /** The signed-in account id, read when the learner choice is written. */
   accountId(): string | undefined;
   refresh(): Promise<void>;
+  /** #5479 — opens the learner screen after the refresh (a start with no chat view has none open). Before the notice. */
+  show?(): Promise<void>;
   notify(sentence: string): void;
 }
 
@@ -144,6 +146,7 @@ export async function returnToLearnerSteps(deps: ReturnToLearnerDeps): Promise<R
   await leaveInstructorSeat(deps.secrets);
   await writeSeatChoice(deps.memento, "learner", deps.accountId());
   await deps.refresh();
+  await deps.show?.();
   deps.notify(RETURN_TO_LEARNER_SENTENCE);
   return { ok: true };
 }
