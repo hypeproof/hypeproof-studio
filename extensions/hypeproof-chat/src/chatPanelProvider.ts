@@ -12303,7 +12303,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         this.syncCoachEditing();
         this.turnTimelines.delete(responseStreamId);
       }
-      const activityUnavailable: import("./activityAvailability").ActivityUnavailable | undefined = error instanceof ProxyTransportError ? activityFailure(error.evidence ?? {},profileAudience(this.cachedProfile)) ?? {cause:"unknown",audience:profileAudience(this.cachedProfile)} : undefined;
+      const activityUnavailable: import("./activityAvailability").ActivityUnavailable | undefined = error instanceof ProxyTransportError ? withFiles(activityFailure(error.evidence ?? {},profileAudience(this.cachedProfile)),this.workFolder?.()) ?? {cause:"unknown",audience:profileAudience(this.cachedProfile)} : undefined;
       // A pre-stream storage/profile failure still owns a pending UI request.
       // Restore its captured input before propagating an unexpected host error.
       await this.post({type:"inputRejected",text,images,toolMode:mode,...(attachmentNames.length ? {photos:attachmentNames} : {})});

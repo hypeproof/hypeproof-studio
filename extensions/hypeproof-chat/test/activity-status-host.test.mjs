@@ -207,3 +207,24 @@ test('a class that is over or not open is told by the Service\'s own code, also 
  while(!asked)await new Promise(r=>setTimeout(r,5)); const stopped=Date.now(); ctrl.abort(); await run; assert.ok(Date.now()-stopped<2000,'Stop ends the question at once'); release();
  assert.equal(f.posts.filter(m=>m.type==='streamError').length,0);
 });
+
+// The usual way to this screen: Studio asks whether the class is open before every message, and that answer keeps its code.
+test('a message refused before it is sent shows the same screen, the words come back, a new view keeps it and checking again clears it',async t=>{
+ const f=await harness(t); f.h.cachedProfile={activity_kind:'classroom'}; f.h._instructorMode={isInstructor:false};
+ const door=JSON.parse(fs.readFileSync(new URL('./fixtures/class-door-answers.json',import.meta.url),'utf8')); let body,asked=0;
+ const server=http.createServer((req,res)=>{assert.equal(req.url,'/v1/activity');asked++;res.writeHead(403,{'content-type':'application/json'});res.end(JSON.stringify(body));});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r)); t.after(()=>server.close());
+ f.connections.active={...f.activity,service:`http://127.0.0.1:${server.address().port}/v1`,serverId:'a'};
+ f.connections.token=async()=>'t'; f.connections.acquire=()=>()=>{};
+ const folder=f.activity.workspace, mine=path.join(folder,'index.html');
+ for(const [answer,cause] of [[door.no_session,'class_closed'],[door.session_over,'class_over'],[door.lesson_over,'class_over']]) for(const files of [false,true]){
+  body=answer; asked=0; f.posts.length=0; for(const name of fs.readdirSync(folder))if(!name.startsWith('.'))fs.rmSync(path.join(folder,name),{recursive:true,force:true});
+  if(files)fs.writeFileSync(mine,'x');
+  const want={cause,audience:'classroom',...(files?{files:true}:{})};
+  await f.handle(f.scoped({type:'sendMessage',text:'별을 더 크게 해 줘'}));
+  assert.equal(asked,1); assert.deepEqual(lastStream(f)?.activityUnavailable,want);
+  assert.deepEqual(f.posts.filter(m=>m.type==='inputRejected').map(m=>m.text),['별을 더 크게 해 줘']);
+  f.posts.length=0; await f.handle(f.scoped({type:'ready'})); assert.deepEqual(lastStream(f)?.activityUnavailable,want,'a new view');
+  f.posts.length=0; await f.handle(f.scoped({type:'refreshAccess'})); await f.handle(f.scoped({type:'ready'})); assert.equal(lastStream(f),undefined,'checked again');
+ }
+});
