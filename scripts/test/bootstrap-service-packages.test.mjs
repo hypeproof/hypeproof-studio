@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { bootstrapServicePackages } from '../bootstrap-service-packages.mjs';
 import { isMainModule } from '../review-pr-main.mjs';
-const names = ['measurement-core-0.1.0', 'service-contracts-0.1.0', 'service-contracts-0.1.14', 'measurement-0.3.5', 'service-testkit-0.1.19', 'measurement-core-0.1.1'];
+const names = ['measurement-core-0.1.0', 'service-contracts-0.1.0', 'service-contracts-0.1.14', 'measurement-0.3.5', 'service-testkit-0.1.20', 'measurement-core-0.1.1'];
 const bytes = asset => Buffer.from('synthetic fixture ' + asset);
 const digest = b => createHash('sha256').update(b).digest('hex');
 const pins = () => ({ version: 1, repository: 'hypeproof/hypeproof-service', packages: names.map(name => {

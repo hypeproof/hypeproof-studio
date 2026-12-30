@@ -23,9 +23,9 @@
       "sha256": "3bcc62170870a5ba881f3e7607740aaff2576920350ddb5097e6f71d7658c0d7"
     },
     {
-      "asset": "hypeproof-service-testkit-0.1.19.tgz",
-      "tag": "service-testkit-v0.1.19-private.1",
-      "sha256": "6215d981591a6659a989ad301c0b908007d5ffc85bf6ed58523b1602052cce50"
+      "asset": "hypeproof-service-testkit-0.1.20.tgz",
+      "tag": "service-testkit-v0.1.20-private.1",
+      "sha256": "5c00e7f1fc70c8a8da3dd083a22d9e54e537efbebacd95991b05a543c8459f8a"
     },
     {
       "asset": "hypeproof-measurement-core-0.1.1.tgz",
