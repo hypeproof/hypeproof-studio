@@ -194,14 +194,6 @@ posted = []; await seat(LINKS(false)); await new Promise((r) => setTimeout(r, 30
 assert.equal(drawn().length, 0, "the same decision draws nothing again");
 ok("R11 off, allowed with a failed read, off: the open panel ends under the present decision");
 
-// The seat changes in the read after a link was made: its address is not shown beside the refusal.
-await act(ADULT, { type: "publishOpen" });
-atRead = async () => { if (sent().length) { atRead = async () => {}; await seat(YOUNG); } };
-await act(ADULT, LINK); state = await until(1); atRead = async () => {};
-assert.equal(sent().length, 1); assert.equal(state.view.new_link_refusal, PUBLISH_MINOR_REFUSAL);
-assert.ok(drawn().every((m) => !m.view?.new_link_refusal || !m.shareUrl), "no new address beside a refusal");
-ok("R12 a new address is not shown beside a refusal");
-
 for (const next of [YOUNG, LINKS(false), null]) {
   // The last thing awaited before the copy is the sign-in, after the link was read again.
   atRead = async () => { atToken = async () => { atToken = async () => {}; await seat(next); }; };

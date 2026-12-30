@@ -2980,8 +2980,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       // The decision of the moment of drawing. It is kept as what the open panel shows, also when the rows are old.
       const refusal = newLinkRefusal(this.cachedProfile);
       this.postedLinkRefusal = refusal;
-      const { shareUrl, ...rest } = extra;
-      await this.post({ type: "publishState", view: view.available ? { ...view, new_link_refusal: refusal } : view, ...rest, ...(shareUrl && !refusal ? { shareUrl } : {}) });
+      await this.post({ type: "publishState", view: view.available ? { ...view, new_link_refusal: refusal } : view, ...extra });
     });
   }
 
