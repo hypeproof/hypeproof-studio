@@ -215,7 +215,7 @@ try {
       assert.deepEqual(downloads().map(n => n.replace(/-[^-]+$/, '')), ['hps-update-0.1.51'], 'the rejected candidate left no folder');
       const realFetch = vmFetch.current;
       // Answer after the sleep helper's spawn has settled: killing a helper whose spawn failed before its
-      // 'error' event signals the whole process group (pid undefined → kill(0); filed separately).
+      // 'error' event signals the whole process group (pid undefined → kill(0); #5449).
       vmFetch.current = async () => { await new Promise(r => setTimeout(r, 300)); return new Response('fixture outage', { status: 500 }); };
       await assert.rejects(stageUpdateInBackground({ ...info, version: '0.1.53' }, context));
       vmFetch.current = realFetch;
