@@ -2969,6 +2969,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private readonly publishReadGate = new PublishReadGate();
   /** The decision the publish panel was last drawn under; undefined before the first drawing (REQ-STUDIO-PUBLISH-RIGHTS). */
   private postedLinkRefusal: string | null | undefined;
+  /** What the last action has to say (a refusal, a new link) until a drawing has shown it. */
+  private owedPublishResult: { scope: string; result: { error?: string; errorLines?: string[]; shareUrl?: string } } | null = null;
 
   /** Post the publish panel state (null hides it with the switch off). */
   private async postPublishState(extra: { error?: string; errorLines?: string[]; shareUrl?: string } = {}): Promise<void> {
@@ -2976,11 +2978,17 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       await this.post({ type: "publishState", view: null, ...extra });
       return;
     }
+    // A redraw that starts meanwhile replaces this drawing, so the result goes with whichever drawing comes first.
+    if (extra.error || extra.shareUrl) this.owedPublishResult = { scope: this.publishSession.readScope(), result: extra };
     await this.publishReadGate.read(() => this.readPublishView(), async view => {
+      const owed = this.owedPublishResult;
+      this.owedPublishResult = null;
+      // Another account or folder by now: the reason is still said, the address and the file names are not.
+      const result = !owed ? {} : owed.scope === this.publishSession.readScope() ? owed.result : { error: owed.result.error };
       // The decision of the moment of drawing. It is kept as what the open panel shows, also when the rows are old.
       const refusal = newLinkRefusal(this.cachedProfile);
       this.postedLinkRefusal = refusal;
-      await this.post({ type: "publishState", view: view.available ? { ...view, new_link_refusal: refusal } : view, ...extra });
+      await this.post({ type: "publishState", view: view.available ? { ...view, new_link_refusal: refusal } : view, ...result });
     });
   }
 
@@ -3008,6 +3016,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (refusal) { this.postPageNotice(refusal, "lesson"); return; }
     await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
     this.publishReadGate.open();
+    this.owedPublishResult = null;
     await this.postPublishState();
   }
 
@@ -3036,13 +3045,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.publishReadGate.close();
       return;
     }
-    if (msg.type === "publishClose") { this.publishReadGate.close(); return; }
+    if (msg.type === "publishClose") { this.publishReadGate.close(); this.owedPublishResult = null; return; }
     if (msg.type === "publishRefresh") {
       if (this.publishReadGate.canRefresh) await this.postPublishState();
       return;
     }
     if (msg.type === "publishOpen") this.publishReadGate.open();
     this.publishReadGate.beginAction();
+    this.owedPublishResult = null;
     try {
       if (msg.type === "publishOpen") {
         if (msg.manifest !== undefined) this.publishSession.setManifest(msg.manifest);

@@ -60,12 +60,12 @@ const service = () => ({
   links: [{ id: "a", experiment_id: "e1", channel: null, state: "live", expires_at: Date.now() + DAY, share_url: "https://test.invalid/l/a/" }],
 });
 const page = fs.mkdtempSync(path.join(os.tmpdir(), "hps-rights-")); fs.writeFileSync(path.join(page, "index.html"), "<h1>내 화면</h1>");
-let refuse = null, requests = [], posted = [], atConfirm = () => {}, atSent = async () => {}, atRead = async () => {}, atToken = async () => {}, offline = false, projectId = "p";
+let refuse = null, requests = [], posted = [], atConfirm = () => {}, atSent = async () => {}, atRead = async () => {}, atToken = async () => {}, offline = false, projectId = "p", account = "s";
 const provider = new ChatPanelProvider(context, { setLabels() {} }, {});
 Object.assign(provider, { post: async (m) => { posted.push(m); return true; }, postPageNotice() {}, postDenialNotice: async () => {} });
 // The provider's own session keeps its own `switchOn` and `newLinkRefusal`; only the outside world is scripted.
 Object.assign(provider.publishSession.ports, {
-  token: async () => { await atToken(); return "tok"; }, base: () => "https://api.invalid/v1/curriculum", scopeKey: () => "s", root: () => page, entry: () => "index.html", previewVisitor: async () => true,
+  token: async () => { await atToken(); return "tok"; }, base: () => "https://api.invalid/v1/curriculum", scopeKey: () => account, root: () => page, entry: () => "index.html", previewVisitor: async () => true,
   projectId: () => projectId, setProjectId: async (id) => { projectId = id; }, events: async () => [], qr: () => "data:,",
   publishNotice: { acknowledged: () => true, record: async () => true },
   statsChanged() {}, // the background count read would draw the panel again at any moment
@@ -197,11 +197,36 @@ ok("R11 off, allowed with a failed read, off: the open panel ends under the pres
 for (const next of [YOUNG, LINKS(false), null]) {
   // The last thing awaited before the copy is the sign-in, after the link was read again.
   atRead = async () => { atToken = async () => { atToken = async () => {}; await seat(next); }; };
-  const after = await act(ADULT, { type: "publishCopy", versionId: "v1" }); atRead = async () => {}; atToken = async () => {};
+  await act(ADULT, { type: "publishCopy", versionId: "v1" }); atRead = async () => {}; atToken = async () => {};
+  const after = await until(1); // a redraw for the changed seat may take the place of the action's own drawing
   assert.deepEqual(clipboard, [], "the seat changed after the link was read again: nothing is copied");
-  if (next) assert.equal(after.view.new_link_refusal, newLinkRefusal(next), "and the panel says why");
+  if (next) assert.equal(after?.view.new_link_refusal, newLinkRefusal(next), "and the panel says why");
 }
 ok("R9 the decision is asked again right before the copy");
+
+// The seat changes while the action's own last drawing is read: the redraw replaces that drawing, and what the action has to say goes with it.
+for (const [msg, last, says, next = "s"] of [
+  [{ type: "publishCopy", versionId: "none" }, 2, (m) => assert.ok(m?.error, "the reason of the refused copy is shown")],
+  [LINK, 0, (m) => assert.equal(m?.shareUrl, "https://test.invalid/l/new/", "the new link is shown")],
+  [LINK, 0, (m) => assert.ok(m && !m.shareUrl, "another account by now: the address is not shown to it"), "s2"],
+]) {
+  await act(ADULT, { type: "publishOpen" }); // the seat is drawn as allowed, so no redraw is under way
+  requests = []; posted = [];
+  let changed = false;
+  atRead = async () => {
+    const reads = requests.filter((r) => r === "GET /v1/curriculum/projects/p").length; // not the counts read in the background
+    if (changed || (last ? reads !== last : !sent().length)) return;
+    changed = true; account = next; await seat(YOUNG);
+  };
+  await provider.handleMessage(msg); await until(1); atRead = async () => {};
+  assert.ok(changed, "control: the seat changed during the last read");
+  assert.equal(drawn().length, 1, "one drawing, under the present decision");
+  assert.equal(drawn()[0].view.new_link_refusal, PUBLISH_MINOR_REFUSAL); says(drawn()[0]);
+  posted = []; await provider.handleMessage({ type: "publishRefresh" });
+  assert.ok(!drawn()[0].error && !drawn()[0].shareUrl, "said once");
+  account = "s";
+}
+ok("R12 a redraw that overtakes an action's drawing keeps its reason or its link");
 
 // The profile of this seat has not arrived when the button is pressed. (An arriving profile may draw the panel once more, so the requests are read, not the last drawing.)
 for (const [profile, expected] of [[ADULT, ["POST /v1/curriculum/experiments/e1/links"]], [YOUNG, []]]) {
