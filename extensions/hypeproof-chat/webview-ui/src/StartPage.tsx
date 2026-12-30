@@ -31,7 +31,13 @@ export function StartPage() {
   const [state, setState] = useState<StartState>({ checking: true, version: "", offerPending: true });
   const [token, setToken] = useState("");
   const [editing, setEditing] = useState(false);
-  const [entry, setEntry] = useState<"trial" | "classroom" | "account" | null>(null);
+  const [chosen, setEntry] = useState<"trial" | "classroom" | "account" | null>(null);
+  const signedIn = state.account?.status === "signedIn";
+  // After "under 14" nothing on the page leads to Google; an account that is already signed in stays reachable.
+  const noSignIn = (state.freeStart?.age === "under14" || !!state.under14) && !signedIn;
+  // The account view may have been opened with a sign-in that is over. It ends with it, in the same drawing, and is not kept for later.
+  const entry = noSignIn && chosen === "account" ? null : chosen;
+  useEffect(() => { if (noSignIn && chosen === "account") { setEntry(null); setEditing(false); } }, [noSignIn, chosen]);
   const input = useRef<HTMLInputElement>(null);
   // An answer typed in the question card and not sent: leaving the card asks first (the host swaps this window for the chat).
   const [draft, setDraft] = useState(false);
@@ -154,9 +160,6 @@ export function StartPage() {
   const textSize = state.settings?.textSize && state.settings.textSize !== "base" ? state.settings.textSize : undefined;
   // The card's Google button is the one sign-in while it is on screen; the header's stands in only when the card has none
   // (no account runtime, a saved activity on show). A signed-out header keeps 의견·문제 보내기 and 설정; the rest moves to the foot.
-  const signedIn = state.account?.status === "signedIn";
-  // After "under 14" nothing on the page leads to Google; an account that is already signed in stays reachable.
-  const noSignIn = (freeBlocked || !!state.under14) && !signedIn;
   const cardHasAccount = !!state.account && !noSignIn && (accountEntry || freeCard || (!(state.profile && !editing) && entry === null));
   const cardSignIn = cardHasAccount && state.account?.status !== "signedIn" && state.account?.status !== "waiting";
   // SX-04 — signed in, 나의 질문 is the one filled Primary on the start page; every other action
