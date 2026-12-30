@@ -622,6 +622,12 @@ const ANNOTATION_LEAVE_KEPT = '표시를 그대로 두었어요. 계속 고친 �
 const STEP_MARKS_KEY = "hps.lessonStepMarks";
 const MATERIAL_MARKS_KEY = "hps.materialTurnMarks";
 
+/** #5479 — the context key of the palette's "HypeProof: 학생 모드로 돌아가기" (instructor seat only). A free function, not a
+ * method: harnesses that build a provider from parts of the prototype reach invalidateProfile without it. */
+function publishInstructorSeatContext(on: boolean): void {
+  void (async () => vscode.commands.executeCommand("setContext", INSTRUCTOR_SEAT_CONTEXT_KEY, on))().catch(() => undefined);
+}
+
 export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private effortNotice?: string;
   /** #897 H-13 — has the model-substitution notice already been attached to this turn? One turn per seat (REQ-M37 ③). */
@@ -6301,10 +6307,6 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private decidedSeat: DecidedSeat = "undecided";
   /** postConfig runs overlap (whoami waits up to 5 s); only the latest run, or a later clear, decides the seat. */
   private instructorSeatGen = 0;
-  /** #5479 — the context key of the palette's "HypeProof: 학생 모드로 돌아가기" (instructor seat only). */
-  private publishInstructorSeatContext(on: boolean): void {
-    void (async () => vscode.commands.executeCommand("setContext", INSTRUCTOR_SEAT_CONTEXT_KEY, on))().catch(() => undefined);
-  }
 
   /**
    * Learner-only surfaces and learner record writes stay closed for an instructor seat. With the legacy runtime this
@@ -6467,7 +6469,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.instructorSeatGen = (this.instructorSeatGen ?? 0) + 1;
     this.instructorSeat = false;
     this.decidedSeat = "undecided";
-    this.publishInstructorSeatContext(false);
+    publishInstructorSeatContext(false);
     // #1298 — re-check instructor status + brief after token change.
     this._instructorMode.reset();
     // REQ-N11 — sign-out or another seat drops the saved link safety.
@@ -13434,7 +13436,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
     // #5479 — the palette's return command follows this decision. Here, not in postConfig: a start with a stored issuer
     // decides the seat with no chat view (decideInstructorSeatWithoutView), and the palette must have it there too.
-    if (seatGen === this.instructorSeatGen) this.publishInstructorSeatContext(instructorSeat);
+    if (seatGen === this.instructorSeatGen) publishInstructorSeatContext(instructorSeat);
     this.doctor?.syncSeat?.();
     // #3597 — the release app's instructor CLI gate (re-checked only when its inputs change).
     await refreshReleaseGate(this as unknown as ReleaseGateHost, isInstructor, panelMode);
