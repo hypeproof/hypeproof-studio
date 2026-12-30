@@ -53,7 +53,8 @@ export function NativeObservationPanel({ scope, coachName = DEFAULT_COACH_NAME }
     url: string;
     reason: string;
   } | null>(null);
-  const [batch, setBatch] = useState<ObservationBatch | null>(null),
+  const [guidance, setGuidance] = useState<string | null>(null),
+    [batch, setBatch] = useState<ObservationBatch | null>(null),
     [error, setError] = useState<string | null>(null),
     [findings, setFindings] = useState<ObservationFinding[]>([]),
     // Which model those findings are written in. Defaults to the legacy seven,
@@ -74,6 +75,7 @@ export function NativeObservationPanel({ scope, coachName = DEFAULT_COACH_NAME }
           setLearningPath(null);
           setAssessedCount(undefined);
           setBatch(null);
+          setGuidance(null);
           setFindings([]);
           setConsent(false);
           setBusy(false);
@@ -83,6 +85,7 @@ export function NativeObservationPanel({ scope, coachName = DEFAULT_COACH_NAME }
           setLearningPath(msg.learningPath ?? null);
           setAssessedCount(msg.assessedEventCount);
           setBatch(msg.batch);
+          setGuidance(msg.batch ? msg.guidance ?? null : null);
           setError(msg.error);
           setFindings(msg.findings ?? []);
           setCapabilityModel(msg.capabilityModel ?? 'legacy-seven-assets');
@@ -168,6 +171,7 @@ export function NativeObservationPanel({ scope, coachName = DEFAULT_COACH_NAME }
             위 기록을 평가 API에 보내 잠정 관찰을 받겠습니다. 서버에 원문을
             저장하지 않습니다.
           </label>
+          {guidance && <p className="hps-observation-guidance">{guidance}</p>}
           <button
             disabled={!consent || busy || batch.events.length === 0}
             onClick={() => {
