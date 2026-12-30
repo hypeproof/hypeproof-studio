@@ -745,7 +745,11 @@ def launch(app, state, local_runtime=None, cdp_port=None, inmemory_secrets=False
     if cdp_port is not None:
         # Chromium binds --remote-debugging-port to 127.0.0.1 by default; no address flag needed.
         cmd += [f'--remote-debugging-port={cdp_port}']
+    # #5425: the extension moves a rehearsal seat without a window reload only when this launch keeps
+    # secrets in memory. Never inherit the mark from the caller's shell.
+    env.pop('HPS_DEV_INMEMORY_SECRETS', None)
     if inmemory_secrets:
+        env['HPS_DEV_INMEMORY_SECRETS'] = '1'
         # The copy is ad-hoc signed, so the OS keychain would ask for the login password before it
         # hands over the copy's own "HypeProof Studio Dev Safe Storage" item (configure_copy).
         # Secrets then live only for this process; the

@@ -58,6 +58,8 @@ export interface SeatHost {
   now(): number;
   /** Diagnostic line (facts only: a label, never a value). Optional; the host writes it to its channel. */
   log?(line: string): void;
+  /** #5425 — a sentence when this window cannot move to the rehearsal folder at all; the entry then writes no key. */
+  enterRefusal?(): string | undefined;
 }
 
 export class RehearsalSeatError extends Error {}
@@ -86,6 +88,9 @@ async function restoreIssuer(h: SeatHost): Promise<void> {
 export async function enterRehearsal(h: SeatHost, input: { token: string; expiresAt: number; rehearsalId: string; stucks?: unknown }): Promise<void> {
   if (!input.token || !input.rehearsalId || !Number.isFinite(input.expiresAt))
     throw new RehearsalSeatError(ENTER_OPEN_FAILED);
+  // #5425 — before any read or write of a key: a window that cannot move keeps every key as it is.
+  const refusal = h.enterRefusal?.();
+  if (refusal) throw new RehearsalSeatError(refusal);
   // While a rehearsal runs the credential is held aside, so this comes before the question whether there is one.
   if (await h.secrets.get(REHEARSAL_RETURN_KEY)) throw new RehearsalSeatError(ENTER_ALREADY);
   const issuer = await h.secrets.get(ISSUER_TOKEN_KEY);
