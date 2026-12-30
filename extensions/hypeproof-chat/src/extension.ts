@@ -58,7 +58,7 @@ import { readSeatChoice, writeSeatChoice, reconcileSeatAccount, showAccountOffNo
 import {
   RESUME_CONTINUE, RESUME_QUESTION, RESUME_RETURN, RETURN_FAILED,
   enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, returnHeld, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
-  leaveWithoutReport, leaveAfterReport, leaveFromBand, recordReportSent, storeDevSeed, seatFacts, seatLogLine, returnAfterUnsettled, type LeaveAsk,
+  leaveWithoutReport, leaveAfterReport, leaveFromBand, recordReportSent, storeDevSeed, seatFacts, seatLogLine, returnAfterUnsettled, rehearsalSeatActiveFor, type LeaveAsk,
   type SeatHost,
 } from "./rehearsalSeat";
 import { getRehearsalSeatHost, setRehearsalSeatHost } from "./rehearsalSeatHost";
@@ -751,6 +751,13 @@ export async function activate(context: vscode.ExtensionContext) {
   provider.helpSource = new ClassroomHelpHost(context.globalState, path.join(context.globalStorageUri.fsPath, "classroom-help"), {
     token: async () => (await context.secrets.get(TOKEN_KEY)) ?? "",
     connection: () => classroomOps.helpConnection(),
+    // #5484 — the rehearsal band's check: a held return and this window is the rehearsal folder.
+    rehearsal: async () => {
+      const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      let folder = root;
+      try { if (root) folder = canonicalRoot(root); } catch { folder = root; }
+      return rehearsalSeatActiveFor(context.secrets, folder);
+    },
     base: () => vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1").replace(/\/$/, ""),
     history: () => provider.getHistorySnapshot(),
     post: (view) => provider.postHelp(view),
