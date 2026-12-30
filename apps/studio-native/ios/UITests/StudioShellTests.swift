@@ -680,6 +680,20 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(text.waitForExistence(timeout: 5), "The personal conversation must be usable without a desktop.")
         return text
     }
+    /// True when the composer is empty. typeText returns before a slow host has applied every Delete, so one read
+    /// right after it can still show the end of the old draft. The vertical TextField can change its element type
+    /// when emptied, so each check resolves the live composer.
+    @MainActor private func composerEmptied(_ app: XCUIApplication, timeout: TimeInterval = 15) -> Bool {
+        let empty = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let textField = app.textFields["sharedInput"]
+            let current = textField.exists ? textField : app.textViews["sharedInput"]
+            guard current.exists, let value = current.value as? String else { return false }
+            if value.isEmpty { return true }
+            guard let placeholder = current.placeholderValue, !placeholder.isEmpty else { return false }
+            return value == placeholder
+        }, object: app)
+        return XCTWaiter.wait(for: [empty], timeout: timeout) == .completed
+    }
     @MainActor private func enabled(_ element: XCUIElement, timeout: TimeInterval = 10, app: XCUIApplication? = nil) {
         let exists = element.waitForExistence(timeout: timeout)
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: element)
@@ -1056,6 +1070,7 @@ final class StudioJourneyTests: XCTestCase {
         let input = field(app)
         input.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: question.count))
+        XCTAssertTrue(composerEmptied(app), "The draft must be empty before the chips can return.")
         app.buttons["conversationSettings"].tap()
         app.buttons["닫기"].tap()
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -1637,6 +1652,7 @@ final class StudioJourneyTests: XCTestCase {
             let end = RequestBoundaryPolls.uptimeMs()
             let value = text.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
             let seen = value.map { $0[key] as? Int ?? 0 }
+            if let value { polls.keepBarrier(value) }
             polls.add(startMs: begin, durationMs: end - begin, value: seen)
             guard let seen else { return false }
             return seen >= count
@@ -1646,6 +1662,7 @@ final class StudioJourneyTests: XCTestCase {
             readinessFailure("request-boundary-" + key, app: app, queries: [("trace", node)])
             let record = XCTAttachment(string: polls.text(result: result.rawValue))
             record.name = "request-boundary-" + key + "-polls"; record.lifetime = .keepAlways; add(record)
+            XCTFail("\(key) stayed below \(count). At the last read, held history reads: \(polls.barrierText()).")
         }
         XCTAssertEqual(result, .completed, "Observe the actual request boundary before judging readiness.")
         return try trace(app)
@@ -1895,16 +1912,8 @@ final class StudioJourneyTests: XCTestCase {
         // retained text. Tap past this single-line draft before backspacing.
         preserved.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         preserved.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "내 질문".count))
-        // The vertical TextField can change its accessibility element type
-        // when emptied. Resolve the live composer, not the pre-deletion query.
-        let empty = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let textField = app.textFields["sharedInput"]
-            let current = textField.exists ? textField : app.textViews["sharedInput"]
-            guard current.exists, let value = current.value as? String else { return false }
-            return value.isEmpty || value == "메시지를 입력하세요"
-        }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [empty], timeout: 5), .completed,
-                       "Retry must start with an empty composer; actual value: \(String(describing: field(app).value))")
+        XCTAssertTrue(composerEmptied(app),
+                      "Retry must start with an empty composer; actual value: \(String(describing: field(app).value))")
         XCTAssertFalse(app.buttons["sharedSend"].isEnabled, "Clearing the draft must also reach the composer model before retry.")
         tapComposerTargetOnce("sharedDictate", app: app)
         // Prior-turn/current-input and current-turn/prior-input callbacks arrive during retry.
@@ -2599,7 +2608,7 @@ final class StudioJourneyTests: XCTestCase {
         try armOrdinaryRead()
         XCTAssertEqual(syncRetry.exists, syncRetryShown, "A quiet read must not add or remove the sync retry button.")
         XCTAssertTrue(app.buttons["sharedResponseStop"].isEnabled, "A running read keeps the way back to the message box on.")
-        XCTAssertEqual(retry.frame, retryFrame, "A quiet read must not move the retry button.")
+        assertSameFrame(retry.frame, retryFrame, "A quiet read must not move the retry button.")
         XCTAssertTrue(retry.isEnabled, "A background read must not swallow the user's explicit retry.")
         XCTAssertTrue(retry.isHittable)
         retry.tap() // Exactly one real tap; keep the original answer and receipt assertions.
@@ -2935,7 +2944,7 @@ final class StudioJourneyTests: XCTestCase {
         plain.terminate()
         let app = launch("long-history"); signInToHistory(app)
         let with = app.scrollViews["conversationTimeline"].frame
-        XCTAssertEqual(with, without, "Diagnostics must not occupy conversation layout space.")
+        assertSameFrame(with, without, "Diagnostics must not occupy conversation layout space.")
         XCTAssertEqual(try trace(app)["history_window_messages"] as? Int, 80)
     }
     @MainActor private func assertSingleRecordedQuestion(_ words: String, in app: XCUIApplication) {
@@ -3005,7 +3014,7 @@ final class StudioJourneyTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.17))
             try assertWaiting("still waiting for the same reply")
             let next = progress.screenshot()
-            XCTAssertEqual(progress.frame, initialFrame, "Layout movement must not masquerade as spinner animation.")
+            assertSameFrame(progress.frame, initialFrame, "Layout movement must not masquerade as spinner animation.")
             let nextPixels = try pixels(next)
             XCTAssertEqual(nextPixels.count, initialPixels.count)
             moved = moved || nextPixels != initialPixels
@@ -3228,15 +3237,11 @@ final class StudioJourneyTests: XCTestCase {
         // backspacing so a center tap cannot leave the suffix of the saved draft.
         restored.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.95)).tap()
         restored.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: words.count))
-        // The vertical TextField can change AX type when emptied.
-        let cleared = field(app)
-        let remaining = cleared.value as? String
-        if remaining != "" && remaining != cleared.placeholderValue {
-            readinessFailure("admission-retry-composer-not-empty", app: app, queries: [("input", cleared)])
+        let emptied = composerEmptied(app)
+        if !emptied {
+            readinessFailure("admission-retry-composer-not-empty", app: app, queries: [("input", field(app))])
         }
-        XCTAssertNotNil(remaining)
-        XCTAssertTrue(remaining == "" || remaining == cleared.placeholderValue,
-                      "The restored draft must be empty before Retry; actual: \(String(describing: remaining))")
+        XCTAssertTrue(emptied, "The restored draft must be empty before Retry; actual: \(String(describing: field(app).value))")
         XCTAssertFalse(app.buttons["sharedSend"].isEnabled, "The empty draft must reach the model before Retry.")
         leaveEmptyContextError()
         enabled(app.buttons["sharedRetry"]); app.buttons["sharedRetry"].tap()
@@ -3455,22 +3460,14 @@ final class StudioJourneyTests: XCTestCase {
         // prerequisite rather than treating a disabled restore as a timeout.
         draft.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         draft.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Existing account draft".count))
-        let empty = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let textField = app.textFields["sharedInput"]
-            let current = textField.exists ? textField : app.textViews["sharedInput"]
-            guard current.exists, let value = current.value as? String else { return false }
-            if value.isEmpty { return true }
-            guard let placeholder = current.placeholderValue, !placeholder.isEmpty else { return false }
-            return value == placeholder
-        }, object: app)
-        let cleared = XCTWaiter.wait(for: [empty], timeout: 5)
-        if cleared != .completed {
+        let cleared = composerEmptied(app)
+        if !cleared {
             readinessFailure("collision-composer-not-empty", app: app, queries: [
                 ("sharedInput textField", app.textFields["sharedInput"]),
                 ("sharedInput textView", app.textViews["sharedInput"]), ("restoreGuestDraft", app.buttons["restoreGuestDraft"])
             ])
         }
-        XCTAssertEqual(cleared, .completed, "The account draft must actually be cleared before restoring the separate guest draft.")
+        XCTAssertTrue(cleared, "The account draft must actually be cleared before restoring the separate guest draft.")
         app.buttons["conversationSettings"].tap()
         let hold = app.buttons["nativeJourneyHoldHistory"]; enabled(hold); hold.tap()
         let held = try waitForTraceCount("active_history_reads", atLeast: 1, in: app)
@@ -3684,6 +3681,7 @@ final class RequestBoundaryPolls: @unchecked Sendable {
     private let key: String, count: Int, startMs: Int, limitMs: Int
     private var rows: [(start: Int, duration: Int, value: Int)] = []
     private var dropped = 0
+    private var barrier = "never readable"
     init(key: String, count: Int, limitMs: Int) {
         self.key = key; self.count = count; self.limitMs = limitMs; startMs = Self.uptimeMs()
     }
@@ -3691,6 +3689,15 @@ final class RequestBoundaryPolls: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         if rows.count < Self.capacity { rows.append((startMs, durationMs, value ?? -1)) } else { dropped += 1 }
     }
+    /// The attached trace is cut before these counters. They tell a held read that gave up from one that was
+    /// cancelled and from a release that never arrived. Taken from the poll's own read, so no AX query is added.
+    func keepBarrier(_ trace: [String: Any]) {
+        lock.lock(); defer { lock.unlock() }
+        barrier = [("gave up", "history_barrier_timeouts"), ("cancelled", "history_barrier_cancellations"),
+                   ("finished", "history_barrier_completions"), ("active", "active_history_reads")]
+            .map { "\($0.0) \((trace[$0.1] as? Int).map(String.init) ?? "missing")" }.joined(separator: ", ")
+    }
+    func barrierText() -> String { lock.lock(); defer { lock.unlock() }; return barrier }
     func text(result: Int) -> String {
         lock.lock(); defer { lock.unlock() }
         var lines = ["request-boundary polls v1",
@@ -4032,4 +4039,16 @@ func signInMarks(_ trace: String) -> String {
           let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return "trace not readable" }
     let marks = (object["sign_in_timing"] as? [String: Any])?["marks"] as? String ?? ""
     return marks.isEmpty ? "none" : marks
+}
+
+/// True when every edge of two frames agrees within 0.01 point. XCTest can report the same layout as
+/// 873.9999999999991 once and 874.0 the next time (run 52709174368, shard 3). One pixel at 3x is 0.33 point and still counts as moved.
+func sameFrame(_ one: CGRect, _ other: CGRect) -> Bool {
+    let edges = [(one.minX, other.minX), (one.minY, other.minY), (one.maxX, other.maxX), (one.maxY, other.maxY)]
+    return edges.allSatisfy { abs($0 - $1) <= 0.01 }
+}
+
+func assertSameFrame(_ actual: CGRect, _ expected: CGRect, _ message: String,
+                     file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertTrue(sameFrame(actual, expected), "\(message) actual=\(actual) expected=\(expected)", file: file, line: line)
 }

@@ -144,6 +144,13 @@ export function HelpRequest(props: { view: HelpView | null; post: Post; prefill?
       <p className="hp-rail-lesson-note" data-help-unavailable="child_class">{REASON_TEXT.child_class}</p>
     </details>
   );
+  // #5484 — a rehearsal seat: the sentence only, no form, no class requests (nothing is read from the Service there).
+  if (v.availability.state === "unavailable" && v.availability.reason === "rehearsal") return (
+    <details ref={panel} className="hp-inbox hp-rail-lesson hp-help" data-help-availability="unavailable">
+      <summary>강사에게 도움 요청</summary>
+      <p className="hp-rail-lesson-note" data-help-unavailable="rehearsal">{REASON_TEXT.rehearsal}</p>
+    </details>
+  );
   const a = v.availability, answered = v.current.filter((c) => c.status === "answered").length, e = v.envelope, d = draft ?? v.draft;
   const summary = `강사에게 도움 요청${answered ? ` · 강사 답변 ${answered}개 도착` : ""}${e && e.state !== "prepared" ? " · 보냈는지 확인 필요" : ""}`;
   return (
