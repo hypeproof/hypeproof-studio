@@ -3112,8 +3112,9 @@ Learner (Studio, `extensions/hypeproof-chat/src/safetyNotice.ts`, `webview-ui/sr
   off). Any other block keeps the Service sentence. Numbers are plain, selectable text, never links: a
   desktop cannot dial, and a link would leave the safe session.
 - A safety stop is not a technical problem: it is not counted as a repeated failure, sends no
-  automatic signal (REQ-H10), never raises the report offer (REQ-H12) and closes one that is open, is not kept as the last problem, starts no computer
-  check, and the header and the task rail say 멈춤, not 문제가 생겼어요 or 오류.
+  automatic signal (REQ-H10), does not raise the report offer (REQ-H12) and
+  closes one that is open (a person's own complaint afterwards can still raise it), is not kept as the last problem, starts no computer
+  check, reports no fault to the class board, raises no "not finished" notice while the chat is hidden, and the header and the task rail say 멈춤, not 문제가 생겼어요 or 오류.
 - Both runtimes get the calm notice and the help lines (CGP-LEARN-R-013). The proxy runtime reads
   `error.category` from the `/v1/chat/completions` body. The agent-sdk runtime sees only the CLI line:
   the pinned Agent SDK CLI unwraps a 4xx body to `API Error: 400 <error.message>`

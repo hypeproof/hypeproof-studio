@@ -64,3 +64,13 @@ terminal.speech.play('blocked','다시 읽을 문장',value=>outcomes.push(value
 terminal.utterances.at(-1).onerror({error:'not-allowed'});assert.equal(terminal.speech.resume('blocked'),true);terminal.utterances.at(-1).onend();
 assert.deepEqual(outcomes,['completed','stopped','error'],'blocked reading settles once; manual resume has no old completion callback');
 console.log('PASS: blocked automatic playback, manual unheard-chunk recovery without auto-listen, final-chunk timing and exactly-once cancellation');
+
+// REQ-CGP-LEARN-13: a safety stop ends the voice conversation in the ordinary stop words; a real error keeps its own.
+{
+  const says=async extra=>{const v=rig();v.loop.start();await v.flush();await v.tick(1000);v.end();await v.flush();
+    v.loop.host({type:'voiceTranscribeResult',requestId:v.clips[0].id,ok:true,text:'대답'});
+    v.loop.host({type:'streamError',streamId:'s',error:'문장',...extra});assert.equal(v.loop.state.phase,'stopped');return v.loop.state.note;};
+  const plain=rig();plain.loop.start();await plain.flush();plain.loop.stop();
+  assert.equal(await says({safetyNotice:{title:'잠깐 멈췄어요',message:'문장'}}),plain.loop.state.note);
+  assert.ok((await says({})).includes('응답을 마치지 못했어요'));
+}
