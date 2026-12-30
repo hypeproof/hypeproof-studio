@@ -40,6 +40,7 @@ const visibility=async shellScroll=>{await browser.evaluate(`(()=>{const sh=docu
 const metrics=()=>browser.evaluate(`(()=>{const el=document.querySelector('.hps-messages'),m=el.getBoundingClientRect(),cs=getComputedStyle(el);return {h:m.height,shell:document.querySelector('.hps-shell').className,minH:cs.minHeight,flex:cs.flex};})()`);
 
 // TC-1031
+// TC-1457
 async function test_tc_1031_transcript_keeps_300px_with_band_route_and_two_checklist_rows(){
  await open(true,2,beforeCss);
  const before=await metrics();
@@ -76,6 +77,7 @@ async function test_tc_1034_learner_seat_keeps_its_transcript_height(){
  await shot('learner-control');
 }
 // TC-1280
+// TC-1456
 async function test_tc_1280_learner_transcript_height_equals_the_fixed_baseline_and_one_px_off_fails(){
  await open(false,0);
  const c=await metrics();

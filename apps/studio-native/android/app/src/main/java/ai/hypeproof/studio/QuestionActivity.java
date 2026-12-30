@@ -297,7 +297,7 @@ public final class QuestionActivity extends Activity {
             if(!model.draft.isEmpty())actions.addView(text("작성 중인 글을 먼저 확인해 주세요. 보낸 이야기는 그대로 남아 있어요.",14,false));
         }
         actions.setVisibility(actions.getChildCount()==0?View.GONE:View.VISIBLE);
-        showNotice(!model.deletion.isEmpty()||!visibleError.isEmpty(),s!=null&&model.deletion.isEmpty()&&actions.getChildCount()==0);
+        showNotice(model.deletion.isEmpty()&&!visibleError.isEmpty(),s!=null&&model.deletion.isEmpty()&&actions.getChildCount()==0);
         guestRestoreActions.setVisibility(s!=null&&!model.guestDraft.isEmpty()?View.VISIBLE:View.GONE);
         guestRestore.setEnabled(model.canRestoreGuest());
         // Keep the actual touch targets stable while focus/model updates arrive.

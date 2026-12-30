@@ -116,6 +116,8 @@ public class ButtonRankTest {
             assertEquals(a.getColor(R.color.studio_text),((android.widget.TextView)UiSync.field(a,"status")).getCurrentTextColor());
             assertEquals(View.VISIBLE,((View)UiSync.field(a,"voiceHint")).getVisibility());
         });
+        // A deletion that waits or runs is progress, also while an older problem is still kept.
+        app.onActivity(a->{ReflectionModel m=(ReflectionModel)UiSync.field(a,"model");m.deletion="계정을 삭제하고 있어요.";((Runnable)UiSync.field(m,"changed")).run();assertFalse(m.displayError().isEmpty());assertEquals(View.GONE,((View)UiSync.field(a,"noticeSign")).getVisibility());assertNull(((View)UiSync.field(a,"notice")).getBackground());m.deletion="";((Runnable)UiSync.field(m,"changed")).run();assertEquals(View.VISIBLE,((View)UiSync.field(a,"noticeSign")).getVisibility());});
         offline=false;app.onActivity(a->((View)UiSync.field(a,"again")).performClick());
         await("plain again",a->((View)UiSync.field(a,"notice")).getBackground()==null&&((View)UiSync.field(a,"again")).getVisibility()==View.GONE);
     }

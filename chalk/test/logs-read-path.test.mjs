@@ -98,7 +98,9 @@ console.log("✓ logs-read-path: malformed keys are rejected, never folded into 
 // 2. Controls — pure over rows, no R2, no app
 // ---------------------------------------------------------------------------
 
-const COHORT = SP.kidsCohort;
+// The practice cohort of the test profiles: its flag allows uploads, and it is no real class. A class's own flag goes
+// off when the class is over (hypeproof-service#801), so no class can stand for "a cohort that opted in".
+const COHORT = "canary-internal";
 const DAY = "2026-08-22";
 const BATCH = "KW34-DEMO01-";
 
@@ -295,7 +297,7 @@ const asOperator = { "x-hps-operator-secret": OPERATOR_SECRET };
   );
   assert.deepEqual(body.missing_seats, EXPECTED_MISSING, "HTTP path reproduces the 2026-08-22 answer");
   assert.deepEqual(body.roster_scope, { seat_prefix: null, cohort_roster_size: ROSTER_0822.length, scoped_roster_size: ROSTER_0822.length });
-  assert.equal(body.upload_opt_in, true, "the kids cohort carries analytics.upload_session_logs");
+  assert.equal(body.upload_opt_in, true, "the practice cohort carries analytics.upload_session_logs");
   for (const s of body.seats) {
     assert.deepEqual(
       Object.keys(s).sort(),
