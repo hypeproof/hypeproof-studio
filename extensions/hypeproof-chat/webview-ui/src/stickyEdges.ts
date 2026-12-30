@@ -14,14 +14,17 @@ export function useStickyEdges(): RefObject<HTMLDivElement> {
     const el = panel.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const child = (name: string) => (Array.from(el.children) as HTMLElement[]).find((e) => e.classList.contains(name)) ?? null;
-    const head = child("hp-mission"), foot = child("hps-input-area");
-    const parts = [el, head, foot];
+    // #5485 — the rehearsal band sticks right under the header, so together they cover the upper edge.
+    const head = child("hp-mission"), band = child("hps-rehearsal-seat"), foot = child("hps-input-area");
+    const parts = [el, head, band, foot];
     if (watched.current.watch && parts.every((p, i) => p === watched.current.parts[i])) return;
     watched.current.watch?.disconnect();
-    const covers = (e: HTMLElement | null) => `${e && getComputedStyle(e).position === "sticky" ? e.offsetHeight : 0}px`;
+    const height = (e: HTMLElement | null) => (e && getComputedStyle(e).position === "sticky" ? e.offsetHeight : 0);
+    const covers = (e: HTMLElement | null) => `${height(e)}px`;
     // layout-loop-ok: writes a style value on the element, no React state; the space for scrolling to a control changes no size.
     const fit = () => {
-      el.style.setProperty("--hps-edge-top", covers(head));
+      el.style.setProperty("--hps-edge-head", covers(head));
+      el.style.setProperty("--hps-edge-top", `${height(head) + height(band)}px`);
       el.style.setProperty("--hps-edge-bottom", covers(foot));
     };
     const watch = new ResizeObserver(fit);
