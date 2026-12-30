@@ -136,6 +136,8 @@ export interface WindowsUpdateWrapperInput {
   appExePath?: string;
   // File the wrapper appends failure and relaunch records to.
   failureLogPath?: string;
+  // #5430: the download folder (hps-update-*) to remove after Setup exits 0. Kept when the install fails.
+  cleanupDir?: string;
 }
 
 /**
@@ -187,7 +189,7 @@ export function installerEnv(env: Record<string, string | undefined>): Record<st
 }
 
 export function renderWindowsUpdateWrapper(input: WindowsUpdateWrapperInput): string {
-  const { appProcessName, installerPath, installerArgs, maxWaitMs = 60000, appExePath, failureLogPath } = input;
+  const { appProcessName, installerPath, installerArgs, maxWaitMs = 60000, appExePath, failureLogPath, cleanupDir } = input;
   // PowerShell single-quote escaping: double any embedded single quote.
   const ps = (s: string): string => "'" + String(s).replace(/'/g, "''") + "'";
   const argList = installerArgs.map(ps).join(", ");
@@ -231,6 +233,11 @@ export function renderWindowsUpdateWrapper(input: WindowsUpdateWrapperInput): st
     "    catch { Write-UpdateLog ('relaunch failed: ' + $_.Exception.Message) }",
     "  } else { Write-UpdateLog 'no app executable known; not relaunched' }",
     "  exit 1",
+    "}",
+    "# #5430: Setup succeeded; the download is no longer needed (about 0.6 GB). %TEMP% is never cleaned.",
+    `$cleanup = ${ps(cleanupDir ?? "")}`,
+    "if ($cleanup -and ((Split-Path -Leaf $cleanup) -like 'hps-update-*') -and (Test-Path -LiteralPath $cleanup -PathType Container)) {",
+    "  try { Remove-Item -LiteralPath $cleanup -Recurse -Force } catch { Write-UpdateLog ('download folder not removed: ' + $_.Exception.Message) }",
     "}",
     "",
   ].join("\r\n");
@@ -358,6 +365,8 @@ export interface InstallerScriptInput {
    * (`open -g`), so an automatic update never takes focus from another app.
    */
   relaunch?: boolean | "background";
+  /** #5430: the download folder (hps-update-*) to remove once the new app is installed. Kept when the install fails. */
+  cleanupDir?: string;
 }
 
 // Release-owner verified Apple team (#3811). This trust anchor ships in the app;
@@ -434,6 +443,7 @@ EXPECTED_BUNDLE_ID=${shJsonString(expectedBundleId)}
 NEW_VERSION=${shJsonString(newVersion)}
 OLD_VERSION=${shJsonString(oldVersion)}
 LOG=${shJsonString(logPath)}
+CLEANUP_DIR=${shJsonString(input.cleanupDir ?? "")}
 PROCESS_PATTERN=${shJsonString("^" + oldAppPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "/Contents/MacOS/")}
 
 mkdir -p "$(dirname "$LOG")"
@@ -504,6 +514,10 @@ mv "$OLD_APP" "$BACKUP_PATH" || abort "could not back up old app; refusing to de
 echo "[ok] backed up old → $BACKUP_PATH"
 mv "$STAGE/next.app" "$OLD_APP" || abort "could not install new app; restoring previous app"
 echo "[ok] installed new app"
+# #5430: the download (zip + unzipped app, about 0.6 GB) is no longer needed once the app is replaced.
+if [[ -n "$CLEANUP_DIR" && "$(basename "$CLEANUP_DIR")" == hps-update-* && -d "$CLEANUP_DIR" && ! -L "$CLEANUP_DIR" ]]; then
+  rm -rf "$CLEANUP_DIR" && echo "[ok] removed download folder"
+fi
 
 # Reopen
 ${input.relaunch === false ? ": # next launch is user initiated" : `open ${input.relaunch === "background" ? "-g " : ""}"$OLD_APP" || abort "could not launch updated app; previous app retained at $BACKUP_PATH"`}

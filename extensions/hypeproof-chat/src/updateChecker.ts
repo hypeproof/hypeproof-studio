@@ -19,6 +19,7 @@ import * as path from "path";
 import * as os from "os";
 import * as cp from "child_process";
 import { createHash, randomUUID } from "crypto";
+import { createUpdateDownloadDir, isUpdateDownloadDir, removeUpdateDownloadDir, sweepUpdateDownloads } from "./updateDownloads";
 import { StagedUpdate } from "./stagedUpdate";
 import { MAS_REFUSAL, masDistribution } from "./distribution.ts";
 import {
@@ -167,10 +168,14 @@ export interface UpdateRunnerDeps {
  */
 const inflight = new Map<string, Promise<void>>();
 
-function stagedUpdate(context: vscode.ExtensionContext): StagedUpdate {
+/** This app's identity: its staged-update record folder name and the owner mark of its downloads. */
+function appIdentity(): string {
   const app = detectAppBundle(process.execPath) ?? process.execPath;
-  const identity = createHash("sha256").update(app).digest("hex");
-  return new StagedUpdate(path.join(context.globalStorageUri.fsPath, "updates", identity));
+  return createHash("sha256").update(app).digest("hex");
+}
+
+function stagedUpdate(context: vscode.ExtensionContext): StagedUpdate {
+  return new StagedUpdate(path.join(context.globalStorageUri.fsPath, "updates", appIdentity()));
 }
 
 /** #3411: this window's entry in the per-app registry of open Studio windows. */
@@ -203,9 +208,22 @@ function stagedIsNewer(version: string): boolean {
 
 /** Removes the temporary folder of a download that will not be installed. */
 function removeUpdateDownload(script: string): void {
-  const dir = path.dirname(script);
-  if (path.dirname(dir) !== os.tmpdir() || !path.basename(dir).startsWith("hps-update-")) return;
-  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+  removeUpdateDownloadDir(path.dirname(script), os.tmpdir());
+}
+
+/**
+ * #5430: at start, remove download folders nothing will install: this app's own older downloads
+ * whose staged record was replaced or lost, and unfinished downloads of older builds. The folder of
+ * the waiting update is kept. Best effort; returns the removed folder names.
+ */
+export function sweepOrphanUpdateDownloads(context: vscode.ExtensionContext, now = Date.now()): string[] {
+  const script = stagedUpdate(context).stagedScript();
+  return sweepUpdateDownloads({ tmp: os.tmpdir(), keep: script ? path.dirname(script) : null, owner: appIdentity(), now });
+}
+
+/** #5430: the folder an installer may delete after success, only when it passes the download guard. */
+function cleanupDirFor(workDir: string): string | undefined {
+  return isUpdateDownloadDir(workDir, os.tmpdir()) ? workDir : undefined;
 }
 
 /**
@@ -391,7 +409,17 @@ function freeDiskBytes(): number | null {
  * background relaunch). No UI: the explicit path wraps this in a progress notification.
  */
 async function prepareMacUpdate(info: UpdateInfo, context: vscode.ExtensionContext, appPath: string, report: (message: string) => void): Promise<PreparedMac> {
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `hps-update-${info.version}-`));
+  const workDir = createUpdateDownloadDir(os.tmpdir(), info.version, appIdentity());
+  try {
+    return await prepareMacUpdateIn(workDir, info, context, appPath, report);
+  } catch (error) {
+    // #5430: a failed download, unzip or signature check leaves nothing behind.
+    removeUpdateDownloadDir(workDir, os.tmpdir());
+    throw error;
+  }
+}
+
+async function prepareMacUpdateIn(workDir: string, info: UpdateInfo, context: vscode.ExtensionContext, appPath: string, report: (message: string) => void): Promise<PreparedMac> {
   const zipPath = path.join(workDir, "update.zip");
 
   report("다운로드 중…");
@@ -430,7 +458,7 @@ async function prepareMacUpdate(info: UpdateInfo, context: vscode.ExtensionConte
 
   const currentVersion = currentBundleVersion(appPath);
   const scriptInput = { newAppPath, oldAppPath: appPath, expectedBundleId: MAC_UPDATE_BUNDLE_ID,
-    newVersion: info.version, oldVersion: currentVersion, logPath };
+    newVersion: info.version, oldVersion: currentVersion, logPath, cleanupDir: cleanupDirFor(workDir) };
   fs.writeFileSync(installerPath, renderInstallerScript(scriptInput), { mode: 0o755 });
   const quitInstaller = path.join(workDir, "install-on-quit.sh");
   fs.writeFileSync(quitInstaller, renderInstallerScript({ ...scriptInput, relaunch: false }), { mode: 0o700 });
@@ -583,7 +611,17 @@ function windowsUpdateFailureLog(): string {
  * and the idle wrapper (#3411, Setup relaunches Studio). No UI.
  */
 async function prepareWindowsUpdate(info: UpdateInfo, context: vscode.ExtensionContext, report: (message: string) => void): Promise<{ stageId: string; workDir: string; exePath: string }> {
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `hps-update-${info.version}-`));
+  const workDir = createUpdateDownloadDir(os.tmpdir(), info.version, appIdentity());
+  try {
+    return await prepareWindowsUpdateIn(workDir, info, context, report);
+  } catch (error) {
+    // #5430: a failed download or write leaves nothing behind.
+    removeUpdateDownloadDir(workDir, os.tmpdir());
+    throw error;
+  }
+}
+
+async function prepareWindowsUpdateIn(workDir: string, info: UpdateInfo, context: vscode.ExtensionContext, report: (message: string) => void): Promise<{ stageId: string; workDir: string; exePath: string }> {
   // Preserve the installer's own name (…UserSetup-x64-<ver>.exe) so it's recognizable if the
   // user runs it manually. It comes from the release asset's name: downloadUrl is the REST
   // asset URL (…/assets/<id>), whose basename is a number and has no ".exe" (v2026.1109.0+).
@@ -598,12 +636,14 @@ async function prepareWindowsUpdate(info: UpdateInfo, context: vscode.ExtensionC
     appProcessName: windowsAppProcessName(), installerPath: exePath,
     appExePath: windowsAppExePath(), failureLogPath: windowsUpdateFailureLog(),
     installerArgs: ["/silent", "/norestart", "/mergetasks=!runcode", `/LOG="${path.join(workDir, "update.log")}"`],
+    cleanupDir: cleanupDirFor(workDir),
   }), "utf8");
   const idleInstaller = path.join(workDir, "install-when-idle.ps1");
   fs.writeFileSync(idleInstaller, renderWindowsUpdateWrapper({
     appProcessName: windowsAppProcessName(), installerPath: exePath,
     appExePath: windowsAppExePath(), failureLogPath: windowsUpdateFailureLog(),
     installerArgs: ["/silent", "/mergetasks=runcode", `/LOG="${path.join(workDir, "update-idle.log")}"`],
+    cleanupDir: cleanupDirFor(workDir),
   }), "utf8");
   const stageId = stagedUpdate(context).stage("win32", quitInstaller, [exePath], info.version, idleInstaller);
   return { stageId, workDir, exePath };
@@ -667,6 +707,7 @@ async function runUpdateWindows(info: UpdateInfo, deps: UpdateRunnerDeps): Promi
           appExePath: windowsAppExePath(),
           failureLogPath: windowsUpdateFailureLog(),
           installerArgs: ["/silent", "/mergetasks=runcode", `/LOG="${logPath}"`],
+          cleanupDir: cleanupDirFor(workDir),
         }),
         "utf8",
       );
