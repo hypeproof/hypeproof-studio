@@ -52,6 +52,15 @@ public class PressDuringReadTest {
         read=turn("completed");finishOne();
         assertFalse(model.stoppingResponse);assertEquals("",model.notice);assertTrue(calls.stream().noneMatch(c->c.endsWith("/cancel")));
     }
+    @Test public void stopNeverReachesAnotherQuestionThatTheReadBrings()throws Exception {
+        read=turn("running");model.refresh();finishOne();model.refresh();model.stopResponse();
+        String other="33333333-3333-4333-8333-333333333333";
+        read=snapshot(new JSONObject().put("id",other).put("text","다른 기기의 질문").put("status","running").put("created_at",2000).put("updated_at",2000));
+        finishOne();assertEquals(other,model.state.request.getString("id"));
+        assertFalse(model.stoppingResponse);assertEquals("",model.notice);assertTrue(model.canStopResponse());
+        while(!worker.tasks.isEmpty())finishOne();
+        assertTrue(calls.stream().noneMatch(c->c.endsWith("/cancel")));
+    }
     @Test public void aPressOutsideAReadActsAtOnceAndSaysNothing() {
         press("one");assertEquals(List.of("one A"),acted);assertTrue(said.isEmpty());
     }

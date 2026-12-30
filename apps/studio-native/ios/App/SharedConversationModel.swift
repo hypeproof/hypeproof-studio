@@ -97,7 +97,8 @@ private struct SharedCacheFile: Codable {
     @Published private(set) var loggingOut = false
     @Published private(set) var stoppingReflection = false
     /// What the person pressed while the conversation was being read.
-    enum Press: Equatable { case check, stop, cancelRequest, recover, startEdit(String), cancelEdit }
+    /// Stop, cancel and recover name the request they were pressed for.
+    enum Press: Equatable { case check, stop(String), cancelRequest(String), recover(String), startEdit(String), cancelEdit }
     /// Kept until that read has ended, then done once. The screen shows meanwhile that it is on its way.
     @Published private(set) var afterRead: Press?
     private var reflectionCredential: Task<String, Error>?
@@ -1204,14 +1205,15 @@ private struct SharedCacheFile: Codable {
         afterRead = press
         if press == .check { showsSyncProgress = true }
         // Words that still wait behind this read were not sent yet, so stopping keeps them here.
-        if press == .stop, queuedSend != nil { queuedSend = nil; notice = "" }
+        if case .stop = press, queuedSend != nil { queuedSend = nil; notice = "" }
     }
+    /// The read may have brought another request, for example one sent from the person's other device. A press never reaches that one.
     private func perform(_ press: Press) {
         switch press {
         case .check: refresh()
-        case .stop: stopReflection()
-        case .cancelRequest: cancelPending()
-        case .recover: recoverReflection()
+        case .stop(let id): if cache.request?.id == id { stopReflection() }
+        case .cancelRequest(let id): if cache.request?.id == id { cancelPending() }
+        case .recover(let id): if cache.request?.id == id { recoverReflection() }
         case .startEdit(let id): startEdit(id)
         case .cancelEdit: cancelEdit()
         }

@@ -296,7 +296,9 @@ final class ReflectionModel {
     void stopResponse(){
         if(!canStopResponse())return;
         if(queuedSend!=null){suspendQueuedSend();return;}
-        if(refreshing)press(c->{if(canStopResponse())beginResponseStop();else{notice="";changed.run();}},words->{notice=words;changed.run();});
+        // The read may bring another question, for example from the person's other device: this press is not for that one.
+        final String pressedFor=state.request.optString("id");
+        if(refreshing)press(c->{if(canStopResponse()&&pressedFor.equals(state.request.optString("id")))beginResponseStop();else{notice="";changed.run();}},words->{notice=words;changed.run();});
         else if(busy)beginResponseStop();else authorized(this::beginResponseStop);
     }
     private static long stopRemaining(long deadline)throws Exception{

@@ -750,18 +750,18 @@ struct SharedConversationView: View {
                             if model.isReflection && request.outstanding {
                                 Button {
                                     voice.stop(); voiceRequestID = nil; voiceCompletionWaitStarted = nil
-                                    model.press(.stop)
+                                    model.press(.stop(request.id))
                                 } label: {
                                     // Nothing runs after a failed send: this press only puts the words back into the message box.
                                     if offersResend && !model.stoppingReflection { Text("입력란에 가져오기") }
-                                    else { Label(model.stoppingReflection || model.afterRead == .stop ? "중지 확인 중" : "답변 중지", systemImage: "stop.fill") }
+                                    else { Label(model.stoppingReflection || model.afterRead == .stop(request.id) ? "중지 확인 중" : "답변 중지", systemImage: "stop.fill") }
                                 }
-                                .buttonStyle(.studio(offersResend ? .quiet : .secondary)).padding(.leading, offersResend ? -10 : 0).disabled(!model.canStopReflection || model.afterRead == .stop)
+                                .buttonStyle(.studio(offersResend ? .quiet : .secondary)).padding(.leading, offersResend ? -10 : 0).disabled(!model.canStopReflection || model.afterRead == .stop(request.id))
                                 .accessibilityIdentifier("sharedResponseStop")
                             }
-                            if !model.isReflection && request.status == "pending" { Button(model.afterRead == .cancelRequest ? "취소하는 중" : "대기 중인 요청 취소") { model.press(.cancelRequest) }.buttonStyle(.studio(.secondary)).disabled(model.busy || model.afterRead == .cancelRequest) }
+                            if !model.isReflection && request.status == "pending" { Button(model.afterRead == .cancelRequest(request.id) ? "취소하는 중" : "대기 중인 요청 취소") { model.press(.cancelRequest(request.id)) }.buttonStyle(.studio(.secondary)).disabled(model.busy || model.afterRead == .cancelRequest(request.id)) }
                         if model.isReflection && request.status == "running" && Date().timeIntervalSince1970 * 1000 - request.updated_at > 120000 {
-                                Button(model.afterRead == .recover ? "정리하는 중" : "완료되지 않은 요청 정리") { model.press(.recover) }.buttonStyle(.studio(.secondary)).disabled(model.busy || model.afterRead == .recover)
+                                Button(model.afterRead == .recover(request.id) ? "정리하는 중" : "완료되지 않은 요청 정리") { model.press(.recover(request.id)) }.buttonStyle(.studio(.secondary)).disabled(model.busy || model.afterRead == .recover(request.id))
                             }
                         }.padding(.vertical, 8)
                     }
