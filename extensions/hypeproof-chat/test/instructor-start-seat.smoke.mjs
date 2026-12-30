@@ -117,6 +117,9 @@ function seat({ secrets, profile = personal, verdict = true, run = 'chalk-extens
 }
 
 const activations = () => commands.filter(c => c[0] === ACTIVATE).length;
+// #5479 — the last value the provider gave the palette's instructor seat key (setContext), or undefined.
+const seatKey = () => [...commands].reverse().find(c => c[0] === 'setContext' && c[1] === Seat.INSTRUCTOR_SEAT_CONTEXT_KEY)?.[2];
+const settle = () => new Promise(r => setImmediate(r));
 let passed = 0;
 const failures = [];
 const ok = (id, name) => { passed++; console.log(`✓ ${id} ${name}`); };
@@ -153,6 +156,13 @@ async function start({ decision = 'absent', storedIssuer, bound = false, decide 
   check('S1a', 'a stored issuer start decides the seat once and shows no learner surface', JSON.stringify(events) === '["decide"]', `events=${JSON.stringify(events)}`);
   check('S1b', 'an instructor seat activates the Chalk panel at start with no chat view (one activation)', activations() === 1, `activations=${activations()}`);
   check('S1c', 'the start decision posts nothing to a webview', s.posts.length === 0, `posts=${s.posts.length}`);
+  await settle();
+  check('S1e', 'the start with no chat view sets the palette key for 학생 모드로 돌아가기 (#5479)', seatKey() === true, `key=${seatKey()}`);
+  // The palette command (or Chalk's band, which calls the same command) from this start: the host's refresh is
+  // refreshConfig, as in extension.ts. The key goes false with the seat.
+  const result = await Seat.returnToLearnerSteps({ secrets: s.h.context.secrets, memento: s.h.context.globalState, accountId: () => undefined, refresh: () => s.h.refreshConfig(), notify: () => {} });
+  await settle();
+  check('S1f', 'a return from this start clears the palette key', result.ok === true && seatKey() === false, `result=${JSON.stringify(result)} key=${seatKey()}`);
   const act = commands.find(c => c[0] === ACTIVATE);
   check('S1d', 'the issuer reaches activateInstructor only as its issuerToken field', act?.slice(1).some(a => a && a.issuerToken === ISSUER) === true, 'issuerToken missing');
 }
@@ -163,6 +173,8 @@ async function start({ decision = 'absent', storedIssuer, bound = false, decide 
   commands.length = 0;
   await start({ storedIssuer: ISSUER, decide: () => s.h.decideInstructorSeatWithoutView() });
   check('S2', 'an issuer that whoami does not accept opens no Chalk panel at start', activations() === 0, `activations=${activations()}`);
+  await settle();
+  check('S2b', 'no instructor seat at start: the palette key is false', seatKey() === false, `key=${seatKey()}`);
 }
 
 // S3 — a learner token beside an issuer keeps the learner slot (#1298 A-01): no activation at start.
@@ -228,8 +240,10 @@ async function savedSeatStart({ rehearsal, learner }) {
   commands.length = 0; s.posts.length = 0;
   const events = await start({ storedIssuer: ISSUER, decide: () => s.h.decideInstructorSeatWithoutView() });
   const atStart = activations();
+  await settle();
+  const keyAtStart = seatKey();
   await s.h.postConfig();
-  return { s, events, atStart, screen: screenOf(lastConfig(s)), stored: s.h.context.globalState.get(Seat.SEAT_CHOICE_KEY) };
+  return { s, events, atStart, keyAtStart, screen: screenOf(lastConfig(s)), stored: s.h.context.globalState.get(Seat.SEAT_CHOICE_KEY) };
 }
 {
   // R1 — inside a rehearsal (a held return and the rehearsal learner token): the learner role, not the saved instructor seat.
@@ -237,12 +251,14 @@ async function savedSeatStart({ rehearsal, learner }) {
   check('R1a', 'saved instructor seat + rehearsal: the start activates no Chalk panel', r.atStart === 0 && activations() === 0, `at start=${r.atStart} after config=${activations()}`);
   check('R1b', 'saved instructor seat + rehearsal: the first screen is the learner chat', r.screen === 'learner-chat', `screen=${r.screen}`);
   check('R1c', 'the rehearsal start keeps the saved choice for after the rehearsal', r.stored?.choice === 'instructor', `stored=${JSON.stringify(r.stored)}`);
+  check('R1d', 'saved instructor seat + rehearsal: the palette key is false at start (no return command in a rehearsal)', r.keyAtStart === false, `key=${r.keyAtStart}`);
 }
 {
   // R2 — no rehearsal, same saved seat and credentials: the instructor panel at start (#5409).
   const r = await savedSeatStart({ rehearsal: false, learner: true });
   check('R2a', 'saved instructor seat, no rehearsal: the start activates the Chalk panel once', r.atStart === 1, `at start=${r.atStart}`);
   check('R2b', 'saved instructor seat, no rehearsal: the first screen is the Chalk tab notice', r.screen === 'chalk-notice', `screen=${r.screen}`);
+  check('R2c', 'saved instructor seat, no rehearsal: the palette key is true at start, before any chat view', r.keyAtStart === true, `key=${r.keyAtStart}`);
 }
 {
   // R3 — no rehearsal and no learner token: still the instructor panel at start.

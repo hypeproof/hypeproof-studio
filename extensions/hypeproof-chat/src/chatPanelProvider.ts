@@ -6301,6 +6301,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private decidedSeat: DecidedSeat = "undecided";
   /** postConfig runs overlap (whoami waits up to 5 s); only the latest run, or a later clear, decides the seat. */
   private instructorSeatGen = 0;
+  /** #5479 — the context key of the palette's "HypeProof: 학생 모드로 돌아가기" (instructor seat only). */
+  private publishInstructorSeatContext(on: boolean): void {
+    void (async () => vscode.commands.executeCommand("setContext", INSTRUCTOR_SEAT_CONTEXT_KEY, on))().catch(() => undefined);
+  }
 
   /**
    * Learner-only surfaces and learner record writes stay closed for an instructor seat. With the legacy runtime this
@@ -6463,6 +6467,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.instructorSeatGen = (this.instructorSeatGen ?? 0) + 1;
     this.instructorSeat = false;
     this.decidedSeat = "undecided";
+    this.publishInstructorSeatContext(false);
     // #1298 — re-check instructor status + brief after token change.
     this._instructorMode.reset();
     // REQ-N11 — sign-out or another seat drops the saved link safety.
@@ -13427,6 +13432,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.instructorSeat = instructorSeat;
       this.onCoachSurfaceChanged?.();
     }
+    // #5479 — the palette's return command follows this decision. Here, not in postConfig: a start with a stored issuer
+    // decides the seat with no chat view (decideInstructorSeatWithoutView), and the palette must have it there too.
+    if (seatGen === this.instructorSeatGen) this.publishInstructorSeatContext(instructorSeat);
     this.doctor?.syncSeat?.();
     // #3597 — the release app's instructor CLI gate (re-checked only when its inputs change).
     await refreshReleaseGate(this as unknown as ReleaseGateHost, isInstructor, panelMode);
@@ -13572,8 +13580,6 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // #4048 — the rehearsal band and its palette item follow the same signal: a rehearsal seat only.
     const seatBand = await this.rehearsalSeatBand();
     void (async () => vscode.commands.executeCommand("setContext", "hypeproofChat.rehearsalSeat", seatBand))().catch(() => undefined);
-    // #5479 — the palette's return command follows the seat decision that draws the band's return button.
-    void (async () => vscode.commands.executeCommand("setContext", INSTRUCTOR_SEAT_CONTEXT_KEY, instructorSeat))().catch(() => undefined);
     // #4501 — a subscription rehearsal seat in a window with no rehearsal code: say so once (uploads and the report need the code).
     const codeInWindow = !!(await this.context.secrets.get(TOKEN_KEY).then(v => v, () => undefined));
     if (rehearsalCodeNoticeNeeded({ seatBand, subscription: mustStayLocal(profile?.rehearsal), codeInWindow })) {
