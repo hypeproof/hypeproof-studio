@@ -7,7 +7,7 @@
 // (harness/connect.mjs); Chalk itself refuses any Authorization a request brings.
 
 import assert from "node:assert/strict";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,6 +37,10 @@ const contractManifest = JSON.parse(readFileSync(join(packageRoot, "package.json
 const canonical = join(packageRoot, contractManifest.exports["./instructor-endpoints"].import);
 const localCanonical = fileURLToPath(import.meta.resolve("@hypeproof/service-contracts/instructor-endpoints"));
 assert.deepEqual(readFileSync(localCanonical), readFileSync(canonical), "Chalk and Service use identical canonical predicate implementation bytes");
+// #5446: the byte comparison only means something across two copies. A testkit tarball without its bundled
+// contracts (0.1.18) made the Service resolve Chalk's own copy, and this test compared one file with itself.
+assert.notEqual(realpathSync(canonical), realpathSync(localCanonical),
+  "Service resolves its own bundled @hypeproof/service-contracts, not Chalk's copy (is the testkit tarball missing its bundleDependencies?)");
 const reexport = /^export \{ isIssuerAllowedEndpoint \} from ["']@hypeproof\/service-contracts["'];$/m;
 assert.match(readFileSync(new URL("../src/shared.ts", import.meta.url), "utf8"), reexport, "Chalk explicitly re-exports the canonical predicate");
 assert.match(readFileSync(new URL(serviceAuthUrl), "utf8"), reexport, "Service explicitly re-exports the canonical predicate");
