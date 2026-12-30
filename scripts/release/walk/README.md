@@ -19,7 +19,7 @@ It is started by hand. It is not a gate, and no workflow calls it.
 | Part | Real | Invented |
 |---|---|---|
 | Install | the public install command, the signature check of macOS | a test build is put in place of the installed app |
-| Start screen | the live Service, only looked at | no code, no free start, no sign-in |
+| Start screen | the live Service, only looked at. The app has its normal settings: it looks for updates (an older version may download the newest) and would report an error of its own | no code, no free start, no sign-in |
 | Child's and adult's seat | the packaged app, files on the disk, a restart | the class and the answers of the "AI" |
 | Instructor's panel | the packaged Chalk extension, its pages and buttons | the class and the instructor's rights |
 
@@ -46,6 +46,10 @@ It costs nothing: no model is called.
 | `WALK_RESERVE` | a file that tells others that this Mac is in use. The walk stops if it exists |
 
 The walk removes the machines it made, also after a stop.
+
+It stops at once when its debug port does not lead to its own machine (another program holds the port),
+or when the settings for the invented class are not in place: without them the app would talk to the
+real Service. A part that breaks off counts as `NOT OK`.
 
 ## What it does not show
 

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,4 +62,44 @@ test('walk.sh refuses a wrong call before it makes a machine, and leaves a forei
     const taken = run(['2026.1228.0'], { WALK_TART_HOME: here, WALK_KEY: 'none', WALK_TART: 'false', WALK_OUT: join(here, 'out'), WALK_RESERVE: reserve });
     assert.equal(taken.status, 1); assert.match(taken.stdout, /reserved: somebody else/); assert.equal(readFileSync(reserve, 'utf8'), 'somebody else\n');
   } finally { rmSync(here, { recursive: true, force: true }); }
+});
+
+// walk.sh itself, with invented tart, ssh, lsof and seats: which program it touches, and what it counts.
+function rehearse(fault = '') {
+  const here = mkdtempSync(join(tmpdir(), 'release-walk-')), bin = join(here, 'bin'); mkdirSync(bin); mkdirSync(join(here, 'vms'));
+  const tool = (name, body) => writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  tool('sleep', '[ "$1" = 600 ] && exec /bin/sleep 600; exec /bin/sleep 0.02');
+  tool('df', 'printf "x\\nx x x 99\\n"');
+  tool('tart', `echo "$*" >> ${here}/tart.txt; case $1 in clone) [ "$FAULT" = clone ] && exit 1; mkdir ${here}/vms/$3;; ip) echo 10.0.0.1;; delete) rm -r ${here}/vms/$2;; esac; exit 0`);
+  tool('lsof', `[[ "$*" == *:19333* ]] && { [ "$FAULT" = port ] || [ -e ${here}/lost ]; } && exit 1; [ "$FAULT" = service ] && exit 1; echo "$4"`);
+  tool('ssh', `[[ "$*" == *" -N "* ]] && exec sleep 600; c="\${@: -1}"; case $c in *"cat > "*settings.json*) [ "$FAULT" = settings ] || cat > ${here}/settings;; "cat "*settings.json*) cat ${here}/settings;; *"defaults read"*) echo 2026.1228.0;; "ps -axo"*) exit 1;; esac; exit 0`);
+  tool('curl', 'exit 0');
+  tool('node', `[[ $1 == *stand-in.mjs ]] && exec sleep 600; echo "$2" >> ${here}/seats.txt; [ "$FAULT" = crash ] && [ "$2" = child ] && kill -9 $$; [ "$FAULT" = lost ] && [ "$2" = adult ] && touch ${here}/lost; echo "ok     $2"`);
+  try {
+    const run = spawnSync('bash', [join(folder, 'walk.sh'), '2026.1228.0'], { encoding: 'utf8', cwd: here, timeout: 60000, env: { PATH: `${bin}:${process.env.PATH}`, HOME: here, FAULT: fault, WALK_TART_HOME: here, WALK_KEY: 'none', WALK_OUT: join(here, 'out') } });
+    const lines = (name) => existsSync(join(here, name)) ? readFileSync(join(here, name), 'utf8').trim().split('\n') : [];
+    return { status: run.status, text: run.stdout, seats: lines('seats.txt'), tart: lines('tart.txt') };
+  } finally { rmSync(here, { recursive: true, force: true }); }
+}
+
+test('walk.sh goes through every seat and removes each machine it made', () => {
+  const walk = rehearse(); assert.equal(walk.status, 0, walk.text);
+  assert.deepEqual(walk.seats, ['start', 'child', 'child-end', 'adult', 'quit', 'adult-again', 'leader', 'quit', 'leader-again']);
+  const names = (verb) => walk.tart.filter((l) => l.startsWith(verb)).map((l) => l.split(' ').at(-1)).sort();
+  assert.deepEqual(names('delete'), names('clone')); assert.equal(names('clone').length, 5);
+});
+
+test('walk.sh presses nothing and closes nothing when the way does not lead to its own machine', () => {
+  const taken = rehearse('port'); assert.equal(taken.status, 1); assert.deepEqual(taken.seats, []); assert.match(taken.text, /NOT OK port 19333/);
+  const lost = rehearse('lost'); assert.equal(lost.status, 1); assert.deepEqual(lost.seats.slice(-1), ['adult'], 'no quit is sent to whoever holds the port now');
+  const service = rehearse('service'); assert.equal(service.status, 1); assert.deepEqual(service.tart, [], 'a foreign program on the port of the invented class: no machine is made');
+});
+
+test('walk.sh opens the app for the invented class only with its settings in place', () => {
+  const walk = rehearse('settings'); assert.equal(walk.status, 1); assert.deepEqual(walk.seats, ['start']); assert.match(walk.text, /NOT OK the settings/);
+});
+
+test('walk.sh counts a part that broke off, and leaves a machine alone that it did not make', () => {
+  const crash = rehearse('crash'); assert.equal(crash.status, 1); assert.match(crash.text, /NOT OK the part "child" broke off/); assert.ok(crash.seats.includes('leader-again'));
+  const clone = rehearse('clone'); assert.equal(clone.status, 1); assert.ok(!clone.tart.some((l) => /^(stop|delete)/.test(l)), clone.tart.join());
 });
