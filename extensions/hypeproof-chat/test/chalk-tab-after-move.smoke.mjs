@@ -6,7 +6,7 @@
 // with a serializer. Chalk's panel guard (`if (!this.view)`) lives in one host: a new host starts without a view.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CHALK_VIEW_TYPE_PREFIX, isChalkWebviewTab, moveInProcess, seatReopenMode, DEV_INMEMORY_SECRETS_ENV } from "../src/devSeatReopen.ts";
+import { CHALK_VIEW_TYPE_PREFIX, STUDIO_START_VIEW_TYPE, isChalkWebviewTab, isLeftBehindWebviewTab, moveInProcess, seatReopenMode, DEV_INMEMORY_SECRETS_ENV } from "../src/devSeatReopen.ts";
 import { DEV_APP_NAME } from "../src/devIssuerSeed.ts";
 import { configureDistribution } from "../src/distribution.ts";
 
@@ -83,10 +83,10 @@ await t("T3 same-process: the open Chalk tab closes before the folders change; a
     "close then update on entry; on the return no Chalk tab is open, so nothing is closed");
 });
 
-await t("T4 same-process: other webview tabs stay (Studio's own and other extensions')", async () => {
+await t("T4 same-process: other webview tabs stay (Studio's other panels and other extensions')", async () => {
   const others = [
-    { viewType: "mainThreadWebview-hypeproof.start" },
     { viewType: "mainThreadWebview-hypeproof.automation" },
+    { viewType: "mainThreadWebview-hypeproof.startPage" },
     { viewType: "mainThreadWebview-other.extension.view" },
     { viewType: "mainThreadWebview-hypeproof.chalkish" },
   ];
@@ -101,7 +101,7 @@ await t("T5 release path and the Dev app with secrets on disk: the window move, 
   for (const [label, app, env] of [["release app", "HypeProof Studio", MARK], ["Dev app, secrets on disk", DEV_APP_NAME, {}]]) {
     const mode = seatReopenMode(app, LOCAL, env);
     assert.equal(mode, "window", label);
-    const w = makeWindow({ mode, otherTabs: [{ viewType: "mainThreadWebview-hypeproof.start" }] });
+    const w = makeWindow({ mode, otherTabs: [{ viewType: "mainThreadWebview-hypeproof.automation" }] });
     await enterAndReturn(w);
     assert.equal(w.log.some(e => e[0] === "close"), false, `${label}: the seat closes no tab`);
     assert.deepEqual(w.log.map(e => e[0]), ["openFolder", "openFolder"], `${label}: two window moves`);
@@ -113,6 +113,29 @@ await t("T6 the Chalk tab test: the main thread prefix or none; nothing else mat
   assert.equal(CHALK_VIEW_TYPE_PREFIX, "hypeproof.chalk.");
   for (const v of [CHALK, "hypeproof.chalk.instructor", "mainThreadWebview-hypeproof.chalk.courseList", "mainThreadWebview-hypeproof.chalk.designForm"]) assert.equal(isChalkWebviewTab(v), true, v);
   for (const v of ["mainThreadWebview-hypeproof.chalkish", "hypeproof.chalk", "mainThreadWebview-x.hypeproof.chalk.y", "mainThreadWebview-hypeproof.start", "", "hypeproof.Chalk.instructor"]) assert.equal(isChalkWebviewTab(v), false, v);
+});
+
+await t("T6b chalk#324: Studio's start / AI와 작업 panel is closed too, by its exact viewType", () => {
+  assert.equal(STUDIO_START_VIEW_TYPE, "hypeproof.start");
+  for (const v of ["mainThreadWebview-hypeproof.start", "hypeproof.start", CHALK]) assert.equal(isLeftBehindWebviewTab(v), true, v);
+  for (const v of ["mainThreadWebview-hypeproof.startPage", "mainThreadWebview-hypeproof.automation", "mainThreadWebview-x.hypeproof.start", "mainThreadWebview-other.extension.view"]) assert.equal(isLeftBehindWebviewTab(v), false, v);
+});
+
+await t("T6c chalk#324: two rehearsal round trips leave one Chalk tab of each kind and at most one AI와 작업 tab", async () => {
+  const w = makeWindow({ mode: "same-process" });
+  const LIST = "mainThreadWebview-hypeproof.chalk.courseList", START = "mainThreadWebview-hypeproof.start";
+  const count = (v) => w.tabs.filter(x => x.viewType === v).length;
+  // The instructor seat: Chalk's panel and its course list. The learner seat: Studio's start page becomes AI와 작업.
+  const instructorOpens = () => { w.chalkActivates(); if (!w.tabs.some(x => x.viewType === LIST && x.host === w.host)) w.tabs.push({ id: w.next++, viewType: LIST, host: w.host }); };
+  const learnerOpens = () => { w.tabs.push({ id: w.next++, viewType: START, host: w.host }); };
+  instructorOpens();
+  for (let trip = 1; trip <= 2; trip++) {
+    await w.move(REHEARSAL); learnerOpens();
+    await w.move(HOME); instructorOpens();
+    assert.equal(w.chalkTabs(), 1, `trip ${trip}: one HypeProof Chalk tab`);
+    assert.equal(count(LIST), 1, `trip ${trip}: one 강의 목록 tab`);
+    assert.ok(count(START) <= 1, `trip ${trip}: at most one AI와 작업 tab (${count(START)})`);
+  }
 });
 
 await t("T7 same-process with no Chalk tab: no close call, the folders still change", async () => {
