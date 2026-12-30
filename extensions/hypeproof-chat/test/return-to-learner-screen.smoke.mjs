@@ -223,6 +223,34 @@ async function typedIssuerWindow(extra = {}) {
   check('W1', 'the [강사 토큰 입력] command stores the instructor choice through pickInstructorAfterTypedToken', cmd.includes('pickInstructorAfterTypedToken({') && cmd.indexOf('storeIssuerUnlessHeld') < cmd.indexOf('pickInstructorAfterTypedToken({'), 'wiring missing');
 }
 
+// P1–P3 — #5479: "HypeProof: 학생 모드로 돌아가기" in the command palette (keyboard, and background automation that
+// cannot press the band's [⋯] menu). It is the same command the menu runs, shown where the band shows its return.
+{
+  const seatKey = () => [...commands].reverse().find(c => c[0] === 'setContext' && c[1] === Seat.INSTRUCTOR_SEAT_CONTEXT_KEY)?.[2];
+  const s = await typedIssuerWindow();
+  await new Promise(r => setImmediate(r));
+  check('P1a', 'the instructor seat sets the palette context key to true', seatKey() === true, `key=${seatKey()}`);
+  const result = await Seat.returnToLearnerSteps(returnDeps(s, [], { n: 0 }));
+  await new Promise(r => setImmediate(r));
+  check('P1b', 'after the return the key is false (the palette hides the command, the band is gone)', result.ok === true && seatKey() === false && lastConfig(s)?.instructorReturn === undefined, `key=${seatKey()} return=${lastConfig(s)?.instructorReturn}`);
+  // The band's [⋯] item posts returnToLearnerSeat; the provider runs the host's return, the same one the command runs.
+  let ran = 0;
+  s.h.returnToLearnerSource = async () => { ran++; return { ok: true }; };
+  // As postToHost sends it: the open task's id (the task gate).
+  await s.h.handleMessage({ type: 'returnToLearnerSeat', taskId: s.h.currentTaskStore().getView().activeTaskId });
+  check('P1c', 'the menu message runs the provider\'s return source once', ran === 1, `ran=${ran}`);
+}
+{
+  const pkg = JSON.parse(fs.readFileSync(path.join(ext, 'package.json'), 'utf8'));
+  const cmd = pkg.contributes.commands.find(c => c.command === 'hypeproof-chat.returnToLearnerSeat');
+  const pal = pkg.contributes.menus.commandPalette.filter(c => c.command === 'hypeproof-chat.returnToLearnerSeat');
+  check('P2', 'the palette lists "HypeProof: 학생 모드로 돌아가기" on the instructor seat only', cmd?.title === 'HypeProof: 학생 모드로 돌아가기' && pal.length === 1 && pal[0].when === Seat.INSTRUCTOR_SEAT_CONTEXT_KEY, `title=${cmd?.title} palette=${JSON.stringify(pal)}`);
+  const source = fs.readFileSync(path.join(ext, 'src/extension.ts'), 'utf8');
+  check('P3', 'the command and the menu share one function: registerCommand runs returnToLearnerSeat, and the provider\'s source is that function',
+    /registerCommand\("hypeproof-chat\.returnToLearnerSeat", \(\) => returnToLearnerSeat\(\)\)/.test(source) && /provider\.returnToLearnerSource = returnToLearnerSeat;/.test(source)
+    && /case "returnToLearnerSeat": await this\.returnToLearnerSource\?\.\(\); return;/.test(fs.readFileSync(path.join(ext, 'src/chatPanelProvider.ts'), 'utf8')), 'wiring missing');
+}
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) { console.log(failures.join('\n')); process.exit(1); }
 fs.rmSync(tmp, { recursive: true, force: true });

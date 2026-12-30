@@ -163,7 +163,7 @@ import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers";
 import { REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY } from "./rehearsalSeat";
 // #4934 — the picked seat and the open verdict (pure; no secret).
 import { type SeatAccountStatus } from "./instructorAccountIssuer";
-import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, decidedSeat, type DecidedSeat, type InstructorOpenVerdict } from "./instructorSeatChoice";
+import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, INSTRUCTOR_SEAT_CONTEXT_KEY, decidedSeat, type DecidedSeat, type InstructorOpenVerdict } from "./instructorSeatChoice";
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
 import { proxyChat, fetchProfileResult, ProxyAuthError, ProxyTransportError } from "./proxyClient";
@@ -13572,6 +13572,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // #4048 — the rehearsal band and its palette item follow the same signal: a rehearsal seat only.
     const seatBand = await this.rehearsalSeatBand();
     void (async () => vscode.commands.executeCommand("setContext", "hypeproofChat.rehearsalSeat", seatBand))().catch(() => undefined);
+    // #5479 — the palette's return command follows the seat decision that draws the band's return button.
+    void (async () => vscode.commands.executeCommand("setContext", INSTRUCTOR_SEAT_CONTEXT_KEY, instructorSeat))().catch(() => undefined);
     // #4501 — a subscription rehearsal seat in a window with no rehearsal code: say so once (uploads and the report need the code).
     const codeInWindow = !!(await this.context.secrets.get(TOKEN_KEY).then(v => v, () => undefined));
     if (rehearsalCodeNoticeNeeded({ seatBand, subscription: mustStayLocal(profile?.rehearsal), codeInWindow })) {

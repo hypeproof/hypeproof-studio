@@ -10,6 +10,8 @@ export { seatAccountStatus, type SeatAccountStatus };
 import { returnHeld, type SeatSecrets } from "./rehearsalSeat.ts";
 
 export const SEAT_CHOICE_KEY = "hypeproofChat.instructorSeatChoice.v1";
+// #5479 — true on the instructor seat: the palette shows "HypeProof: 학생 모드로 돌아가기" only there (as the band does).
+export const INSTRUCTOR_SEAT_CONTEXT_KEY = "hypeproofChat.instructorSeat";
 /** The account id the last seen account state had (null when signed out). Read to detect a change. */
 export const SEAT_ACCOUNT_KEY = "hypeproofChat.instructorSeatAccount.v1";
 export type SeatChoice = "instructor" | "learner";
