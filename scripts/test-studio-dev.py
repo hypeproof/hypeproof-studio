@@ -465,6 +465,13 @@ class DevLauncherTests(unittest.TestCase):
         self.assertEqual(result['update.mode'],'none')
         self.assertNotIn('window.title',source)
 
+    def test_dev_copy_never_stages_an_app_update(self):
+        # #5430: an inherited `true` must not survive; the Dev copy never downloads a release into the temp folder.
+        for source in ({}, {'hypeproofChat.autoUpdate': True}):
+            for service in ('local', 'live'):
+                self.assertIs(dev.settings_for(source, service, 'test')['hypeproofChat.autoUpdate'], False)
+        self.assertIs(dev.settings_for({}, 'local', 'account', True)['hypeproofChat.autoUpdate'], False)
+
     def test_account_preview_is_local_and_explicit(self):
         preview = dev.settings_for({}, 'local', 'account', True)
         self.assertTrue(preview['hypeproofChat.accountsPreview'])
@@ -549,6 +556,15 @@ class DevLauncherTests(unittest.TestCase):
             self.assertNotIn('--use-inmemory-secretstorage', plain)
             self.assertEqual(kit.count('--use-inmemory-secretstorage'), 1)
             self.assertEqual([a for a in kit if a != '--use-inmemory-secretstorage'], plain)
+            # #5425: the extension reads this mark to move a rehearsal seat without a reload. A plain run
+            # never carries it, even when the caller's shell has it set.
+            plain_env, kit_env = (c.kwargs['env'] for c in popen.call_args_list)
+            self.assertEqual(kit_env.get('HPS_DEV_INMEMORY_SECRETS'), '1')
+            self.assertNotIn('HPS_DEV_INMEMORY_SECRETS', plain_env)
+            with patch.dict(os.environ, {'HPS_DEV_INMEMORY_SECRETS': '1'}),patch.object(dev.os,'name','posix'),patch.object(dev,'_clear_stale_ipc_socket'),patch.object(dev.subprocess,'Popen') as popen2,patch.object(dev.time,'sleep'),patch('builtins.print'):
+                popen2.return_value.poll.return_value=None
+                dev.launch(app,state)
+            self.assertNotIn('HPS_DEV_INMEMORY_SECRETS', popen2.call_args.kwargs['env'])
             argv = ['studio-dev.py', 'run', '--provider', 'service', '--inmemory-secrets', '--state-dir', str(state/'state')]
             with patch.object(dev.platform,'system',return_value='Darwin'),patch.object(dev.platform,'machine',return_value='arm64'),patch.object(dev,'prepare'),patch.object(dev,'launch') as launch,patch.object(dev.sys,'argv',argv):
                 dev.main()

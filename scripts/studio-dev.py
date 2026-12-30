@@ -322,8 +322,10 @@ def register_account_protocol(app, state):
 
 def settings_for(existing, service, branch, account_preview=False, no_workspace_trust=False):
     result = dict(existing)
+    # hypeproofChat.autoUpdate (#5430): the copy reports an old bundle version, so every release looks newer and each
+    # launch would download and stage a full update into the temp folder; review cleanup then drops the staged record.
     result.update({'update.mode': 'none', 'extensions.autoUpdate': False,
-                   'extensions.autoCheckUpdates': False,
+                   'extensions.autoCheckUpdates': False, 'hypeproofChat.autoUpdate': False,
                    'window.title': '[DEV · ' + service + ' · ' + branch + '] ${activeEditorShort} — ${rootName}',
                    'hypeproofChat.proxyUrl': 'http://127.0.0.1:8787/v1' if service == 'local' else 'https://api.hypeproof-ai.xyz/v1'})
     if account_preview:
@@ -743,7 +745,11 @@ def launch(app, state, local_runtime=None, cdp_port=None, inmemory_secrets=False
     if cdp_port is not None:
         # Chromium binds --remote-debugging-port to 127.0.0.1 by default; no address flag needed.
         cmd += [f'--remote-debugging-port={cdp_port}']
+    # #5425: the extension moves a rehearsal seat without a window reload only when this launch keeps
+    # secrets in memory. Never inherit the mark from the caller's shell.
+    env.pop('HPS_DEV_INMEMORY_SECRETS', None)
     if inmemory_secrets:
+        env['HPS_DEV_INMEMORY_SECRETS'] = '1'
         # The copy is ad-hoc signed, so the OS keychain would ask for the login password before it
         # hands over the copy's own "HypeProof Studio Dev Safe Storage" item (configure_copy).
         # Secrets then live only for this process; the

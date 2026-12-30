@@ -62,6 +62,7 @@ import {
   type SeatHost,
 } from "./rehearsalSeat";
 import { getRehearsalSeatHost, setRehearsalSeatHost } from "./rehearsalSeatHost";
+import { ENTER_DEV_INMEMORY_BLOCKED, reopenInProcess, seatReopenMode, type WorkspaceFolderEdit } from "./devSeatReopen";
 import { looksLikeIssuerTokenUnverified, testStateCandidates } from "./chatPanelHelpers";
 import { devIssuerSeedAllowed } from "./devIssuerSeed";
 import {
@@ -73,6 +74,7 @@ import {
   installStagedUpdate,
   autoUpdateEnabled,
   announceAutoUpdate,
+  sweepOrphanUpdateDownloads,
   startInsteadOfUpdate,
   scheduleIdleApply,
   windowPresence,
@@ -151,6 +153,16 @@ export async function leaveRehearsalAfterReport(): Promise<void> {
   if (seatHost) await leaveAfterReport(seatHost, askLeave).catch(() => undefined);
 }
 
+/** #5425 — read at each move: the Service address is a setting and can change while the window runs. */
+const currentSeatReopenMode = () => seatReopenMode(vscode.env.appName,
+  vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1"));
+const vscodeWorkspaceFolderEdit: WorkspaceFolderEdit = {
+  folders: () => (vscode.workspace.workspaceFolders ?? []).map(f => f.uri.fsPath),
+  update: (start, deleteCount, add) => add
+    ? vscode.workspace.updateWorkspaceFolders(start, deleteCount, { uri: vscode.Uri.file(add) })
+    : vscode.workspace.updateWorkspaceFolders(start, deleteCount),
+};
+
 /** The rehearsal folder is named by the rehearsal id, under global storage. The learner never picks it. */
 function rehearsalSeatHostFor(context: vscode.ExtensionContext, connections: ActivityConnections): SeatHost {
   const canonicalFolder = (p: string) => { try { return canonicalRoot(p); } catch { return p; } };
@@ -168,9 +180,12 @@ function rehearsalSeatHostFor(context: vscode.ExtensionContext, connections: Act
     },
     makeFolder: () => undefined,
     openFolder: async (folder) => {
+      // #5425 — the Dev app with in-memory secrets changes the folders instead: a reload would empty its store.
+      if (currentSeatReopenMode() === "same-process") return reopenInProcess(vscodeWorkspaceFolderEdit, folder);
       if (folder) await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(folder), { forceReuseWindow: true });
       else await vscode.commands.executeCommand("workbench.action.closeFolder");
     },
+    enterRefusal: () => currentSeatReopenMode() === "blocked" ? ENTER_DEV_INMEMORY_BLOCKED : undefined,
     bindStudentToken: async (token) => {
       // Through the activity wrap: this stores the token as the rehearsal folder's activity.
       await context.secrets.store(TOKEN_KEY, token);
@@ -1186,6 +1201,8 @@ export async function activate(context: vscode.ExtensionContext) {
   // REQ-STUDIO-MAS-DISTRIBUTION — the App Store updates a Mac App Store build: no announce, staging, idle restart or checks.
   if (!masDistribution()) {
     void announceAutoUpdate(context, currentBundleVersion()).catch(() => {});
+    // #5430: remove update downloads (about 0.6 GB each) that nothing will install.
+    try { sweepOrphanUpdateDownloads(context); } catch { /* best effort */ }
     context.subscriptions.push(
       scheduleIdleApply({
         context,

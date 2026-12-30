@@ -142,6 +142,7 @@ import { runImageEdit, selectedImageEditContext } from "./imageEditCommands";
 import * as fs from "fs";
 import { TaskActivityTurns, type TaskActivityEvent } from "./taskActivityHost";
 import {createHash} from 'node:crypto';
+import { HelpLightSeat } from "./helpLight";
 import { TaskWorkspaceStore, TaskWorkspaceStoreError } from './taskWorkspaceStore';
 import { TEMPORARY_TASK_NO_IMAGES, TEMPORARY_TASK_NO_WRITE, TEMPORARY_TASK_UNAVAILABLE, temporaryTaskProfile } from './temporaryTask';
 import { CLEAR_CHAT_QUESTION, clearChatDetail } from "./clearChatWords";
@@ -5800,6 +5801,27 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   // #117 — the silent renewal for an issuer the app stored from the account. True when a new issuer was stored;
   // the fallback (onIssuerAutoRejected) runs only when it is false.
   issuerRenewal?: () => Promise<boolean>;
+  /** The help light of a children's class (helpLight.ts). The Service decides who may use it; an adult seat never asks. */
+  private readonly helpLight = new HelpLightSeat({
+    call: (method, body) => this.callHelpLight(method, body),
+    post: (view) => void this.post({ type: "helpLight", view }),
+    newId: () => crypto.randomUUID(),
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  });
+  private async callHelpLight(method: "GET" | "POST", body?: { on: boolean; id?: string }): Promise<{ status: number; body: unknown }> {
+    const token = await this.context.secrets.get(TOKEN_KEY);
+    if (!token) return { status: 0, body: null };
+    const base = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1").replace(/\/$/, "");
+    const res = await fetch(`${base}/trace/help`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  }
   postHelp(help: import("./classroomHelp").HelpView): void {
     // #1298 — instructor has no student help-request surface; suppress even if ClassroomHelpHost pushes.
     if (this._instructorMode.isInstructor) return;
@@ -6566,6 +6588,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.lastProfileFailure = null;
       // No seat yet (open entry before a grant): funnel events wait in memory.
       this.funnel.setTarget(undefined);
+      this.helpLight?.setSeat(null);
       return null;
     }
 
@@ -6612,6 +6635,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // studio-funnel-events — a trial grant never posts to the session-only /v1/trace/event,
         // whatever the funnel probe says; everything else keeps its liveness exactly as before.
         if(p?.access_identity?.kind!=='account' && usesTraceRoute(decodeTokenPayloadUnverified(token)))this.startLiveness();else this.stopLiveness();
+        // A failed profile read keeps the seat: a light that is on must not vanish with a short loss of the network.
+        if (p) this.helpLight?.setSeat(p.minor_cohort === true && !this._instructorMode.isInstructor && usesTraceRoute(decodeTokenPayloadUnverified(token))
+          ? createHash('sha256').update(token).digest('hex') : null);
         void this.refreshFunnelTarget(p, token, proxyUrl);
         await this.migrateLegacyStateForActiveCohort();
         // Apply tone-appropriate labels to the preview panel (#159).
@@ -6753,7 +6779,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         this.heartbeat = null;
       },
     });
-    this.context.subscriptions.push({ dispose: () => this.stopLiveness() });
+    this.context.subscriptions.push({ dispose: () => { this.stopLiveness(); this.helpLight?.dispose(); } });
   }
 
   /** studio-funnel-events — one App funnel event; validated, whitelisted and fire-and-forget. */
@@ -9957,6 +9983,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "inboxLink": await this.handleInboxLink(msg); return;
       case "inboxAnswer": await this.inboxSource?.inboxAnswer?.(msg.objectId, msg.revision, msg.generation, msg.answer); return;
       case "helpRequest": await this.helpSource?.refresh(); return;
+      case "helpLightRequest": this.helpLight?.draw(); return;
+      case "helpLightPress": await this.helpLight?.press(); return;
+      case "helpLightClear": await this.helpLight?.clear(); return;
       case "artifactApprove": await this.approveArtifactInteractively(); return;
       case "helpDraft": await this.helpSource?.draft(msg.key, msg.draft); return;
       case "helpPreview": await this.helpSource?.preview(msg.key, msg.draft); return;

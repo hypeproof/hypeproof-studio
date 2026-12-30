@@ -115,6 +115,8 @@ import { MaterialsChips, MaterialsPanel, MaterialsScope, MaterialsTags } from '.
 import { NextStepChips, nextStepsCapped } from './NextStepChips';
 import { nextSteps, nextStepsBody } from './nextStepsParser';
 import { ActivityHomeContext } from './activityHome';
+import { HelpLight } from "./HelpLight";
+import type { HelpLightView } from "../../src/helpLight";
 import { HelpRequest } from './HelpRequest';
 import { acceptHelp } from '../../src/classroomHelp';
 import { addImportRef, canUndoImport, dropImportRef, importIntoDraft, type ImportRef, type LastImport } from './draftImport';
@@ -1053,6 +1055,16 @@ export function ChatPanel(props: Props) {
     const stop = () => { off(); document.removeEventListener("visibilitychange", ask); };
     return stop;
   }, []);
+  // The help light of a children's class: the host holds the state, this only draws it.
+  const [helpLight, setHelpLight] = useState<HelpLightView | null>(null);
+  // A lit help light takes a row from the conversation. Whoever stood at its end stays there; whoever read further up does too.
+  const helpLightAtEnd = useRef(false);
+  const atConversationEnd = () => { const node = scrollRef.current; return !!node && node.scrollHeight - node.scrollTop - node.clientHeight <= 48; };
+  useEffect(() => {
+    const off = onHostMessage((msg) => { if (msg.type === "helpLight") { helpLightAtEnd.current = atConversationEnd(); setHelpLight(msg.view); } });
+    postToHost({ type: "helpLightRequest" });
+    return off;
+  }, []);
   /**
    * #642/#649 (2026-08-20 review) — the **unguarded window** between pressing a friend
    * and the host sending streamStart. In between, the host fetches the world HTML +
@@ -1311,9 +1323,15 @@ export function ChatPanel(props: Props) {
     panelEnd.current = end >= title ? end : 0;
     panel.scrollTop = panelEnd.current;
   };
+  useLayoutEffect(() => {
+    if (!helpLightAtEnd.current || !scrollRef.current) return;
+    helpLightAtEnd.current = false;
+    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    uncoverConversation(false);
+  }, [helpLight]);
   // Outside the personal workspace: a reader who scrolled up stays there until the next own message or "최신 메시지".
-  // Up is a step back by the reader's own hand (wheel, touch, scroll bar, key), also while an answer grows, or any step back in a
-  // conversation of the same height; when only its height changes the browser moves the place itself.
+  // Up is a step back right after the reader's own hand (wheel, touch, pointer, key), also while an answer grows. A step without
+  // such input, at the same height or not, is the browser moving the place itself (#5354).
   const reader = useRef({ top: 0, height: 0, up: false });
   const readerHand = useRef(-Infinity);
   const onReaderHand = () => { readerHand.current = performance.now(); };
@@ -1325,7 +1343,7 @@ export function ChatPanel(props: Props) {
     const node = scrollRef.current;
     if (personalWorkspace || !node) return;
     const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight <= 48;
-    readerAt(!atEnd && (reader.current.up || ((node.scrollHeight === reader.current.height || performance.now() - readerHand.current < 1000) && node.scrollTop < reader.current.top - 1)));
+    readerAt(!atEnd && (reader.current.up || (performance.now() - readerHand.current < 1000 && node.scrollTop < reader.current.top - 1)));
   };
   const toNewest = () => {
     readerAt(false);
@@ -2400,6 +2418,7 @@ export function ChatPanel(props: Props) {
       {updateBanner}
 
       {classChat && instructorInbox}
+      <PanelBoundary panel="help-light"><HelpLight view={helpLight} post={postToHost} folded={classSeat === "folded"} /></PanelBoundary>
       <ConversationSupport compact={automationCompact || classSeat === "folded"} work={classSeat === "work"} stepId={currentStepId} rehearsal={config?.rehearsalSeat === true}>
         {tipFolded && lessonTipRow}
       {/* AE-01 (#554) — "내 목표": the learner's own goal and completion criteria, in the rail right under region A.

@@ -1251,3 +1251,24 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
 #root:has(> .hps-problem-offer) > .hps-shell > .hps-input-area { position: sticky; bottom: 0; z-index: 2; background: var(--vscode-editor-background, var(--ds-c-studio-styles-surface-123)); }
 /* A control that gets the keyboard focus comes to rest between the two edges that stick, not under them (stickyEdges.ts). */
 .hps-shell { scroll-padding-block: var(--hps-edge-top, 0) var(--hps-edge-bottom, 0); }
+
+/* The help light of a children's class (HelpLight.tsx). Dark, on a seat with the folded guidance, the button stands at the
+ * right end of that closed row and takes no height of its own; the row's name stays where it was. Opened, the guidance
+ * scrolls under its own name, so nothing slides under the button. Lit, it is a row of its own until somebody has come. */
+.hps-help-light { display: flex; flex-wrap: wrap; flex-shrink: 0; align-items: center; justify-content: flex-end; gap: var(--hp-space-2) var(--hp-space-3); padding: 0 var(--hp-space-3); word-break: keep-all; }
+.hps-help-light > p { flex: 1 1 60%; min-width: 0; margin: 0; font-size: var(--hp-font-body); overflow-wrap: anywhere; }
+.hps-help-light > p:empty { position: absolute; }
+.hps-help-light > button { min-height: var(--hp-control-min); }
+.hps-help-light:not([data-help-light="off"]) { padding-block: var(--hp-space-2); border-block-end: var(--ds-c-studio-styles-size-3) solid var(--hp-border-divider-default); box-shadow: inset var(--hp-space-1) 0 0 var(--hp-ring-focus-default); }
+/* Not sent must not look like sent: the theme's warning colour, and a sign before the sentence. */
+.hps-help-light[data-help-light="failed"] { box-shadow: inset var(--hp-space-1) 0 0 var(--hp-border-warn-default); }
+.hps-help-light-warning { display: inline-flex; vertical-align: text-bottom; margin-inline-end: var(--hp-space-2); color: var(--hp-text-warn-default); }
+/* The unlit button is pressed on its whole height; its outline is drawn 4px further in, so it does not touch the row's lines. */
+.hps-help-light[data-help-light="off"] > button { padding-block: 0; font-weight: var(--hp-weight-strong); border-block: var(--hp-space-1) solid transparent; border-inline: 0; border-radius: var(--hp-radius-4) / calc(var(--hp-radius-4) + var(--hp-space-1)); background-clip: padding-box; box-shadow: inset 0 0 0 var(--ds-c-studio-styles-size-3) var(--hp-border-control-default); }
+/* Lit, the row takes its height from the conversation's minimum: otherwise a small window grows past its edge and the composer covers the last answer. */
+.hps-shell[data-class-chat]:not([data-class-chat="work"]) > .hps-help-light:not([data-help-light="off"]) ~ .hps-messages { --hps-lit: calc(var(--ds-c-studio-chatdetails-size-27) - var(--hp-control-min) - 3 * var(--hp-space-2)); flex-basis: var(--hps-lit); min-height: var(--hps-lit); }
+/* Not sent has two buttons: in a narrow window they stand on a line of their own. */
+.hps-shell[data-class-chat]:not([data-class-chat="work"]) > .hps-help-light[data-help-light="failed"] ~ .hps-messages { --hps-lit: calc(var(--ds-c-studio-chatdetails-size-27) - 2 * var(--hp-control-min) - 5 * var(--hp-space-2)); }
+.hps-help-light[data-folded] { position: relative; z-index: 1; align-self: flex-end; margin-block-end: calc(-1 * var(--hp-control-min)); }
+.hps-help-light[data-folded] + .hps-conversation-support { scroll-padding-block-start: var(--hp-control-min); }
+.hps-help-light[data-folded] + .hps-conversation-support > summary { position: sticky; inset-block-start: 0; background: var(--vscode-sideBar-background, var(--ds-c-studio-styles-surface-7)); }

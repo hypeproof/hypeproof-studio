@@ -18,6 +18,7 @@ struct MemberApprovalView: View {
         NavigationStack {
             ScrollViewReader { proxy in
             List {
+                Group {
                 if let message = model.state.message ?? status, !message.isEmpty {
                     Text(message).accessibilityIdentifier("approvalInboxStatus")
                 }
@@ -48,10 +49,10 @@ struct MemberApprovalView: View {
                                 TimelineView(.periodic(from: .now, by: 1)) { clock in
                                     let allowed = model.state.status == "ready" && !model.state.busy && !model.state.pending.contains(where: { $0.cardID == card.id }) && card.canDecide(now: clock.date.timeIntervalSince1970)
                                     VStack(alignment: .leading, spacing: 8) {
-                                        HStack {
-                                            Button { model.decide(card, .approve) } label: { Text("승인") }.accessibilityIdentifier("approvalApprove-" + card.id)
-                                            Button { model.decide(card, .reject) } label: { Text("보류") }.accessibilityIdentifier("approvalHold-" + card.id)
-                                            Button { model.decide(card, .question) } label: { Text("설명 요청") }.accessibilityIdentifier("approvalQuestion-" + card.id)
+                                        // Side by side while the words stay whole, else below one another.
+                                        ViewThatFits(in: .horizontal) {
+                                            HStack { decisions(card) }
+                                            VStack(alignment: .leading, spacing: 8) { decisions(card) }.fixedSize(horizontal: false, vertical: true)
                                         }.buttonStyle(.studio(.secondary)).disabled(!allowed)
                                         if !allowed && card.decision == nil && card.review == nil && card.state != "resolved" { Text("지금은 답할 수 없어요. 새로고침해 주세요.").font(.caption) }
                                     }
@@ -70,11 +71,12 @@ struct MemberApprovalView: View {
                             }.accessibilityIdentifier("approvalEvidence-" + card.id)
                         }
                     } header: {
-                        Text("\(card.source.repo.split(separator: "/").last.map(String.init) ?? card.source.repo) #\(card.source.pr)")
-                            .accessibilityLabel("\(card.source.repo) #\(card.source.pr)")
+                        Text("\(card.source.repo.split(separator: "/").last.map(String.init) ?? card.source.repo) #\(String(card.source.pr))").foregroundStyle(StudioToken.secondaryText)
+                            .accessibilityLabel("\(card.source.repo) #\(String(card.source.pr))")
                     }.id(card.id)
                 }
-            }
+                }.listRowBackground(StudioToken.panel)
+            }.scrollContentBackground(.hidden).background(StudioToken.canvas)
             .onChange(of: model.state.busy) { _, busy in
                 guard !busy, model.state.status == "ready" else { return }
                 let now = Date().timeIntervalSince1970, settled = Set(model.state.cards.filter { !$0.awaitingAnswer(now: now) }.map(\.id))
@@ -95,8 +97,14 @@ struct MemberApprovalView: View {
         model.state.cards.first { $0.id == model.focusID && $0.isApprovalPushTest }
     }
 
+    @ViewBuilder private func decisions(_ card: MemberApprovalCard) -> some View {
+        Button { model.decide(card, .approve) } label: { Text("승인") }.accessibilityIdentifier("approvalApprove-" + card.id)
+        Button { model.decide(card, .reject) } label: { Text("보류") }.accessibilityIdentifier("approvalHold-" + card.id)
+        Button { model.decide(card, .question) } label: { Text("설명 요청") }.accessibilityIdentifier("approvalQuestion-" + card.id)
+    }
+
     @ViewBuilder private func evidence(_ card: MemberApprovalCard) -> some View {
-        Text("\(card.source.repo) #\(card.source.pr)")
+        Text("\(card.source.repo) #\(String(card.source.pr))")
         Text("정확한 버전").font(.caption)
         Text(card.source.head).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
             .accessibilityIdentifier("approvalExactHead-" + card.id)
