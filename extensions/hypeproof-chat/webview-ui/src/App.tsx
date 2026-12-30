@@ -1,3 +1,4 @@
+import { ReportInstead } from './reportInstead';
 import { FolderConsentDialog } from './FolderConsentDialog';
 import { DoctorNoticeLine, ProblemReportDialog, ProblemReportOffer } from './ProblemReportDialog';
 import type { DoctorNotice } from '../../src/studioDoctor';
@@ -481,6 +482,7 @@ export function App() {
   const [annotationLeave,setAnnotationLeave]=useState<AnnotationLeavePrompt|null>(null);
   const [writeApproval,setWriteApproval]=useState<WriteApprovalPrompt|null>(null);
   const [folderConsent,setFolderConsent]=useState<FolderConsentPrompt|null>(null);
+  const [problemInstead,setProblemInstead]=useState<string|undefined>(undefined);
   const [problemForm,setProblemForm]=useState<ProblemReportFormView|null>(null);
   const [problemOffer,setProblemOffer]=useState<OfferReason|null>(null);
   const [doctorNotice,setDoctorNotice]=useState<DoctorNotice|null>(null);
@@ -556,7 +558,7 @@ export function App() {
         case 'writeApprovalPrompt': setWriteApproval(msg.prompt); return;
         case 'folderConsentPrompt': setFolderConsent(msg.prompt); return;
         case 'problemReportForm': setProblemForm(msg.form); if (msg.form) setProblemOffer(null); return;
-        case 'problemReportOffer': setProblemOffer(msg.offer?.reason ?? null); return;
+        case 'problemReportOffer': setProblemOffer(msg.offer?.reason ?? null); setProblemInstead(msg.offer?.instead); return;
         case 'doctorNotice': setDoctorNotice(msg.notice ?? null); return;
         case 'outboundPrompt': setOutbound(msg.prompt); return;
         case 'approvalWait': setApprovalPending(msg.waiting === true); if (!msg.waiting) dispatch({ type: 'visibleProgress' }); return;
@@ -883,7 +885,7 @@ export function App() {
   useEffect(() => { if (noticeId) postToHost({ type: 'doctorNoticeSeen', id: noticeId }); }, [noticeId]);
   const voice = useVoiceController(state.config?.profile, `${state.config?.activity?.id ?? ''}:${state.config?.profile?.profile_id ?? ''}`, true, state.config?.micInput);
 
-  return (<VoiceProvider controller={voice}>
+  return (<ReportInstead.Provider value={state.config?.reportInstead}><VoiceProvider controller={voice}>
     {/* REQ-STUDIO-REPORT-LOGS: the report form and the send confirmation stay reachable while the crash card is up
         (the card's 문제 신고하기 opens them), so they render beside the boundary, behind a panel boundary of their own. */}
     <PanelBoundary panel="report">
@@ -895,7 +897,7 @@ export function App() {
     <ChatErrorBoundary onReset={() => { setShouldCrash(false); postToHost({ type: "ready" }); }}>
       <CrashIfFlagged crash={shouldCrash} />
       {shownNotice && <DoctorNoticeLine onSeen={setNoticeSeen} notice={shownNotice} onAnswer={fix=>{postToHost({type:'doctorNoticeAnswer',id:shownNotice.id,fix});setDoctorNotice(null);}}/>}
-      {problemOffer && !problemForm && <ProblemReportOffer reason={problemOffer} onAnswer={accept=>{postToHost({type:'problemReportOfferAnswer',reason:problemOffer,accept});setProblemOffer(null);}}/>}
+      {problemOffer && !problemForm && <ProblemReportOffer reason={problemOffer} instead={problemInstead ?? state.config?.reportInstead} onAnswer={accept=>{postToHost({type:'problemReportOfferAnswer',reason:problemOffer,accept});setProblemOffer(null);}}/>}
       {folderConsent && <FolderConsentDialog key={folderConsent.id} prompt={folderConsent} textSize={state.config?.textSize} onAnswer={(id,level)=>{postToHost({type:'folderConsentAnswer',id,level});setFolderConsent(null);dispatch({type:"visibleProgress"});}}/>}
       {linkConfirm && <LinkConfirmDialog key={linkConfirm.id} prompt={linkConfirm} textSize={state.config?.textSize} onAnswer={(id,choice)=>{postToHost({type:'linkConfirmAnswer',id,choice});setLinkConfirm(null);}}/>}
       {browserApproval && <BrowserApprovalDialog key={browserApproval.id} prompt={browserApproval} textSize={state.config?.textSize} onAnswer={(id,choice)=>{postToHost({type:'browserApprovalAnswer',id,choice});setBrowserApproval(null);dispatch({type:"visibleProgress"});}}/>}
@@ -1007,7 +1009,7 @@ export function App() {
       />
       </TaskWorkspaceFrame>
     </ChatErrorBoundary>
-  </VoiceProvider>);
+  </VoiceProvider></ReportInstead.Provider>);
 }
 
 /**

@@ -248,6 +248,8 @@ export interface ChatConfig {
   workTakeawayEnabled?: boolean;
   /** GRD-24 — host-computed (childProfile.ts): the always-visible guardian notice on a child seat. */
   guardianNotice?: string;
+  /** REQ-H17 — host-computed (childSeatReport.ts): the sentence a child's seat shows where a report button would stand. */
+  reportInstead?: string;
   coach: CoachInfo;
   profile: ResolvedProfile | null;
   update?: UpdateOffer | null;             // #72 — auto-update banner state
@@ -1092,7 +1094,7 @@ export type HostMessage = (
   | {type:'writeApprovalPrompt';prompt:import('./writeApprovalPrompt').WriteApprovalPrompt|null}
   | {type:'folderConsentPrompt';prompt:import('./folderConsentPrompt').FolderConsentPrompt|null}
   | { type: "problemReportForm"; form: import("./problemReport").ProblemReportFormView | null }
-  | { type: "problemReportOffer"; offer: { reason: import("./problemReport").OfferReason } | null }
+  | { type: "problemReportOffer"; offer: { reason: import("./problemReport").OfferReason; /** REQ-H17 — a child's seat: this sentence, and nothing to send. */ instead?: string } | null }
   /** REQ-STUDIO-DOCTOR — one quiet line for a failing check (null hides it). */
   | { type: "doctorNotice"; notice: import("./studioDoctor").DoctorNotice | null }
   | {type:'outboundPrompt';prompt:import('./outboundApproval').AnyOutboundPrompt|null}

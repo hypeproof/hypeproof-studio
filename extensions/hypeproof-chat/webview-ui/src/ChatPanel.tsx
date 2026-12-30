@@ -1,5 +1,6 @@
 import { webPhoto } from "./webPhoto";
 import { FEEDBACK_ENTRY_LABEL } from '../../src/problemReport';
+import { AskAdult, useReportInstead } from './reportInstead';
 import { useMenuTypeahead } from './menuTypeahead';
 import { citationKindLabel } from './citationKind';
 import { elapsedWorkLabel } from '../../src/turnElapsed';
@@ -2358,7 +2359,8 @@ export function ChatPanel(props: Props) {
           {personalWorkspace && config?.access && <button onClick={() => openPreferences(true)} data-hp-tooltip="이용권과 사용량 확인">이용권 · 사용량</button>}
           {/* REQ-STUDIO-FEEDBACK-ENTRY (#3413) — a visible way to send a complaint or a problem: the same in-panel form
               (and the same automatic attachments) as the error card's 문제 보내기, opened as a learner's own report. */}
-          {personalWorkspace && <button type="button" className="tw-feedback-open" onClick={() => props.onReportProblem()} data-hp-tooltip="불편한 점이나 안 되는 것을 운영팀에 알려요">{FEEDBACK_ENTRY_LABEL}</button>}
+          {personalWorkspace && config?.reportInstead && <AskAdult text={config.reportInstead} />}
+          {personalWorkspace && !config?.reportInstead && <button type="button" className="tw-feedback-open" onClick={() => props.onReportProblem()} data-hp-tooltip="불편한 점이나 안 되는 것을 운영팀에 알려요">{FEEDBACK_ENTRY_LABEL}</button>}
           <button onClick={personalWorkspace || compactLayout ? () => openPreferences(false) : props.onSettings} data-hp-tooltip="설정" aria-label="설정">{personalWorkspace ? "설정" : <ChatIcon kind="settings" size={20} />}</button>
         </HeaderActions>
       </header>;
@@ -3869,6 +3871,7 @@ function ToolGroup({ steps, onReport }: { steps: ChatMessage[]; onReport: () => 
 }
 
 export function ToolLine({ message, onReport }: { message: ChatMessage; onReport: () => void }) {
+  const reportInstead = useReportInstead();
   const t = message.tool;
   if (!t) return null;
   const denial = t.state === "error" ? storedDenialNotice(t.label) : null;
@@ -3878,7 +3881,7 @@ export function ToolLine({ message, onReport }: { message: ChatMessage; onReport
       <ChatIcon kind="lock" size={16} />
       <div><span className="hps-denial-source">{view.label}</span><p>{view.text}</p></div>
       {/* #3586 — a card with no action (the timeout) has no button at all. */}
-      {view.action ? <button type="button" onClick={'settings' in view ? () => postToHost({ type: "openMacPrivacySettings" }) : onReport}>{view.action}</button> : null}
+      {view.action && reportInstead && !('settings' in view) ? <AskAdult text={reportInstead} /> : view.action ? <button type="button" onClick={'settings' in view ? () => postToHost({ type: "openMacPrivacySettings" }) : onReport}>{view.action}</button> : null}
     </div>;
   }
   // CGP-KNOW-D-021 — a Studio-browser download is a quiet secondary line, not a tool row.
@@ -4444,6 +4447,7 @@ function ErrorBanner({
   // Free start D4 — a scheduled state (the drained daily cap) is announced politely and offers
   // only 닫기: there is nothing to report, retry or trace.
   const notice = tone === "notice";
+  const reportInstead = useReportInstead();
 
   return (
     <div
@@ -4476,7 +4480,8 @@ function ErrorBanner({
             {waitLeft > 0 ? `다시 보내기 (${waitLeft}초)` : "다시 보내기"}
           </button>
         )}
-        {!notice && (
+        {!notice && reportInstead && <AskAdult text={reportInstead} />}
+        {!notice && !reportInstead && (
           <button
             className="hps-error-banner-report"
             onClick={onReport}
