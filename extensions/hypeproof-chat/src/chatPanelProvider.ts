@@ -463,7 +463,7 @@ import { sitePublishAllowed, type AccessCheck } from "./publish/publishContract"
 import { nextFreeFolder } from "./publish/githubContinue";
 import type { GithubContinueSource } from "./startPage";
 import { isMinorProfile } from "./sdkCoachHelpers";
-import { reportInsteadFor } from "./childSeatReport";
+import { LAST_SEAT_CHILD_KEY, reportInsteadFor } from "./childSeatReport";
 import { ActivityMemory, MemoryStoreError, personalMemoryActivity } from "./activityMemory";
 import { MemoryWriteLedger } from "./memoryWrite";
 import { MEMORY_REMEMBER_TURN_CAP, type MemoryRememberHost } from "./memoryRememberTool";
@@ -4273,14 +4273,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   /**
    * REQ-H17 — the sentence a child's seat shows in place of the report form, or null where the form stays. Without a
-   * loaded profile this seat's saved copy decides, as it does for links (REQ-N11).
+   * loaded profile this seat's saved copy decides, as it does for links (REQ-N11); without a code, this computer's last seat.
    */
   async reportInstead(profile: ResolvedProfile | null | undefined = this.cachedProfile): Promise<string | null> {
     if (profile) return reportInsteadFor(profile);
     const token = await this.context?.secrets?.get(TOKEN_KEY);
-    const saved = savedLinkSafetyFor(this.context?.globalState?.get(SAVED_LINK_SAFETY_KEY), linkSeatKey(token));
+    const minor = token ? savedLinkSafetyFor(this.context?.globalState?.get(SAVED_LINK_SAFETY_KEY), linkSeatKey(token))?.minor
+      : this.context?.globalState?.get(LAST_SEAT_CHILD_KEY) === true;
     // The profile may have loaded while the credential was read; it decides then.
-    return reportInsteadFor(this.cachedProfile, saved?.minor);
+    return reportInsteadFor(this.cachedProfile, minor);
   }
 
   /** REQ-H17 — true when this seat has no report form; the sentence is shown instead. */
@@ -4351,6 +4352,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
     const frozen = await confirmProblemReport(proxyUrl, body, confirmOutbound);
     if (frozen === null) return true;
+    if (await this.refuseReport()) return true; // and once more, right before it leaves
     const result = await postProblemReport(proxyUrl, frozen, token);
     // Sent crash records are not sent again with the next report.
     if (result.ok && webviewErrors.length) await this.context.globalState.update(WEBVIEW_ERRORS_KEY, undefined);
@@ -4461,6 +4463,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const seat = linkSeatKey(token);
     if (!seat) return;
     try { await this.context.globalState.update(SAVED_LINK_SAFETY_KEY, savedLinkSafetyFrom(profile, seat, Date.now())); } catch { /* best-effort */ }
+    // REQ-H17 — outlives a disconnect; only the next served profile changes it.
+    try { await this.context.globalState.update(LAST_SEAT_CHILD_KEY, profile.minor_cohort === true ? true : undefined); } catch { /* best-effort */ }
   }
   /**
    * REQ-N11 (Jay 2026-11-07) — put a locked seat's hardened-session settings back to what the served profile set

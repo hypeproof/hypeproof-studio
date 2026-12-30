@@ -23,7 +23,8 @@ const ADULTS = {
 };
 const tick = () => new Promise(r => setTimeout(r, 5));
 
-function seat(profile, { saved } = {}) {
+function seat(profile, { saved, token = TOKEN } = {}) {
+  const s = { token };
   const posts = [], toasts = [], requests = [], boxes = [];
   const vscode = { env: { appName: 'HypeProof Studio', language: 'ko' }, version: '1', ProgressLocation: { Notification: 15 },
     workspace: { getConfiguration: () => ({ get: (_k, fallback) => fallback }) },
@@ -39,12 +40,12 @@ function seat(profile, { saved } = {}) {
     fetch: async (url, init) => { requests.push({ url: String(url), ...init }); return { ok: true, status: String(url).endsWith('/auto') ? 204 : 200, json: async () => ({ report_id: 'r1' }), text: async () => '{}' }; } });
   const M = module.exports, state = new Map();
   if (saved) state.set(M.SAVED_LINK_SAFETY_KEY, M.savedLinkSafetyFrom(saved, M.linkSeatKey(TOKEN), 1));
-  const context = { extension: { packageJSON: { version: '2026.1230.0' } }, secrets: { get: async () => TOKEN },
+  const context = { extension: { packageJSON: { version: '2026.1230.0' } }, secrets: { get: async () => s.token },
     globalState: { get: (k, fb) => state.has(k) ? state.get(k) : fb, update: async (k, v) => { state.set(k, v); } } };
   const h = Object.create(M.ChatPanelProvider.prototype);
   Object.assign(h, { context, cachedProfile: profile, problemTracker: new M.ProblemTracker(), coachLine() {}, coachLog: { text: () => '' }, view: { visible: true },
     getHistorySnapshot: () => [], post: async m => { posts.push(JSON.parse(JSON.stringify(m))); return true; } });
-  return { h, M, context, posts, toasts, requests, boxes, offers: () => posts.filter(p => p.type === 'problemReportOffer' && p.offer), forms: () => posts.filter(p => p.type === 'problemReportForm' && p.form) };
+  return { h, M, context, state, setToken: v => { s.token = v; }, posts, toasts, requests, boxes, offers: () => posts.filter(p => p.type === 'problemReportOffer' && p.offer), forms: () => posts.filter(p => p.type === 'problemReportForm' && p.form) };
 }
 const fault = { step: 'chat', status: 500, code: 'upstream_error', requestId: 'abcd1234' };
 
@@ -81,6 +82,19 @@ test('no profile loaded: what this seat was last served decides; an unknown seat
   assert.equal(await seat(null, { saved: { minor_cohort: false } }).h.reportInstead(), null);
   assert.equal(await seat(null).h.reportInstead(), null);
   assert.equal(await seat(ADULTS['an adult class'], { saved: { minor_cohort: true } }).h.reportInstead(), null, 'a loaded profile decides before the copy');
+});
+
+test('after 연결 해제 and before an activity is chosen: this computer\'s last seat decides, until another profile is served', async () => {
+  const s = seat(null);
+  await s.h.rememberLinkSafety(CHILD, TOKEN);
+  s.setToken(undefined); s.state.delete(s.M.SAVED_LINK_SAFETY_KEY); // what a disconnect leaves
+  assert.equal(await s.h.reportInstead(null), LINE);
+  assert.equal(await s.h.openProblemReport('manual'), true); assert.equal(s.forms().length, 0);
+  for (const adult of Object.values(ADULTS)) {
+    await s.h.rememberLinkSafety(CHILD, TOKEN); await s.h.rememberLinkSafety(adult, TOKEN);
+    assert.equal(await s.h.reportInstead(null), null, `control: ${adult.profile_id} was served last`);
+  }
+  assert.equal(await seat(null, { token: undefined }).h.reportInstead(null), null, 'control: a computer that never had a child\'s seat');
 });
 
 test('the seat becomes a child\'s while the form is open: the answer is not sent', async () => {

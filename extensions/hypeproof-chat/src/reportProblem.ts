@@ -155,6 +155,7 @@ export async function runReportProblemCommand(deps: ReportProblemDeps): Promise<
 
   const frozen = await confirmProblemReport(proxyUrl, body, confirmOutbound);
   if (frozen === null) return;
+  if (await deps.refused?.()) return; // and once more, right before it leaves
 
   await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: "문제 신고 접수 중…", cancellable: false },
