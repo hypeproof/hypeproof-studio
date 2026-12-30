@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink, copyFile } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { bootstrapServicePackages } from '../bootstrap-service-packages.mjs';
+import { isMainModule } from '../review-pr-main.mjs';
 const names = ['measurement-core-0.1.0', 'service-contracts-0.1.0', 'service-contracts-0.1.14', 'measurement-0.3.5', 'service-testkit-0.1.19', 'measurement-core-0.1.1'];
 const bytes = asset => Buffer.from('synthetic fixture ' + asset);
 const digest = b => createHash('sha256').update(b).digest('hex');
@@ -77,4 +81,46 @@ test('download failure is sanitized, removes staging and never falls back', asyn
   const f = await fixture(t); let attempts = 0;
   await assert.rejects(bootstrapServicePackages({ root: f.root, manifest: pins(), download: async () => { attempts++; throw new Error('GH_TOKEN-fixture-sensitive'); } }), error => /download failed/.test(error.message) && !error.message.includes('fixture-sensitive'));
   assert.equal(attempts, 1); assert.deepEqual(await readdir(join(f.root, '.private-service-cache')), []);
+});
+
+// #5443: run as a program through a symlinked folder, as review-pr.sh does under macOS $TMPDIR.
+async function symlinkedProgram(t, { cached }) {
+  const real = await mkdtemp(join(tmpdir(), 'private-service-bootstrap-real-'));
+  const link = real + '-link';
+  t.after(async () => { await rm(link, { force: true }); await rm(real, { recursive: true, force: true }); });
+  await mkdir(join(real, 'scripts')); await mkdir(join(real, 'config'));
+  await copyFile(new URL('../bootstrap-service-packages.mjs', import.meta.url), join(real, 'scripts/bootstrap-service-packages.mjs'));
+  await copyFile(new URL('../review-pr-main.mjs', import.meta.url), join(real, 'scripts/review-pr-main.mjs'));
+  await writeFile(join(real, 'config/service-packages.json'), JSON.stringify(pins()));
+  if (cached) {
+    await mkdir(join(real, '.private-service-cache'));
+    for (const spec of pins().packages) await writeFile(join(real, '.private-service-cache', spec.asset), bytes(spec.asset));
+  }
+  await symlink(real, link);
+  const empty = await mkdtemp(join(tmpdir(), 'private-service-bootstrap-nopath-'));
+  t.after(() => rm(empty, { recursive: true, force: true }));
+  // PATH without gh: an uncached package can never be downloaded, so the program must fail rather than exit 0.
+  return spawnSync(process.execPath, [join(link, 'scripts/bootstrap-service-packages.mjs')], { encoding: 'utf8', env: { PATH: empty } });
+}
+test('program called through a symlinked path still runs: verifies a filled cache', async t => {
+  const r = await symlinkedProgram(t, { cached: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^Verified 6 pinned private Service packages/m);
+});
+test('program called through a symlinked path fails when it cannot acquire a package', async t => {
+  const r = await symlinkedProgram(t, { cached: false });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /download failed/);
+});
+test('isMainModule compares real paths, and only the same file matches', async t => {
+  const real = await mkdtemp(join(tmpdir(), 'private-service-main-'));
+  const link = real + '-link';
+  t.after(async () => { await rm(link, { force: true }); await rm(real, { recursive: true, force: true }); });
+  await writeFile(join(real, 'a.mjs'), ''); await writeFile(join(real, 'b.mjs'), ''); await symlink(real, link);
+  const url = pathToFileURL(realpathSync(join(real, 'a.mjs'))).href;
+  assert.equal(isMainModule(url, join(link, 'a.mjs')), true);
+  assert.equal(isMainModule(url, join(real, 'a.mjs')), true);
+  assert.equal(isMainModule(url, join(link, 'b.mjs')), false);
+  assert.equal(isMainModule(url, join(link, 'missing.mjs')), false);
+  assert.equal(isMainModule(url, ''), false);
 });

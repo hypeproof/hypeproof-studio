@@ -6,7 +6,8 @@ import { readFile, mkdir, lstat, mkdtemp, rename, rm, appendFile } from 'node:fs
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isMainModule } from './review-pr-main.mjs';
 const run = promisify(execFile);
 const repo = 'hypeproof/hypeproof-service';
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -53,7 +54,9 @@ export async function bootstrapServicePackages({ root = repositoryRoot, manifest
   }
   return pins.packages.length;
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// Real-path comparison (#5443): review-pr.sh runs this from a worktree under macOS $TMPDIR (/var is /private/var),
+// where the plain comparison skipped the whole bootstrap and still exited 0.
+if (isMainModule(import.meta.url)) {
   try {
     // setup-node caches the default npm directory. Keep private tarball bytes in
     // this job's ephemeral cache instead of persisting them in Studio Actions cache.
