@@ -9,9 +9,9 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { mintReviewOpsIssuer, reviewOpsCapabilities, parseIssuerArgs } from "../review-pr-ops-issuer.mjs";
+import { mintReviewOpsIssuer, reviewOpsCapabilities, parseIssuerArgs, classOpeningGrant } from "../review-pr-ops-issuer.mjs";
 import { isMainModule } from "../review-pr-main.mjs";
-import { MIGRATION_LEDGER_CREATE, MIGRATION_LEDGER_SELECT, migrationRecordSql, appliedFromWranglerJson, pendingMigrations } from "../review-pr-ops.mjs";
+import { MIGRATION_LEDGER_CREATE, MIGRATION_LEDGER_SELECT, migrationRecordSql, appliedFromWranglerJson, pendingMigrations, endClassSql, endedClassCount } from "../review-pr-ops.mjs";
 import { reviewProfile } from "../review-pr-profiles.mjs";
 import { classroomMigrations, opsFlags, setupReviewRun, assertLocalBase, summaryLine, REVIEW_SEATS, REVIEW_OPS_VERSION, REVIEW_OPS_SETTING_VERSION, REVIEW_OPS_COURSE, REVIEW_HELP_QUESTION, helpSharingAllowed } from "../review-pr-ops.mjs";
 
@@ -429,6 +429,100 @@ await t("symlink: review-pr-ops-issuer.mjs prints the token JSON with ops scopes
   assert.deepEqual(out.scopes[0].ops, await reviewOpsCapabilities(workerDir));
 });
 rmSync(dirname(linkDir), { recursive: true, force: true });
+
+console.log("\n=== class opening (#5499) ===");
+
+const { verify } = await import("@hypeproof/service-testkit/src/lib/tokens.ts");
+const { classSeatLesson } = await import("@hypeproof/service-testkit/src/lib/class-openings.ts");
+const DAY = 86_400_000;
+const classBody = (profile, endsInMs) => ({
+  template: profile, course_id: "review-own-course", version: "m2026.12.30-1", name: "검수용 반",
+  operation_id: "review-open-0001", starts_at: new Date(Date.now()).toISOString(), ends_at: new Date(Date.now() + endsInMs).toISOString(),
+});
+
+await t("class opening: without the option the signed token has no can_open_classes claim, and opening a class is 403", async () => {
+  const local = await freshOps({ ownership: "strict" });
+  try {
+    const out = await mintReviewOpsIssuer(workerDir, issuerArgs(local.cohort, local.profile), TEST_SECRET);
+    const p = await verify(out.token, TEST_SECRET);
+    assert.equal(p.can_open_classes, undefined);
+    assert.equal(p.can_open_classes_until, undefined);
+    assert.equal(out.can_open_classes, undefined);
+    const r = await requester(local, out.token)("POST", "/admin/issuers/classes", classBody(local.profile, DAY / 2));
+    assert.equal(r.status, 403);
+    assert.match(r.json?.error ?? "", /not permitted to open classes/);
+  } finally { local.close(); }
+});
+
+await t("class opening: with --can-open-classes-days 2 the signed token carries the grant inside its own life", async () => {
+  const before = Date.now();
+  const out = await mintReviewOpsIssuer(workerDir, [...issuerArgs("c-1", "p-1"), "--can-open-classes-days", "2"], TEST_SECRET);
+  const p = await verify(out.token, TEST_SECRET);
+  assert.equal(p.can_open_classes, true);
+  const until = Date.parse(p.can_open_classes_until);
+  assert.ok(until >= Math.floor(before / 1000) * 1000 + 2 * DAY && until <= Date.now() + 2 * DAY, "end date is two days from now");
+  assert.ok(until <= p.exp * 1000, "end date is not after the token expiry");
+  assert.equal(out.exp_days, 2, "the token lives as long as the grant");
+  assert.equal(out.can_open_classes_until, p.can_open_classes_until, "the JSON reports the signed end date");
+});
+
+await t("class opening: a class ending after the grant is refused with ends_after_permission (the Dev refusal text)", async () => {
+  const local = await freshOps({ ownership: "strict" });
+  try {
+    const { token } = await mintReviewOpsIssuer(workerDir, [...issuerArgs(local.cohort, local.profile), "--can-open-classes-days", "1"], TEST_SECRET);
+    const r = await requester(local, token)("POST", "/admin/issuers/classes", classBody(local.profile, 2 * DAY));
+    assert.equal(r.status, 403, JSON.stringify(r.json));
+    assert.equal(r.json?.reason, "ends_after_permission");
+  } finally { local.close(); }
+});
+
+await t("class opening: the grant rules match the Service admin route, and bad day counts are refused", () => {
+  const now = Date.now();
+  assert.throws(() => classOpeningGrant(3, 24, now), /after the token expires/);
+  assert.throws(() => classOpeningGrant(0, 24, now), /in the future/);
+  assert.equal(classOpeningGrant(1, 24, now).can_open_classes_until, new Date(Math.floor(now / 1000) * 1000 + DAY).toISOString());
+  for (const bad of ["0", "91", "x"]) assert.throws(() => parseIssuerArgs(["--instructor", "x", "--cohorts", "c", "--profiles", "p", "--can-open-classes-days", bad]), /1\.\.90/, bad);
+});
+
+await t("ended class seed: only ends_at of the named open class changes, and the Service then answers opening_expired", async () => {
+  const local = await freshOps({ ownership: "strict" });
+  try {
+    const now = Date.now();
+    const row = (id, starts, revoked) => [id, local.cohort, local.profile, "review-own-course", "m2026.12.30-1", "review-instructor", "op-" + id, "i:hash", starts, now + DAY, revoked, new Date(now).toISOString()];
+    local.db.exec("PRAGMA foreign_keys=OFF");
+    const ins = local.db.prepare("INSERT INTO authoring_openings (class_cohort,template_cohort,profile_id,course_id,version,owner_id,operation_id,request_hash,starts_at,ends_at,revoked,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
+    ins.run(...row("class-2026-12-30-aa01", now - 3_600_000, 0));
+    ins.run(...row("class-2026-12-30-aa02", now - 3_600_000, 0));
+    ins.run(...row("class-2026-12-30-aa03", now - 3_600_000, 1));
+    ins.run(...row("class-2026-12-30-aa04", now + 3_600_000, 0));
+    local.db.exec("PRAGMA foreign_keys=ON");
+    const read = () => Object.fromEntries(local.db.prepare("SELECT * FROM authoring_openings ORDER BY class_cohort").all().map((r) => [r.class_cohort, { ...r }]));
+    assert.equal((await classSeatLesson(local.env, "class-2026-12-30-aa01", local.profile, now)).reason === "opening_expired", false, "control: open before the seed");
+    const before = read();
+    const sqlNow = Date.now();
+    assert.equal(local.db.prepare(endClassSql("class-2026-12-30-aa01", sqlNow)).all().length, 1);
+    for (const id of ["class-2026-12-30-aa03", "class-2026-12-30-aa04"]) assert.equal(local.db.prepare(endClassSql(id, sqlNow)).all().length, 0, `${id} left alone`);
+    const after = read();
+    assert.deepEqual(Object.keys(after), Object.keys(before));
+    for (const [id, r] of Object.entries(after)) {
+      const { ends_at: endA, ...restA } = r, { ends_at: endB, ...restB } = before[id];
+      assert.deepEqual(restA, restB, `${id}: only ends_at may change`);
+      assert.equal(endA, id === "class-2026-12-30-aa01" ? sqlNow - 1000 : endB, `${id} ends_at`);
+    }
+    const seat = await classSeatLesson(local.env, "class-2026-12-30-aa01", local.profile, Date.now());
+    assert.equal(seat.reason, "opening_expired");
+    assert.equal(seat.status, 403);
+    assert.notEqual((await classSeatLesson(local.env, "class-2026-12-30-aa02", local.profile, Date.now())).reason, "opening_expired", "the other class stays open");
+  } finally { local.close(); }
+});
+
+await t("ended class seed: the SQL takes only a class id, and the count reads wrangler JSON", () => {
+  for (const bad of ["", "x", "class-", "class-a'; DROP TABLE x;--", "cohort-1"]) assert.throws(() => endClassSql(bad, Date.now()), /not a class id/, bad);
+  assert.match(endClassSql("class-2026-12-30-ab12", 5000), /^UPDATE authoring_openings SET ends_at=4000 WHERE class_cohort='class-2026-12-30-ab12' AND revoked=0 AND starts_at<4000 RETURNING class_cohort$/);
+  assert.equal(endedClassCount('noise\n[{"results":[{"class_cohort":"x"}],"success":true}]'), 1);
+  assert.equal(endedClassCount('[{"results":[],"success":true}]'), 0);
+  assert.throws(() => endedClassCount('[{"results":[],"success":false}]'), /failed/);
+});
 
 rmSync(tmp, { recursive: true, force: true });
 rmSync(ledgerTmp, { recursive: true, force: true });
