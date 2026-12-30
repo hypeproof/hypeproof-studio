@@ -195,6 +195,7 @@ assert.equal(drawn().length, 0, "the same decision draws nothing again");
 ok("R11 off, allowed with a failed read, off: the open panel ends under the present decision");
 
 for (const next of [YOUNG, LINKS(false), null]) {
+  await act(ADULT, { type: "publishOpen" }); // the seat is drawn as allowed, so no redraw takes the hooks below
   // The last thing awaited before the copy is the sign-in, after the link was read again.
   atRead = async () => { atToken = async () => { atToken = async () => {}; await seat(next); }; };
   await act(ADULT, { type: "publishCopy", versionId: "v1" }); atRead = async () => {}; atToken = async () => {};
@@ -204,29 +205,31 @@ for (const next of [YOUNG, LINKS(false), null]) {
 }
 ok("R9 the decision is asked again right before the copy");
 
-// The seat changes while the action's own last drawing is read: the redraw replaces that drawing, and what the action has to say goes with it.
-for (const [msg, last, says, next = "s"] of [
-  [{ type: "publishCopy", versionId: "none" }, 2, (m) => assert.ok(m?.error, "the reason of the refused copy is shown")],
-  [LINK, 0, (m) => assert.equal(m?.shareUrl, "https://test.invalid/l/new/", "the new link is shown")],
-  [LINK, 0, (m) => assert.ok(m && !m.shareUrl, "another account by now: the address is not shown to it"), "s2"],
+// Another drawing starts while the action's own last one is read, and replaces it: what the action has to say goes with it.
+const again = () => { void provider.handleMessage({ type: "publishRefresh" }); };
+for (const [name, msg, overtake, refusal, says] of [
+  ["a refused copy", { type: "publishCopy", versionId: "none" }, () => seat(YOUNG), PUBLISH_MINOR_REFUSAL, (m) => assert.ok(m.error, "its reason is shown")],
+  ["a new link", LINK, again, null, (m) => assert.equal(m.shareUrl, "https://test.invalid/l/new/", "it is shown")],
+  ["a new link, the seat may make none by now", LINK, () => seat(YOUNG), PUBLISH_MINOR_REFUSAL, (m) => assert.equal(m.shareUrl, undefined, "a refused seat is not handed the address")],
+  ["a new link, another account by now", LINK, () => { account = "s2"; again(); }, null, (m) => assert.equal(m.shareUrl, undefined, "another account is not shown the address")],
 ]) {
   await act(ADULT, { type: "publishOpen" }); // the seat is drawn as allowed, so no redraw is under way
   requests = []; posted = [];
-  let changed = false;
+  let overtaken = false;
   atRead = async () => {
     const reads = requests.filter((r) => r === "GET /v1/curriculum/projects/p").length; // not the counts read in the background
-    if (changed || (last ? reads !== last : !sent().length)) return;
-    changed = true; account = next; await seat(YOUNG);
+    if (overtaken || (msg === LINK ? !sent().length : reads !== 2)) return;
+    overtaken = true; await overtake();
   };
   await provider.handleMessage(msg); await until(1); atRead = async () => {};
-  assert.ok(changed, "control: the seat changed during the last read");
-  assert.equal(drawn().length, 1, "one drawing, under the present decision");
-  assert.equal(drawn()[0].view.new_link_refusal, PUBLISH_MINOR_REFUSAL); says(drawn()[0]);
+  assert.ok(overtaken, `${name}: control, the last read was overtaken`);
+  assert.equal(drawn().length, 1, `${name}: one drawing`);
+  assert.equal(drawn()[0].view.new_link_refusal, refusal, name); says(drawn()[0]);
   posted = []; await provider.handleMessage({ type: "publishRefresh" });
-  assert.ok(!drawn()[0].error && !drawn()[0].shareUrl, "said once");
+  assert.ok(!drawn()[0].error && !drawn()[0].shareUrl, `${name}: said once`);
   account = "s";
 }
-ok("R12 a redraw that overtakes an action's drawing keeps its reason or its link");
+ok("R12 a redraw that overtakes an action's drawing says its reason, and its link where the seat may have it");
 
 // The profile of this seat has not arrived when the button is pressed. (An arriving profile may draw the panel once more, so the requests are read, not the last drawing.)
 for (const [profile, expected] of [[ADULT, ["POST /v1/curriculum/experiments/e1/links"]], [YOUNG, []]]) {

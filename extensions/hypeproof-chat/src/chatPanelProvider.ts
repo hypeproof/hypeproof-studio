@@ -2983,11 +2983,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     await this.publishReadGate.read(() => this.readPublishView(), async view => {
       const owed = this.owedPublishResult;
       this.owedPublishResult = null;
-      // Another account or folder by now: the reason is still said, the address and the file names are not.
-      const result = !owed ? {} : owed.scope === this.publishSession.readScope() ? owed.result : { error: owed.result.error };
       // The decision of the moment of drawing. It is kept as what the open panel shows, also when the rows are old.
       const refusal = newLinkRefusal(this.cachedProfile);
       this.postedLinkRefusal = refusal;
+      // Another account or folder by now: the reason is still said, the address and the file names are not.
+      const result: { error?: string; errorLines?: string[]; shareUrl?: string } = !owed ? {} : owed.scope === this.publishSession.readScope() ? { ...owed.result } : { error: owed.result.error };
+      if (refusal) delete result.shareUrl; // a seat that may not make links is not handed a new one
       await this.post({ type: "publishState", view: view.available ? { ...view, new_link_refusal: refusal } : view, ...result });
     });
   }
