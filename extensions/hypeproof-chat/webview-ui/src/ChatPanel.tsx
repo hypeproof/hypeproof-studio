@@ -321,6 +321,7 @@ interface Props {
   /** REQ-CGP-LEARN-13 — drawn among the messages, never one of them. */
   stoppedMessages?: readonly StoppedMessage[];
   stoppedClosed?: readonly string[];
+  stoppedLive?: string | null;
   canRetryLast: boolean;
   sendPending?: boolean;
   onSend: (text: string, images?: string[], imports?: ImportRef[], attachments?: StagedPhoto[], toolMode?: TurnToolMode) => void | boolean | string;
@@ -2166,7 +2167,7 @@ export function ChatPanel(props: Props) {
   const stepOnScreen = servedLesson ? (servedLesson.content.steps.find(s => s.id === currentStepId) ?? servedLesson.content.steps[0])?.id ?? null : null;
   const stoppedAt = placeStoppedMessages(shown.items, props.stoppedMessages ?? []);
   const stoppedBefore = (id: string) => <StoppedMessages messages={stoppedAt.get(id)} personal={personalWorkspace} closed={props.stoppedClosed ?? []}
-    live={error && props.safetyNotice ? props.stoppedMessages?.at(-1)?.id : undefined} />;
+    live={error && props.safetyNotice ? props.stoppedLive ?? undefined : undefined} />;
   // CGP-CHAT-R-028 — the "내 질문" list: the drawn prompts (one version each), offered from 4 on.
   const questionList = myQuestions(shown.items);
   const jumpTarget = currentDividerId(dividers, servedLesson?.sha256, stepOnScreen);

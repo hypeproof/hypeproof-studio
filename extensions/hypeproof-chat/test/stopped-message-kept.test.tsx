@@ -53,6 +53,11 @@ async function screen(kind:string){
   await act(async()=>first.unmount());
 }
 async function main(){
+  // A notice about another conversation leaves the kept messages of this one alone: not hidden, not folded by 닫기.
+  const old={...chatPanelInitialState,stopped:[message]} as any,other=chatPanelReducer(old,{type:'streamError',error:'x',safetyNotice:notice} as any);
+  assert.equal(other.stoppedLive,null);assert.deepEqual(chatPanelReducer(other,{type:'streamEnd',dismissed:true} as any).stoppedClosed,[]);
+  const its=chatPanelReducer(old,{type:'streamError',error:'x',safetyNotice:notice,stopped:{message:{...message,id:'s2'}}} as any);
+  assert.equal(its.stoppedLive,'s2');assert.deepEqual(chatPanelReducer(its,{type:'streamEnd',dismissed:true} as any).stoppedClosed,['s2']);
   // What the screen would send as the conversation never holds it, also for a new try of an answered question.
   const base={...chatPanelInitialState,timeline:{...chatPanelInitialState.timeline,items:[...said,{id:'s1',role:'user',content:'질문4',createdAt:50,retryOf:'u4'}].map(m=>m.id==='u4'?{...m,visibleAttemptId:'s1'}:m)}} as any;
   const after=chatPanelReducer(base,{type:'streamError',error:'x',safetyNotice:notice,stopped:{message:{...message,text:'질문4'},shownAttemptId:'u4'}} as any);

@@ -98,6 +98,8 @@ interface State {
   /** REQ-CGP-LEARN-13 — beside the timeline, never in it: everything that reads the conversation reads the timeline. */
   stopped: StoppedMessage[];
   stoppedClosed: string[];
+  /** The stopped message that the live notice is about; none when it belongs to another conversation. */
+  stoppedLive: string | null;
   errorRunbookUrl: string | null;  // #165 — banner renders as clickable link
   errorRetry: boolean;             // REQ-M45 — false when resending cannot help (missing SDK binary)
   errorRetryInline: boolean;       // UX W4 — the host marked the failure retryable (529, timeout, stalled): 다시 시도 inside the failed turn
@@ -214,6 +216,7 @@ const initialState: State = {
   safetyNotice: null,
   stopped: [],
   stoppedClosed: [],
+  stoppedLive: null,
   pageNotice: null,
   elementPreview: null, annotations: [], annotationsEnabled: false,
   pageAttachment: null,
@@ -352,7 +355,8 @@ function reducer(state: State, action: Action): State {
         safetyNotice: null,
         // #3302: once the used-up amount has come back, the header stops saying that it is used up.
         lastOutcome: action.dismissed ? (Date.now() >= (state.activityUnavailable?.reopensAt ?? Infinity) ? null : state.lastOutcome) : action.failed ? "error" : "done",
-        ...(action.dismissed && state.safetyNotice && state.stopped.length ? { stoppedClosed: [...state.stoppedClosed, state.stopped.at(-1)!.id] } : {}),
+        stoppedLive: null,
+        ...(action.dismissed && state.stoppedLive ? { stoppedClosed: [...state.stoppedClosed, state.stoppedLive] } : {}),
       };
     case "streamStopped":
       // #497 — 턴이 완주한 게 아니라 사용자가 끊은 것. streamEnd 와 같은 상태
@@ -393,6 +397,7 @@ function reducer(state: State, action: Action): State {
         delay: "none",
         trialEndCard: action.trialEndCard ?? null,
         safetyNotice: action.safetyNotice ?? null,
+        stoppedLive: action.stopped?.message.id ?? null,
         // #2442: typed allowance endings are access decisions, not broken turns. "오늘" only when the host says midnight reopens it.
         // A class seat has no pass, so its state never names one; the notice in the conversation says what to do.
         // A safety stop is a pause, not a fault: the header and the task rail say 멈춤, never 문제가 생겼어요.
@@ -996,7 +1001,7 @@ export function App() {
         errorRunbookUrl={state.errorRunbookUrl}
         trialEndCard={state.trialEndCard}
         safetyNotice={state.error ? state.safetyNotice : null}
-        stoppedMessages={state.stopped} stoppedClosed={state.stoppedClosed}
+        stoppedMessages={state.stopped} stoppedClosed={state.stoppedClosed} stoppedLive={state.stoppedLive}
         canRetryLast={state.errorRetryable && hasLastUserPrompt && !state.streamId && state.errorRetry}
         errorRetryInline={state.errorRetryInline}
         onSend={send}
