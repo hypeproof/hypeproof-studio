@@ -85,8 +85,6 @@ export function StartPage() {
   };
   const copy = startPageCopy(state.coachName);
   const greeting = accountGreeting(state.account);
-  // #5031 — signed out (and not the automation start): the screen asks the first question.
-  const asking = !greeting && !state.automationsEnabled;
   const freeSeat = !!state.profile?.free;
   const activity = activityLabel(state.profile?.kind, state.profile?.pass, "활동", freeSeat);
   const passLeft = passSummary(state.profile?.pass);
@@ -194,21 +192,21 @@ export function StartPage() {
           <details><summary>사용 경험 개선 {state.teamProduct.granted ? '참여 중' : '설정'}</summary><p>{state.teamProduct.notice}</p><button disabled={state.teamProduct.busy} onClick={() => postToHost({type:'teamProductConsent',binding:state.teamProduct!.binding!,granted:!state.teamProduct!.granted})}>{state.teamProduct.granted ? '수집 중지' : '동의하고 참여'}</button></details>
           {state.teamProduct.message && <p role="status">{state.teamProduct.message}</p>}
         </section>}
-        {!(greeting && state.questionCard?.card) && <><h1 id="start-title">{greeting || !state.automationsEnabled ? <>오늘 어떤 일을 <br/><span>먼저 풀어볼까요?</span></> : <>어떤 업무를<br/><span>자동화할까요?</span></>}</h1>
-        <p className="studio-lead">{greeting ? <>마음에 남은 생각이나 맡은 일부터 이야기해요.<br className="studio-wide"/> 질문을 나누며 다음 행동을 함께 정해요.</> : state.automationsEnabled ? <>평소 하던 일을 코치에게 설명해 주세요.<br className="studio-wide"/> 함께 스킬을 만들고, 하나씩 연결해 실행해요.</> : <>질문 하나를 받고, 내 말로 답해요.<br className="studio-wide"/> 이야기를 나누며 다음 행동은 스스로 정해요.</>}</p></>}
+        {!(greeting && state.questionCard?.card) && <><h1 id="start-title">{greeting ? <>오늘 어떤 일을<br/><span>먼저 풀어볼까요?</span></> : state.automationsEnabled ? <>어떤 업무를<br/><span>자동화할까요?</span></> : <>생각을 현실로.<br/><span>완성은 내 손으로.</span></>}</h1>
+        <p className="studio-lead">{greeting ? <>마음에 남은 생각이나 맡은 일부터 이야기해요.<br className="studio-wide"/> 질문을 나누며 다음 행동을 함께 정해요.</> : state.automationsEnabled ? <>평소 하던 일을 코치에게 설명해 주세요.<br className="studio-wide"/> 함께 스킬을 만들고, 하나씩 연결해 실행해요.</> : <>목표를 정하고, AI와 함께 만들고,<br className="studio-wide"/> 결과를 검토하는 나만의 작업 공간.</>}</p></>}
         {!state.leaving && (allowActivation || (greeting && state.memberApprovals?.entryVisible)) && <div className="studio-entry-options" aria-label="나를 알아가는 대화">
           {/* REQ-STUDIO-MAS-DISTRIBUTION: it needs an account seat, which a Mac App Store build never has. */}
           {allowActivation && cardShown && <>
             <button type="button" data-testid="personal-reflection-entry" data-personal-question-entry="true" className="studio-text-button" disabled={state.checking || state.personalReflectionPending} onClick={() => guard(() => { setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); })}>하던 대화 이어가기</button>
           </>}
-          {allowActivation && !cardShown && <button data-testid="personal-reflection-entry" data-personal-question-entry="true" className="studio-primary" disabled={state.checking || state.personalReflectionPending} onClick={() => { setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>{greeting ? "나의 질문" : "이 질문에 답하기"} <span aria-hidden="true">→</span></button>}
+          {allowActivation && !cardShown && <button data-testid="personal-reflection-entry" data-personal-question-entry="true" className={greeting ? "studio-primary" : "studio-choice"} disabled={state.checking || state.personalReflectionPending} onClick={() => { setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>나의 질문 <span aria-hidden="true">→</span></button>}
           {greeting && state.memberApprovals?.entryVisible && <button data-testid="member-approval-entry" className="studio-choice" disabled={state.checking} onClick={() => guard(() => { setApprovalsOpen(true); postToHost({ type: "memberApprovalRefresh" }); })}>내 검토가 필요한 요청 <span aria-hidden="true">→</span></button>}
           {allowActivation && <p className="studio-help">요즘의 나와 바꾸고 싶은 것을, 한 가지 질문부터 이야기해요.</p>}
         </div>}
-        <div className="studio-process" aria-label={asking ? "질문 받기, 내 말로 답하기, 스스로 정하기" : "목표 정하기, 함께 만들기, 직접 검토하기"}>
-          <div><span>01</span><strong>{asking ? "질문 받기" : state.automationsEnabled ? "업무 설명하기" : "목표 정하기"}</strong><p>{asking ? "질문 한 가지로 시작해요." : state.automationsEnabled ? "매번 어떤 일을 반복하나요?" : "무엇을 바꾸고 싶은가요?"}</p></div>
-          <div><span>02</span><strong>{asking ? "내 말로 답하기" : state.automationsEnabled ? "AI와 스킬 만들기" : "함께 만들기"}</strong><p>{asking ? "떠오르는 대로 적어도 좋아요." : state.automationsEnabled ? "필요한 것만 하나씩 물어봐요." : copy.stepTwo}</p></div>
-          <div><span>03</span><strong>{asking ? "스스로 정하기" : state.automationsEnabled ? "확인하고 실행하기" : "직접 검토하기"}</strong><p>{asking ? "다음 행동은 내가 골라요." : state.automationsEnabled ? "내용을 확인한 뒤 직접 승인해요." : "결과를 확인하고 내 것으로."}</p></div>
+        <div className="studio-process" aria-label="목표 정하기, 함께 만들기, 직접 검토하기">
+          <div><span>01</span><strong>{state.automationsEnabled ? "업무 설명하기" : "목표 정하기"}</strong><p>{state.automationsEnabled ? "매번 어떤 일을 반복하나요?" : "무엇을 바꾸고 싶은가요?"}</p></div>
+          <div><span>02</span><strong>{state.automationsEnabled ? "AI와 스킬 만들기" : "함께 만들기"}</strong><p>{state.automationsEnabled ? "필요한 것만 하나씩 물어봐요." : copy.stepTwo}</p></div>
+          <div><span>03</span><strong>{state.automationsEnabled ? "확인하고 실행하기" : "직접 검토하기"}</strong><p>{state.automationsEnabled ? "내용을 확인한 뒤 직접 승인해요." : "결과를 확인하고 내 것으로."}</p></div>
         </div>
         {state.account?.status === "signedIn" && <button type="button" className="studio-text-button" data-testid="open-instructor-mode" disabled={state.checking} onClick={() => guard(() => postToHost({ type: "openInstructorMode" }))}>강사 모드 열기</button>}
       </section>
