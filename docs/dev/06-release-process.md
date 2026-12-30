@@ -513,16 +513,26 @@ If a public release is broken:
    gh api repos/hypeproof/hypeproof-studio-releases/releases/latest --jq .tag_name
    ```
 
+   All releases in the mirror have the same creation date, and GitHub uses that date to choose
+   the latest one. So the mirror can give a wrong version. Then set the last public version there:
+
+   ```bash
+   gh release edit <last public v tag> --repo <the place that is wrong> --latest
+   ```
+
+   Read both places again.
 4. Revert the cause on `main` with a PR.
 5. Release the fix with a higher version number: through the [hotfix](#hotfix) process from the
    last version that is still public, or with the next normal release. Close the
    `release-blocker` issue when the fix is in. The normal release waits for that.
 
 A withdrawal stops new downloads. A computer that has already downloaded the broken version
-still installs it at the next quit, and a computer that runs it keeps it until the fix arrives.
+can still install it at the next quit. A Studio version that contains #5471 removes that download
+at its next check (30 seconds after the start, then every 4 hours). A computer that already runs
+the broken version keeps it until the fix arrives.
 
-Do not set an older version as the latest release by hand. Users who already updated may not
-go back to it, because the updater installs only a higher version.
+Do not use `--latest` to bring users back to an older version: the updater installs only a higher
+one. Use it only in step 3, after the broken version is marked as a prerelease.
 
 Keep the previous release artifact until the new release completes at least one workshop
 or rehearsal. If the Service contract changed, the rollback must also keep token and
