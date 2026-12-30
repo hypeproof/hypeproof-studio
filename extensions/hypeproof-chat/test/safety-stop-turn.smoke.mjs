@@ -29,7 +29,8 @@ const baseProfile = { profile_id: 'test', safety_help_lines: true, tools: { web_
 function fixture({ activity_kind, route, failure }) {
   const resolvedProfile = { ...copy(baseProfile), activity_kind, coach_runtime: route };
   const posts = [], history = [], turns = [], ends = [];
-  const refuse = async () => { throw failure(module.exports); };
+  const queue = [failure].flat();
+  const refuse = async () => { throw (queue.length > 1 ? queue.shift() : queue[0])(module.exports); };
   const runtime = { sdk: refuse, proxy: refuse, fetchSeed: refuse };
   const values = { coachRuntime: route, proxyUrl: 'http://127.0.0.1:1/v1' };
   const vscode = { env: { appName: 'HypeProof Studio' }, ProgressLocation: { Notification: 15 },
@@ -89,6 +90,13 @@ for (const route of ['agent-sdk', 'proxy']) {
     const f = await run({ activity_kind: 'classroom', route, failure: technical });
     const seen = copy(f.M.turnObservations(f.turns[0]));
     assert.ok(seen.some(o => o.kind === 'error' && o.payload.blocking === true), 'control: a real error is a blocking fault');
+  });
+  test(`${route}: a real fault after two safety stops still reaches the class board`, async () => {
+    const stop = stops[route]('help'), f = fixture({ activity_kind: 'classroom', route, failure: [stop, stop, technical] });
+    for (let n = 1; n <= 3; n++) await f.h.handleMessage({ type: 'sendMessage', text: '페이지 만들어 줘', history: [], toolMode: 'auto', userMessageId: `u-${++seq}` });
+    const seen = f.turns.map(t => copy(f.M.turnObservations(t)));
+    assert.deepEqual(seen.slice(0, 2), [[], []], 'the stops report nothing');
+    assert.ok(seen[2].some(o => o.kind === 'error' && o.payload.blocking === true), 'the fault does');
   });
   test(`${route}: a safety stop raises no notice while the chat is hidden; a real error does`, async () => {
     for (const tag of ['help', 'block']) {

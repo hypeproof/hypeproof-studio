@@ -1113,6 +1113,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 .hps-safety-title { margin: 0 0 var(--ds-c-studio-styles-space-13); font-size: var(--ds-c-studio-styles-type-17); font-weight: var(--ds-c-studio-styles-typography-7); }
 .hps-safety-msg, .hps-safety-intro { margin: 0 0 var(--ds-c-studio-styles-space-15); font-size: var(--ds-c-studio-styles-type-17); overflow-wrap: anywhere; }
 .hps-safety-lines { list-style: none; margin: 0 0 var(--ds-c-studio-styles-space-15); padding: 0; display: flex; flex-wrap: wrap; gap: var(--ds-c-studio-styles-space-13) var(--ds-c-studio-styles-space-20); font-size: var(--ds-c-studio-styles-type-17); }
+.hps-safety-lines > li { flex: 0 0 100%; }
 .hps-safety-number { font-size: var(--ds-c-studio-styles-type-13); font-weight: var(--ds-c-studio-styles-typography-7); font-variant-numeric: tabular-nums; user-select: text; white-space: nowrap; }
 .hps-safety-note { display: inline-block; user-select: text; word-break: keep-all; }
 .hps-safety-dismiss {

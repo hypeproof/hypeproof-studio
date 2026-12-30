@@ -96,6 +96,7 @@ const checks = {
     if (value(css, ".hps-safety-number", "user-select") !== "text") bad.push("number not selectable");
     if (value(css, ".hps-safety-note", "display") !== "inline-block") bad.push("dialling note may split between the area code and the number");
     if (value(css, ".hps-safety-note", "white-space") === "nowrap") bad.push("dialling note cannot wrap in a narrow column");
+    if (value(css, ".hps-safety-lines > li", "flex") !== "0 0 100%") bad.push("the numbers share one line in a wide window");
     if (value(css, ".hps-safety-lines", "flex-wrap") !== "wrap") bad.push("lines do not wrap");
     if (value(css, ".hps-safety-msg", "overflow-wrap") !== "anywhere") bad.push("long sentence may overflow");
     return bad;
@@ -139,6 +140,7 @@ const mutations = {
     [S, "user-select: text; white-space: nowrap; }", "user-select: none; white-space: nowrap; }"],
     [S, "user-select: text; word-break: keep-all; }", "user-select: text; white-space: nowrap; }"],
     [S, ".hps-safety-note { display: inline-block; ", ".hps-safety-note { "],
+    [S, ".hps-safety-lines > li { flex: 0 0 100%; }", ""],
   ],
   "close button: 44px target and a hugging focus ring": [
     [S, "min-width: 44px; min-height: 44px; padding: 6px 14px;", "min-width: 44px; min-height: 32px; padding: 6px 14px;"],
