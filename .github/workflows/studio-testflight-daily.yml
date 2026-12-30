@@ -31,20 +31,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 apps/studio-native/scripts/testflight-daily.py start
   # Not on `workflow_run`: GitHub sent no such event for our runs that the workflow token had started, and `start` uses it.
-  # Runs also when the start is switched off, so that an open issue still closes.
+  # Runs also when the start failed, to say so, and when it is switched off, so that an open issue still closes.
   report:
-    if: github.ref == 'refs/heads/main'
+    needs: start
+    if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: read
       contents: read
-      issues: write   # the one issue
+      issues: write   # one issue for a failed upload, one for a failed start
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Write or close the one issue
+      - name: Write or close the issues
         env:
           GH_TOKEN: ${{ github.token }}
+          START_RESULT: ${{ needs.start.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 apps/studio-native/scripts/testflight-daily.py report

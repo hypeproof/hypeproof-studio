@@ -17,7 +17,7 @@ def load(name):
 
 daily, gate = load('testflight-daily'), load('verify-native-candidate')
 OLD, NEW, CONTROL = 'a' * 40, 'b' * 40, 'c' * 40
-APP = 'apps/studio-native/ios/App/StudioModel.swift'
+PARTS = {'App': '1' * 40, 'Sources': '2' * 40, 'Tests': '3' * 40, 'UITests': '4' * 40, 'docs': '5' * 40, 'NOTES.md': '6' * 40}
 
 
 NOW = datetime.datetime(2026, 12, 25, 12, tzinfo=datetime.timezone.utc)
@@ -26,16 +26,25 @@ NO_MAC = {'name': 'upload (ios)', 'conclusion': 'cancelled', 'runner_name': '', 
 REFUSED = {'name': 'upload (ios)', 'conclusion': 'failure', 'runner_name': 'xcode-27-1', 'steps': [{'name': 'Archive'}]}
 
 
+def folder(**changed):
+    return [{'name': name, 'sha': sha} for name, sha in {**PARTS, **changed}.items()]
+
+
+def named(source, platform='ios'):
+    return {'name': f'upload ({platform}) {source}', 'conclusion': 'success', 'runner_name': 'xcode-27-1', 'steps': [{}]}
+
+
 def upload(id=1, conclusion='success', status='completed', title='', hours=48):
     return {'id': id, 'conclusion': conclusion, 'status': status, 'display_title': title, 'html_url': f'https://example.invalid/{id}',
             'created_at': (NOW - datetime.timedelta(hours=hours)).isoformat().replace('+00:00', 'Z')}
 
 
 class Decide(unittest.TestCase):
-    def decide(self, green={'head_sha': NEW}, uploads=None, names=(f'studio-testflight-ios-{OLD}',), files=(APP,), status='ahead', jobs=(NO_MAC,)):
+    def decide(self, green={'head_sha': NEW}, uploads=None, names=(f'studio-testflight-ios-{OLD}',), new=None, status='ahead', jobs=(NO_MAC,), files=()):
+        sources = {OLD: folder(), NEW: folder(App='9' * 40) if new is None else new}
         return daily.decide(green, [upload()] if uploads is None else uploads, lambda run: list(names),
                             lambda old, new: {'status': status, 'files': [{'filename': f} for f in files]},
-                            lambda run: list(jobs), NOW)
+                            lambda run: list(jobs), sources.__getitem__, NOW)
 
     def test_a_changed_green_app_is_uploaded(self):
         self.assertEqual(self.decide()[0], NEW)
@@ -45,9 +54,21 @@ class Decide(unittest.TestCase):
         self.assertIsNone(self.decide(green={'head_sha': OLD})[0])
         for status in ('behind', 'diverged', 'identical', None):
             self.assertIsNone(self.decide(status=status)[0])
-        self.assertIsNone(self.decide(files=('apps/studio-native/ios/Tests/A.swift', 'apps/studio-native/ios/UITests/B.swift',
-                                             'apps/studio-native/android/app/build.gradle', 'scripts/release/create.mjs'))[0])
-        self.assertEqual(self.decide(files=('docs/x.md',) * 300)[0], NEW)  # a full page may hide an app file
+        self.assertIsNone(self.decide(new=folder())[0])
+        self.assertIsNone(self.decide(new=folder(**{name: '8' * 40 for name in ('Tests', 'UITests', 'docs', 'NOTES.md')}))[0])
+
+    def test_a_long_file_list_neither_makes_nor_hides_an_app_change(self):
+        other = tuple(f'docs/{n}.md' for n in range(300))
+        self.assertIsNone(self.decide(files=other, new=folder())[0])
+        source, reason = self.decide(files=other, new=folder(Sources='9' * 40))
+        self.assertEqual(source, NEW); self.assertIn('Sources', reason)
+        self.assertEqual(self.decide(new=folder(Added='9' * 40))[0], NEW)
+        self.assertEqual(self.decide(new=[e for e in folder() if e['name'] != 'App'])[0], NEW)
+
+    def test_an_app_folder_that_cannot_be_read_in_full_stops_it(self):
+        for entries in ({'message': 'Not Found'}, [], folder()[2:], folder() * 200, [{'name': 'App', 'sha': None}]):
+            with self.assertRaises(daily.Unreadable):
+                self.decide(new=entries)
 
     def test_one_upload_at_a_time_and_at_most_three_tries_per_source(self):
         self.assertIsNone(self.decide(uploads=[upload(2, None, 'queued'), upload()])[0])
@@ -66,6 +87,26 @@ class Decide(unittest.TestCase):
         self.assertEqual(self.decide(uploads=[upload(2, title=other, hours=21)])[0], NEW)
         with self.assertRaises(daily.Unreadable):
             self.decide(uploads=[{**upload(2, title=other), 'created_at': None}])
+
+    def test_the_last_source_is_known_after_its_artifact_has_expired(self):
+        quiet = [upload(hours=24 * 40)]
+        with self.assertRaises(daily.Unreadable):  # a run from before the job name, with its artifact gone
+            self.decide(uploads=quiet, names=(), jobs=({'name': 'upload (ios)', 'conclusion': 'success'},))
+        self.assertEqual(self.decide(uploads=quiet, names=(), jobs=(named(OLD),))[0], NEW)
+        self.assertIsNone(self.decide(uploads=quiet, names=(), jobs=(named(NEW),))[0])
+        self.assertIsNone(self.decide(uploads=quiet, jobs=(named(NEW),))[0])  # the job name wins over the artifact
+        with self.assertRaises(daily.Unreadable):
+            self.decide(uploads=quiet, names=(), jobs=(named(OLD), named(NEW)))
+        # Recovery from that stop: one later upload by hand names its source again.
+        self.assertEqual(daily.last_uploaded([upload(2), *quiet], lambda run: [named(NEW)] if run == 2 else [], lambda run: []), NEW)
+
+    def test_the_last_upload_before_the_job_name_is_known(self):
+        (run, source), = daily.BEFORE_JOB_NAMES.items()
+        self.assertEqual(daily.last_uploaded([upload(run)], lambda run: [{'name': 'upload (ios)'}], lambda run: []), source)
+
+    def test_a_job_that_names_its_source_still_counts_as_refused_or_without_a_mac(self):
+        for job, answer in ((REFUSED, 'refused'), (NO_MAC, 'no-mac')):
+            self.assertEqual(daily.upload_job([{**job, 'name': named(NEW)['name']}]), answer)
 
     def test_an_unknown_last_upload_stops_it(self):
         for kwargs in ({'names': ()}, {'uploads': []}, {'uploads': [upload(1, 'failure')]},
@@ -124,6 +165,49 @@ class Report(unittest.TestCase):
         self.assertIn('did not pass', daily.report_text(upload(7, 'failure', title=DAILY), [{'name': 'native-candidate', 'conclusion': 'failure'}]))
 
 
+class ReportStart(unittest.TestCase):
+    def run_report(self, result, issues=()):
+        calls = []
+
+        def gh(*args):
+            calls.append(args)
+            return daily.json.dumps(list(issues))
+        keep, daily.gh = daily.gh, gh
+        try:
+            daily.report_start(result, 'https://example.invalid/run')
+        finally:
+            daily.gh = keep
+        return [c for c in calls if c[1] != 'list']
+
+    def test_one_issue_while_starts_fail_closed_by_one_that_works(self):
+        ours = {'number': 5, 'title': daily.START_TITLE, 'body': daily.START_MARKER, 'state': 'OPEN', 'comments': []}
+        for result in ('failure', 'cancelled'):
+            created, = self.run_report(result)
+            self.assertEqual(created[:2], ('issue', 'create')); self.assertIn('https://example.invalid/run', created[-1])
+            self.assertEqual(self.run_report(result, [ours]), [])
+            self.assertEqual(self.run_report(result, [{**ours, 'state': 'CLOSED'}])[0][:2], ('issue', 'create'))
+            self.assertEqual(self.run_report(result, [{**ours, 'body': 'by hand'}])[0][:2], ('issue', 'create'))
+        self.assertEqual([c[:3] for c in self.run_report('success', [ours])], [('issue', 'close', '5')])
+        self.assertEqual(self.run_report('success'), [])
+        self.assertEqual(self.run_report('skipped', [ours]), [])
+
+    def test_a_start_failure_is_written_even_when_the_uploads_cannot_be_read(self):
+        done = []
+
+        def broken(path):
+            raise daily.subprocess.CalledProcessError(1, 'gh')
+        keep = daily.report_start, daily.api, dict(daily.os.environ)
+        daily.report_start, daily.api = lambda *args: done.append(args), broken
+        daily.os.environ.update(START_RESULT='failure', RUN_URL='url')
+        try:
+            with self.assertRaises(daily.subprocess.CalledProcessError):
+                daily.main(['report'])
+        finally:
+            daily.report_start, daily.api = keep[:2]
+            daily.os.environ.clear(); daily.os.environ.update(keep[2])
+        self.assertEqual(done, [('failure', 'url')])
+
+
 class Request(unittest.TestCase):
     def test_the_upload_workflow_accepts_the_request_as_an_internal_build_of_that_source(self):
         fields = daily.request(NEW, CONTROL)
@@ -143,7 +227,11 @@ class Request(unittest.TestCase):
             self.assertIn(f'      {field}:', flow)
         self.assertIn("name: studio-testflight-${{ matrix.platform }}-${{ inputs.expected_sha || github.sha }}", flow)
         self.assertIn("format('studio-testflight:{0}:{1}', inputs.operation_id", flow)
+        self.assertIn("    name: upload (${{ matrix.platform }}) ${{ inputs.expected_sha || github.sha }}\n", flow)
+        self.assertEqual(daily.UPLOAD_JOB.fullmatch(f'upload (ios) {NEW}')[1], NEW)
         ours = (ROOT / '.github/workflows/studio-testflight-daily.yml').read_text()
+        self.assertIn("    needs: start\n    if: always() && github.ref == 'refs/heads/main'\n", ours)
+        self.assertIn('START_RESULT: ${{ needs.start.result }}\n', ours)
         self.assertNotIn('\n  workflow_run:', ours)  # not sent for a run the workflow token started
         self.assertIn('testflight-daily.py report\n', ours)
         self.assertNotIn('secrets.', ours)

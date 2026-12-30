@@ -67,6 +67,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   upload:
+    # The full source stays readable here after the artifact is gone; testflight-daily.py reads it.
+    name: upload (${{ matrix.platform }}) ${{ inputs.expected_sha || github.sha }}
     needs: native-candidate
     if: github.repository == 'hypeproof/hypeproof-studio'
     environment: apple-native-preview

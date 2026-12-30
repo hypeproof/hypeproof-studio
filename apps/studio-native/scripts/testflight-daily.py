@@ -8,18 +8,21 @@ signing rules. External testers and the App Store stay deliberate steps: the aud
 It starts an upload only when all of this holds:
   - the newest successful `Studio native mobile` push run on main names a source other than the last uploaded one, and
     the last uploaded source is its ancestor (never backwards);
-  - a file that goes into the iPhone app changed between the two (APP_PATHS);
+  - a part of the iPhone source that goes into the app differs between the two (app_parts);
   - no upload is queued or running;
   - this script started no upload in the last DAY_HOURS hours;
   - no upload job of this source ran and failed: when Apple refuses a build, it refuses it again. A try that never got a
     Mac may be repeated, MAX_TRIES times in all.
+The upload job carries the full source in its name (`upload (ios) <sha>`). A run keeps its job names far longer than the
+14 days of its artifact, so a quiet month does not stop this.
 How the last upload ended is read at the next daily start (`report`): a failed one goes on one open issue, once, and the
 next successful upload closes it. The next change of the app is a new source and is tried again.
-Anything it cannot read stops it with an error; it never guesses.
+Anything it cannot read stops it with an error; it never guesses. `report` writes that on an issue of its own, which the
+next start that works closes.
 
   GH_TOKEN=... python3 testflight-daily.py plan    # reads only
   GH_TOKEN=... python3 testflight-daily.py start   # the same decision, then the start
-  GH_TOKEN=... python3 testflight-daily.py report  # the last finished upload: writes or closes the one issue
+  GH_TOKEN=... python3 testflight-daily.py report  # START_RESULT and the last finished upload: writes or closes their issues
 """
 from __future__ import annotations
 import datetime
@@ -37,9 +40,14 @@ MAX_TRIES = 3
 DAY_HOURS = 20  # one a day; GitHub starts a schedule hours late, never the same number of hours
 MARKER = '<!-- hps-testflight-daily-failure:v1 -->'
 TITLE = 'The daily iPhone upload to TestFlight failed'
-# What xcodebuild archives. The test targets are not in the app.
-APP_PATHS = 'apps/studio-native/ios/'
-NOT_APP = ('apps/studio-native/ios/Tests/', 'apps/studio-native/ios/UITests/')
+START_MARKER = '<!-- hps-testflight-daily-start-failure:v1 -->'
+START_TITLE = 'The daily iPhone upload could not be started'
+# What xcodebuild archives. The test targets and the notes are not in the app.
+APP_PATH = 'apps/studio-native/ios'
+NOT_APP = {'Tests', 'UITests', 'docs'}
+UPLOAD_JOB = re.compile(r'upload \(ios\) ([0-9a-f]{40})')
+# The last upload before the job name carried the source, read from its artifact on 2026-12-30.
+BEFORE_JOB_NAMES = {52290311610: 'e192c8be49057cad066a8fa0641abdabbc8b4100'}
 ARTIFACT = re.compile(r'studio-testflight-ios-([0-9a-f]{40})')
 SHA = re.compile(r'[0-9a-f]{40}')
 
@@ -65,20 +73,31 @@ def started(run):
         raise Unreadable('an upload run has no readable start') from exc
 
 
-def app_files(files):
-    return [f for f in files if f.startswith(APP_PATHS) and not f.startswith(NOT_APP)]
+def app_parts(entries):
+    """Name -> Git object of each part of the app source. A folder's object changes with any file below it, so this has no
+    length limit, unlike the file list of a comparison (300)."""
+    if not isinstance(entries, list) or len(entries) >= 1000:
+        raise Unreadable('the iPhone source folder cannot be read in full')
+    parts = {e['name']: full_sha(e['sha']) for e in entries if e['name'] not in NOT_APP and not e['name'].endswith('.md')}
+    if not parts:
+        raise Unreadable('the iPhone source folder is empty')
+    return parts
 
 
 def operation(source):
     return 'daily-' + full_sha(source)[:12]
 
 
-def last_uploaded(runs, artifacts_of):
-    """Source of the newest successful upload. The run's own head is the control commit, so the artifact names it."""
+def last_uploaded(runs, jobs_of, artifacts_of):
+    """Source of the newest successful upload. The run's own head is the control commit, so the job name says it. For a run
+    from before the job name did, the artifact says it while it exists."""
     for run in runs:
         if run.get('conclusion') != 'success':
             continue
-        found = {m[1] for m in (ARTIFACT.fullmatch(name) for name in artifacts_of(run['id'])) if m}
+        found = {m[1] for m in (UPLOAD_JOB.fullmatch(job.get('name') or '') for job in jobs_of(run['id'])) if m}
+        if not found and run['id'] in BEFORE_JOB_NAMES:
+            return BEFORE_JOB_NAMES[run['id']]
+        found = found or {m[1] for m in (ARTIFACT.fullmatch(name) for name in artifacts_of(run['id'])) if m}
         if len(found) != 1:
             raise Unreadable(f"upload run {run['id']} does not name exactly one source")
         return found.pop()
@@ -98,14 +117,14 @@ def is_daily(run):
     return ':daily-' in (run.get('display_title') or '')
 
 
-def decide(green, uploads, artifacts_of, compare, jobs_of, now):
+def decide(green, uploads, artifacts_of, compare, jobs_of, source_of, now):
     """Pure. (source or None, reason). green: newest successful native push run on main; uploads: newest first."""
     if green is None:
         return None, 'no successful native run on main'
     source = full_sha(green.get('head_sha'))
     if any(run.get('status') != 'completed' for run in uploads):
         return None, 'an upload is already queued or running'
-    uploaded = last_uploaded(uploads, artifacts_of)
+    uploaded = last_uploaded(uploads, jobs_of, artifacts_of)
     if source == uploaded:
         return None, f'{source[:9]} is already uploaded'
     for run in uploads:
@@ -116,15 +135,13 @@ def decide(green, uploads, artifacts_of, compare, jobs_of, now):
         return None, f'the upload of {source[:9]} ran and failed; waiting for a new source'
     if len(tries) >= MAX_TRIES:
         return None, f'{source[:9]} was started {len(tries)} times without success'
-    proof = compare(uploaded, source)
-    if proof.get('status') != 'ahead':
+    if compare(uploaded, source).get('status') != 'ahead':
         return None, f'{source[:9]} is not newer than the uploaded {uploaded[:9]}'
-    files = [f['filename'] for f in proof.get('files', [])]
-    changed = app_files(files)
-    # The compare answer ends at 300 files. A full page may hide an app file, so it counts as a change.
-    if not changed and len(files) < 300:
-        return None, f'no iPhone app file changed since {uploaded[:9]}'
-    return source, f'{len(changed)} iPhone app file(s) changed since {uploaded[:9]}'
+    old, new = app_parts(source_of(uploaded)), app_parts(source_of(source))
+    changed = sorted(name for name in old.keys() | new.keys() if old.get(name) != new.get(name))
+    if not changed:
+        return None, f'the iPhone app source is the same as in {uploaded[:9]}'
+    return source, f"changed since {uploaded[:9]}: {', '.join(changed)}"
 
 
 def request(source, workflow):
@@ -152,14 +169,33 @@ def last_finished(uploads):
                  and (run.get('conclusion') == 'success' or is_daily(run))), None)
 
 
+def our_issues(title, marker):
+    # Only issues this script opened: by the marker and by the author it has here. A user cannot set that author.
+    found = json.loads(gh('issue', 'list', '--repo', REPOSITORY, '--state', 'all', '--author', 'app/github-actions',
+                          '--search', f'"{title}" in:title', '--limit', '20', '--json', 'number,title,body,state,comments'))
+    return [i for i in found if i['title'] == title and marker in i['body']]
+
+
+def report_start(result, url):
+    """The start job itself failed: one open issue, not one more line twice a day. The next start that works closes it."""
+    if result not in ('success', 'failure', 'cancelled'):
+        return  # skipped: switched off
+    open_ones = [i['number'] for i in our_issues(START_TITLE, START_MARKER) if i['state'] == 'OPEN']
+    if result == 'success':
+        for number in open_ones:
+            gh('issue', 'close', str(number), '--repo', REPOSITORY, '--comment', f'A later start worked: {url}')
+    elif not open_ones:
+        gh('issue', 'create', '--repo', REPOSITORY, '--title', START_TITLE, '--body',
+           f"{START_MARKER}\nThe daily start ended with an error, so no iPhone build goes to TestFlight by itself until a start works again.\n\n"
+           f"First failed run: {url}\n\nThe last line of its `start` job says why. If it cannot read the last uploaded source, one upload by hand "
+           f"(`{UPLOAD}`) repairs it.")
+
+
 def report(uploads):
     run = last_finished(uploads)
     if run is None:
         return
-    # Only the issue this script opened: by its marker and by the author it has here. A user cannot set that author.
-    found = json.loads(gh('issue', 'list', '--repo', REPOSITORY, '--state', 'all', '--author', 'app/github-actions',
-                          '--search', f'"{TITLE}" in:title', '--limit', '20', '--json', 'number,title,body,state,comments'))
-    ours = [i for i in found if i['title'] == TITLE and MARKER in i['body']]
+    ours = our_issues(TITLE, MARKER)
     open_ones = [i['number'] for i in ours if i['state'] == 'OPEN']
     if run['conclusion'] == 'success':
         for number in open_ones:
@@ -179,6 +215,8 @@ def report(uploads):
 def main(argv):
     if argv not in (['plan'], ['start'], ['report']):
         raise SystemExit('usage: testflight-daily.py plan|start|report')
+    if argv == ['report']:  # before anything that may fail for the same reason as the start did
+        report_start(os.environ['START_RESULT'], os.environ['RUN_URL'])
     uploads = api(f'actions/workflows/{UPLOAD}/runs?per_page=50')['workflow_runs']
     if argv == ['report']:
         return report(uploads)
@@ -188,6 +226,7 @@ def main(argv):
         lambda run: [a['name'] for a in api(f'actions/runs/{run}/artifacts?per_page=100')['artifacts']],
         lambda old, new: api(f'compare/{old}...{new}'),
         lambda run: api(f'actions/runs/{run}/jobs?per_page=100')['jobs'],
+        lambda sha: api(f'contents/{APP_PATH}?ref={sha}'),
         datetime.datetime.now(datetime.timezone.utc))
     line = f"{'upload ' + source if source else 'nothing to upload'}: {reason}"
     print(line)

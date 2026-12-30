@@ -189,7 +189,9 @@ supported. Correlated run names are `studio-testflight:<operation_id>:<request_d
 
 `studio-testflight-daily.yml` starts that workflow once a day by itself (`scripts/testflight-daily.py`): the newest
 source with a green native push run on `main`, only when an app file changed since the last upload, always for internal
-testers. External testers and the App Store stay deliberate steps. A build that ran and failed is not sent again; the next daily start writes it on one issue. Pause it with the repository variable
+testers. External testers and the App Store stay deliberate steps. A build that ran and failed is not sent again; the next daily start writes it on one issue. A start that
+itself fails gets an issue of its own. The source of the last upload is read from the name of its upload job
+(`upload (ios) <sha>`), not from the artifact, which expires after 14 days. Pause it with the repository variable
 `STUDIO_TESTFLIGHT_DAILY=off`.
 
 The native gate artifact includes `deployment_request`, `release_run_id` and
