@@ -204,6 +204,6 @@ test('a class that is over or not open is told by the Service\'s own code, also 
  // Stop while the question is out: nothing is posted afterwards.
  let release; hold=new Promise(r=>{release=r;}); answer=[403,door.lesson_over]; asked=0; f.posts.length=0;
  const ctrl=new AbortController(); const run=f.h.handleSendError(bare(),'turn',{profile:{activity_kind:'classroom'},proxyUrl,token:'t',signal:ctrl.signal});
- while(!asked)await new Promise(r=>setTimeout(r,5)); ctrl.abort(); release(); await run;
+ while(!asked)await new Promise(r=>setTimeout(r,5)); const stopped=Date.now(); ctrl.abort(); await run; assert.ok(Date.now()-stopped<2000,'Stop ends the question at once'); release();
  assert.equal(f.posts.filter(m=>m.type==='streamError').length,0);
 });

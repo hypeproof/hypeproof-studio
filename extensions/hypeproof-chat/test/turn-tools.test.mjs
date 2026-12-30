@@ -375,6 +375,12 @@ test('a class that is not open gives the words back; when it opens again the sam
     // A turn that had begun to answer is kept in the conversation instead.
     if (partial) { assert.equal(back, -1); assert.ok(f.history.some(item => item.content === '점프를 높여 줘')); continue; }
     assert.equal(f.posts.filter(event => event.type === 'inputRejected').length, 1); assert.equal(f.posts[back].text, '점프를 높여 줘');
+    assert.equal(f.posts[back].notice, undefined, 'nothing was attached');
+    // An attached file went with the refused message: the words come back with one sentence about it.
+    f.posts.length = 0; f.h.pendingFileAttachment = { preview: { name: 'a.txt' }, modelText: 'file text', root: f.root };
+    f.h.takeFileAttachment = () => { f.h.pendingFileAttachment = null; return 'file text'; };
+    await f.h.handleMessage({ type: 'sendMessage', text: '이 파일 봐 줘', history: [], toolMode: 'auto', userMessageId: 'closed-file' });
+    assert.equal(f.posts.find(event => event.type === 'inputRejected').notice, '함께 붙인 사진이나 파일은 다시 붙여 주세요.');
     f.runtime.sdk = answer; f.posts.length = 0;
     await f.h.handleMessage({ type: 'refreshAccess' });
     await f.h.handleMessage({ type: 'sendMessage', text: '점프를 높여 줘', history: [], toolMode: 'auto', userMessageId: 'closed-2' });

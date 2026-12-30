@@ -365,7 +365,7 @@ import { CapabilityChangeTracker, lessonCapabilityRows, seatAiCapabilities, type
 import { LessonSettingsChangeTracker, lessonSettingsChangeApplies, type LessonSettingsNotice } from "./lessonSettingsChange";
 import { buildPageAttachment, type PageAttachmentPreview } from "./pageContext";
 import { RemovalSlot, validUndoId } from "./removalUndo";
-import { fileAttachAllowed, readWorkspaceTextFile, FILE_REFUSAL_COPY, FILE_RETRY_NOTICE, ASK_ABOUT_FILE_CONTEXT_KEY } from "./fileAttachment";
+import { fileAttachAllowed, readWorkspaceTextFile, FILE_REFUSAL_COPY, FILE_RETRY_NOTICE, ATTACH_AGAIN_NOTICE, ASK_ABOUT_FILE_CONTEXT_KEY } from "./fileAttachment";
 import { acceptMaterialMarks, CONTEXT_EXCLUSION_COPY, rebuiltContext, rememberMaterialMark, replayHistory, sentMaterialIds, withExclusion } from "./contextExclusion";
 import { addMaterialDrop, addMaterialFile, checkMaterialUrl, listMaterialFolder, loadManifest, materialsManifestFile, materialsView, saveManifest, selectedMaterialsText, unavailableSelected, withLearnerItem, withoutItem, MATERIALS_COPY, MATERIALS_MAX_SELECTED, type MaterialsView } from "./activityMaterials";
 import { chatUpdateOffer, classUpdateHold, freezeHoldsUpdate, updateFreeze } from "./updateCheckerHelpers";
@@ -634,10 +634,10 @@ function sendEvidence(err: unknown): FailureEvidence {
  * REQ-KNOW-68 — the Service's own word that the class of this seat is over or not open, or null. The agent program hands on only the
  * sentence of a refusal, not its code; then the Service is asked once for the code. Any other answer changes nothing.
  */
-async function classClosedEvidence(err: unknown, profile: ResolvedProfile | null | undefined, current?: { proxyUrl: string; token?: string }): Promise<FailureEvidence | null> {
+async function classClosedEvidence(err: unknown, profile: ResolvedProfile | null | undefined, current?: { proxyUrl: string; token?: string; signal?: AbortSignal }): Promise<FailureEvidence | null> {
   if (profile?.activity_kind !== "classroom") return null;
   let evidence: FailureEvidence | null = sendEvidence(err);
-  if (evidence.status === 403 && !evidence.code && !evidence.type && !evidence.kind && current?.token) evidence = await readSeatRefusal(current.proxyUrl, current.token);
+  if (evidence.status === 403 && !evidence.code && !evidence.type && !evidence.kind && current?.token) evidence = await readSeatRefusal(current.proxyUrl, current.token, current.signal);
   const cause = evidence && activityFailure(evidence, "classroom")?.cause;
   return cause && CLASS_CLOSED_CAUSES.includes(cause) ? evidence : null;
 }
@@ -12190,7 +12190,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
       // No class is open: the request was never taken up, so its words go back into the input (the two cases above did that already).
       if (this.classClosedTurn === streamId && !ctrl.signal.aborted && !failedPartial && assistantText.length === 0 && mode !== 'web-search' && !versionOf) {
-        await this.post({ type: 'inputRejected', text, images, toolMode: mode });
+        // A photo already saved to the work folder and an attached file do not come back with the words: say so.
+        const attached = attachmentNames.length > 0 || this.fileTurnIds?.has(userId) || this.materialTurnIds?.has(userId);
+        await this.post({ type: 'inputRejected', text, images, toolMode: mode, ...(attached ? { notice: ATTACH_AGAIN_NOTICE } : {}) });
       }
       // #1298 — revert model choice if a direct-entry model caused this turn to fail.
       await this._instructorMode.revertModelOnTurnError(c => Promise.resolve(this.context.workspaceState.update('hps.modelChoice', c)));
