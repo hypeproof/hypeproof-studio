@@ -10,7 +10,7 @@ let fail = 0;
 const is = (name: string, got: string, want: string) => { const good = got === want; console.log(`  ${good ? "ok  " : "FAIL"} ${name}${good ? "" : `: ${got}`}`); if (!good) fail++; };
 
 is("no light on this seat", draw(null), "");
-is("dark", words(draw({})), "선생님, 도와주세요");
+is("dark", words(draw({})), "선생님 조용히 부르기");
 is("sending", words(draw({ phase: "sending" })), "보내는 중이에요.");
 is("sent names the card at once", words(draw({ phase: "sent" })), "선생님께 알렸어요. 노란 카드도 세워 주세요.|이제 괜찮아요");
 is("seen", words(draw({ phase: "coming" })), "선생님이 봤어요. 곧 갈게요.|이제 괜찮아요");
