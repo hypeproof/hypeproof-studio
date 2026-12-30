@@ -1,4 +1,5 @@
 // review-pr.sh --ops (#5355): prepare a local class run that instructor ops surfaces can work against.
+// The migration commands (migrations, ledger-sql, pending) serve every review-pr.sh run, with or without --ops (#5497).
 //
 //   node --import <worker-dir>/test/harness/loader.mjs --experimental-strip-types scripts/review-pr-ops.mjs \
 //     migrations <worker-dir>
@@ -47,7 +48,7 @@ export function assertLocalBase(baseUrl) {
   return u.origin;
 }
 
-// #5402 — review-pr.sh --ops keeps a record of the classroom migrations it applied to the local D1 and applies only
+// #5402 — review-pr.sh (with or without --ops, #5497) keeps a record of the classroom migrations it applied to the local D1 and applies only
 // the ones it has not recorded. A re-run on the same D1 then succeeds whatever a migration contains: an
 // `ALTER TABLE … ADD COLUMN` cannot be written to be applied twice.
 export const MIGRATION_LEDGER = "review_pr_migrations";
