@@ -73,6 +73,37 @@ for (const [route, activity_kind] of [['agent-sdk', 'classroom'], ['agent-sdk', 
     assert.ok(!g.sent[2].includes(STOPPED) && !g.sent[2].includes('첫답변'), 'and the same words are not sent with the next request');
   });
 
+  test(`${seat}: a stopped try takes the earlier tries with it, also when their words differ`, async () => {
+    const f = await fixture({ activity_kind, route, storeRoot: root(), failure: [stop, answer('다음답변')] });
+    await f.h.appendHistory([line('u1', 'user', `${STOPPED} 사진1`), line('a1', 'assistant', '첫답변'), line('u2', 'user', `${STOPPED} 사진1 사진2`, { retryOf: 'u1' }), line('a2', 'assistant', '둘째답변')]);
+    await retry(f, `${STOPPED} 사진1 사진2`, 'u2', 'u3'); await say(f, '다음질문', 'u4');
+    assert.equal(f.sent.length, 2); assert.ok(!f.sent[1].includes(STOPPED) && !f.sent[1].includes('첫답변') && !f.sent[1].includes('둘째답변'));
+  });
+
+  test(`${seat}: the last request that a new chat starts from is never a stopped one`, async () => {
+    for (const [end, last] of [[stop, '첫질문'], [technical, STOPPED]]) {
+      const f = await fixture({ activity_kind, route, storeRoot: root(), failure: [answer('첫답변'), end] });
+      await say(f, '첫질문', 'u1'); await say(f, STOPPED, 'u2');
+      assert.equal(f.h.lastRequestText(), last);
+    }
+  });
+
+  test(`${seat}: the stop is written in the conversation it was sent in, also when another one is open by then`, async () => {
+    let f, other; const dir = root();
+    const change = (M, args) => { other(); return stop(M, args); };
+    f = await fixture({ activity_kind, route, storeRoot: dir, failure: [answer('첫답변'), technical, change] });
+    const store = f.h.currentTaskStore?.(), own = store?.getView().activeTaskId;
+    if (store) { // Another account's tasks: a sign-out while the turn runs.
+      const second = new f.M.TaskWorkspaceStore(root(), 'scope-b'); await second.initialize();
+      other = () => { f.h.currentTaskStore = () => second; };
+    } else other = () => { f.h.nativeHistoryScope = 'task-b'; };
+    await say(f, '첫질문', 'u1'); await say(f, STOPPED, 'u2'); await retry(f, STOPPED, 'u2', 'u3');
+    assert.ok(f.sent[2].includes(STOPPED), 'control: the try was sent');
+    assert.equal(f.h.getHistory().length, 0, 'nothing is written in the other conversation');
+    if (store) f.h.currentTaskStore = () => store; else f.h.nativeHistoryScope = 'task-a';
+    assert.equal([...f.h.getHistory()].map(m => m.content).join(), ['첫질문', '첫답변'].join()); assert.ok(!everything(f, dir).includes(STOPPED)); if (store) assert.equal(store.getView().activeTaskId, own);
+  });
+
   if (activity_kind === 'personal') test(`${seat}: a goal summary (quest) never holds it`, async () => {
     for (const [end, held] of [[stop, false], [technical, true]]) {
       const f = await fixture({ activity_kind, route, storeRoot: root(), profile: { game: { template_tier: 'website' } }, failure: [answer('무엇을 만들까요?'), end] });

@@ -688,6 +688,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const scope = this.turnRequestScope();
     return [...this.getHistory(), ...[...(this.turnRequests ?? new Map()).values()].filter(value => value.scope === scope).map(value => value.message)];
   }
+  /** The request a new chat may start from: the last one, never a stopped one (REQ-CGP-LEARN-13). */
+  private lastRequestText(): string {
+    const stopped = this.stoppedTurns();
+    return this.retryMessages().filter(message => message.role === 'user' && !stopped.has(message.id)).at(-1)?.content ?? '';
+  }
   private rememberTurnRequest(text: string, mode: TurnToolMode, id?: string, retrySourceId?: string, editOf?: string): string {
     if (id !== undefined && (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id))) throw new TurnToolModeError('요청 식별자를 확인할 수 없습니다. 입력은 그대로 보관됩니다.');
     const userId = id ?? randomId();
@@ -5639,7 +5644,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     try {
       if (await this.context.secrets.get(TOKEN_KEY) !== token || !current()) return;
       const history = this.personalHandoffHistory();
-      const lastRequest = this.retryMessages().filter(m => m.role === 'user').at(-1)?.content ?? '';
+      const lastRequest = this.lastRequestText();
       this.personalContinuationPane?.dispose();
       this.personalContinuationPane = openPersonalContinuation({
         projectLabel: path.basename(this.resolveCoachCwd() ?? '') || '현재 작업',
@@ -10892,6 +10897,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // CGP-KNOW-R-029 — whether this turn belongs to a "기록 없이 묻기" task, taken once here: every writer below asks this
     // flag, not "the open task now".
     const temporaryTurn = this.inTemporaryTask();
+    // REQ-CGP-LEARN-13 — and the conversation it was sent in: a stop is written there, whatever is open by then.
+    const turnTaskStore = this.currentTaskStore?.(), turnTaskId = turnTaskStore?.getView().activeTaskId ?? undefined, turnHistoryKey = this.historyKey();
     let preflightComplete=false;
     const releasePower = workPower.acquire("coach-turn");
     try {
@@ -12213,9 +12220,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       spoolStatus = "error";
       spoolErrorKind = classifyTurnError(err);
       if (safetyStop) {
-        for (const id of retryRoot?.content === text ? [retryRoot.id, userId] : [userId]) await this.rememberStoppedTurn(id, temporaryTurn);
+        for (const id of retryRoot ? [retryRoot.id, userId] : [userId]) await this.rememberStoppedTurn(id, temporaryTurn);
         if (questGuide) this.questIntake.withdrawTurn(questTask);
-        if (retryRoot && userId !== retryRoot.id) await this.forgetStoppedTry(userId, shownAttemptId).catch(() => undefined);
+        if (retryRoot && userId !== retryRoot.id) await this.forgetStoppedTry({ store: turnTaskStore, taskId: turnTaskId, key: turnHistoryKey }, userId, shownAttemptId).catch(() => undefined);
       }
       { const e = err as { status?: unknown; kind?: unknown; requestId?: unknown }; opsFailure = { ...(typeof e?.status === "number" ? { status: e.status } : {}), ...(typeof e?.kind === "string" ? { code: e.kind } : {}), ...(typeof e?.requestId === "string" ? { requestId: e.requestId } : {}) }; }
       // #751 — a stop (the learner's or the instructor's) is judged by THIS turn's abort signal, not by the shape of what
@@ -13942,13 +13949,13 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     await this.post({ type: "contextTrim", boundaryId: trimBoundaryId(this.getHistory()) });
   }
 
-  private async forgetStoppedTry(id: string, shownAttemptId?: string): Promise<void> {
+  private async forgetStoppedTry(sentIn: { store?: TaskWorkspaceStore; taskId?: string; key: string }, id: string, shownAttemptId?: string): Promise<void> {
     const change = (messages: ChatMessage[]) => withoutStoppedTry(messages, id, shownAttemptId);
-    const taskStore = this.currentTaskStore?.(), taskId = taskStore?.getView().activeTaskId;
-    if (taskStore && taskId) {
-      await taskStore.rewriteConversation(taskId, change);
-      await this.post({ type: 'taskWorkspaceState', view: taskStore.getView() });
-    } else await this.context.workspaceState.update(this.historyKey(), change(this.getHistory()));
+    const { store, taskId, key } = sentIn;
+    if (store && taskId) {
+      await store.rewriteConversation(taskId, change);
+      if (store === this.currentTaskStore?.()) await this.post({ type: 'taskWorkspaceState', view: store.getView() });
+    } else await this.context.workspaceState.update(key, change(this.context.workspaceState.get<ChatMessage[]>(key) ?? []));
   }
 
   private async appendHistory(msgs: ChatMessage[]): Promise<void> {
