@@ -4227,7 +4227,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // A trial, free allowance or pass that ended is an account state the person was told about, not a fault.
     if (trialEnding(err, !!current?.profile?.pass) || freeDailyCapReached(err) || passSpentNotice(err) || accountAllowanceEnding(err) || (isFreeSeat(current?.profile) && freeProxyEnding(err))) return;
     if (moderationBlockOf(err)) {
-      this.noteProblem({ step: "safety", code: "safety_blocked", requestId: err instanceof ModerationBlockError ? err.requestId : undefined });
+      // A safety stop is Studio working as intended: never a repeated problem, never the report offer.
+      this.noteProblem({ step: "safety", code: "safety_blocked", requestId: err instanceof ModerationBlockError ? err.requestId : undefined }, { fault: false });
       return;
     }
     const evidence: FailureEvidence = err instanceof ProxyAuthError || err instanceof ProxyTransportError
@@ -4241,17 +4242,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   }
 
   /** Records one failure; sends the content-free signal when the setting is on; offers the form on a repeat. */
-  noteProblem(facts: FailureFacts): void {
+  noteProblem(facts: FailureFacts, { fault = true }: { fault?: boolean } = {}): void {
     // Hosts assembled without the constructor (unit tests) have no tracker and record nothing.
     if (!this.problemTracker) return;
     const version = this.context?.extension?.packageJSON?.version;
     const diagnostic = problemDiagnostic(facts, { appVersion: typeof version === "string" ? version : "unknown", platform: process.platform, arch: process.arch });
-    this.lastProblem = { diagnostic, at: Date.now() };
+    if (fault) this.lastProblem = { diagnostic, at: Date.now() };
     this.coachLine(`[problem] ${diagnostic.step} ${diagnostic.code}${diagnostic.http_status ? ` http ${diagnostic.http_status}` : ""}${diagnostic.request_id ? ` request ${diagnostic.request_id}` : ""}`);
     const note = this.problemTracker.note(diagnostic);
     if (note.send && autoProblemReportEnabled(this.context?.globalState)) {
       void postAutoReport(vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1"), diagnostic);
     }
+    if (!fault) return;
     if (note.offer) void this.post({ type: "problemReportOffer", offer: { reason: "repeat" } });
     this.doctor?.noteFailure();
   }
@@ -12661,7 +12663,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const requestId = err instanceof ModerationBlockError ? err.requestId : undefined;
       if (requestId) this.lastRequestId = requestId;
       const safetyNotice = safetyNoticeView(block, { helpLines: helpLinesEnabled(profile), audience: profileAudience(profile) });
-      await this.post({ type: "streamError", streamId, error: block.message, safetyNotice, retry: false, ...(requestId ? { requestId } : {}) });
+      await this.post({ type: "streamError", streamId, error: safetyNotice.message, safetyNotice, retry: false, ...(requestId ? { requestId } : {}) });
       return;
     }
     // REQ-KNOW-68: classify evidence before prose-only legacy notices. Preserve the seat

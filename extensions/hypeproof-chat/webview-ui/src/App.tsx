@@ -373,7 +373,9 @@ function reducer(state: State, action: Action): State {
         safetyNotice: action.safetyNotice ?? null,
         // #2442: typed allowance endings are access decisions, not broken turns. "오늘" only when the host says midnight reopens it.
         // A class seat has no pass, so its state never names one; the notice in the conversation says what to do.
-        lastOutcome: action.activityUnavailable?.audience === "classroom" ? "error"
+        // A safety stop is a pause, not a fault: the header and the task rail say 멈춤, never 문제가 생겼어요.
+        lastOutcome: action.safetyNotice ? "stopped"
+          : action.activityUnavailable?.audience === "classroom" ? "error"
           : action.activityUnavailable?.reopens === "midnight" ? "access_today"
           : action.trialEndCard || action.activityUnavailable?.cause === "exhausted" || action.activityUnavailable?.cause === "expired" ? "access" : "error",
       };
@@ -632,7 +634,8 @@ export function App() {
         case "streamEnd":   dispatch({ type: "streamEnd", failed: msg.failed === true }); break;
         case "turnDelay": dispatch({ type: "turnDelay", streamId: msg.streamId, state: msg.state }); break;
         case "streamStopped": dispatch({ type: "streamStopped", by: msg.by }); break;
-        case "streamError": dispatch({ type: "streamError", error: msg.error, activityUnavailable: msg.activityUnavailable, requestId: msg.requestId, runbookUrl: msg.runbookUrl, retry: msg.retry, retryAfterSeconds: msg.retryAfterSeconds, retryable: msg.retryable, trialEndCard: msg.trialEndCard, safetyNotice: msg.safetyNotice }); break;
+        // A safety stop also closes a report offer that was already open above the conversation.
+        case "streamError": if (msg.safetyNotice) setProblemOffer(null); dispatch({ type: "streamError", error: msg.error, activityUnavailable: msg.activityUnavailable, requestId: msg.requestId, runbookUrl: msg.runbookUrl, retry: msg.retry, retryAfterSeconds: msg.retryAfterSeconds, retryable: msg.retryable, trialEndCard: msg.trialEndCard, safetyNotice: msg.safetyNotice }); break;
         case "actionResult": /* not yet routed to UI */ break;
         case "attachImage": setIncomingImage({ dataUrl: msg.dataUrl, nonce: Date.now(), name: msg.name }); break;
         case "webviewTestCrash": setShouldCrash(true); break;

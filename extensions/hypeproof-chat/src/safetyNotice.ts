@@ -19,15 +19,22 @@ export type ModerationCategory = (typeof MODERATION_CATEGORIES)[number];
 export const MODERATION_BLOCK_FALLBACK =
   "이 이야기는 여기서 함께 다룰 수 없는 내용이에요. 다른 궁금한 것을 물어봐 줄래요?";
 export const SAFETY_NOTICE_TITLE = "잠깐 멈췄어요";
-export const SAFETY_HELP_INTRO = "혼자 고민하지 않아도 돼요. 언제든 전화로 이야기할 수 있어요.";
-/** The two Korean help lines (REQ-CGP-LEARN-13 (a)). Numbers are shown as text, never as links. */
-export const SAFETY_HELP_LINES: ReadonlyArray<{ label: string; number: string }> = [
+export const SAFETY_HELP_INTRO = "혼자 고민하지 않아도 돼요. 전화나 문자로도 이야기할 수 있어요.";
+/** One help line. `notes` say how to reach it when the number alone is not enough; each stays on one line. */
+export interface SafetyHelpLine { label: string; number: string; notes?: string[] }
+/**
+ * The two Korean help lines (REQ-CGP-LEARN-13 (a)). Numbers are shown as text, never as links.
+ * A call to 1388 from a mobile phone needs an area code in front; a text message does not. 109 needs none
+ * (https://www.mogef.go.kr/cc/ccy/cc_ccy_f001.do, read 2026-12-30).
+ */
+export const SAFETY_HELP_LINES: ReadonlyArray<SafetyHelpLine> = [
   { label: "자살예방상담전화", number: "109" },
-  { label: "청소년상담", number: "1388" },
+  { label: "청소년상담", number: "1388", notes: ["휴대전화는 지역번호+1388", "문자는 1388"] },
 ];
-export const SAFETY_TEACHER_LINE = "선생님께 바로 이야기해도 괜찮아요.";
+/** With the help lines on, Studio's own words replace the Service's sentence: the person in the room comes first. */
+export const SAFETY_TEACHER_LINE = "지금 옆에 있는 선생님께 이야기해 주세요. 말하기 어려우면 이 화면을 보여 줘도 돼요.";
 /** A solo seat has no instructor in the room; it names a nearby adult instead. */
-export const SAFETY_ADULT_LINE = "가까운 어른께 바로 이야기해도 괜찮아요.";
+export const SAFETY_ADULT_LINE = "지금 가까운 어른께 이야기해 주세요. 말하기 어려우면 이 화면을 보여 줘도 돼요.";
 
 export interface ModerationBlock {
   /** The Service's sentence, cleaned; the fallback when absent or unusable. */
@@ -40,7 +47,7 @@ export interface SafetyNoticeView {
   title: string;
   message: string;
   /** Present only for a self-harm block on a seat whose profile turned help lines on. */
-  help?: { intro: string; lines: Array<{ label: string; number: string }>; adultLine: string };
+  help?: { intro: string; lines: SafetyHelpLine[] };
 }
 
 const MESSAGE_MAX = 400;
@@ -143,11 +150,8 @@ export function helpLinesEnabled(profile: { safety_help_lines?: unknown } | null
 export function safetyNoticeView(block: ModerationBlock, opts: { helpLines: boolean; audience: SeatAudience }): SafetyNoticeView {
   const view: SafetyNoticeView = { title: SAFETY_NOTICE_TITLE, message: block.message };
   if (block.category === "self_harm" && opts.helpLines) {
-    view.help = {
-      intro: SAFETY_HELP_INTRO,
-      lines: SAFETY_HELP_LINES.map((l) => ({ ...l })),
-      adultLine: opts.audience === "solo" ? SAFETY_ADULT_LINE : SAFETY_TEACHER_LINE,
-    };
+    view.message = opts.audience === "solo" ? SAFETY_ADULT_LINE : SAFETY_TEACHER_LINE;
+    view.help = { intro: SAFETY_HELP_INTRO, lines: SAFETY_HELP_LINES.map((l) => ({ ...l })) };
   }
   return view;
 }

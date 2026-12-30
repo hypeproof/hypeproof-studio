@@ -84,7 +84,7 @@ const checks = {
   "no motion": (css) => safetyRules(css).flatMap((r) => Object.keys(r.decls).filter((k) => /^(animation|transition)/.test(k)).map((k) => `${r.selectors.join(",")} ${k}`)),
   "14px text everywhere in the notice": (css) => {
     const bad = [];
-    for (const sel of [".hps-safety-notice", ".hps-safety-title", ".hps-safety-msg", ".hps-safety-intro", ".hps-safety-adult", ".hps-safety-lines", ".hps-safety-dismiss"]) {
+    for (const sel of [".hps-safety-notice", ".hps-safety-title", ".hps-safety-msg", ".hps-safety-intro", ".hps-safety-lines", ".hps-safety-dismiss"]) {
       if (!(px(value(css, sel, "font-size")) >= 14)) bad.push(`${sel} font-size ${value(css, sel, "font-size")}`);
     }
     if (!(px(value(css, ".hps-safety-number", "font-size")) >= 14)) bad.push("number font-size");
@@ -94,6 +94,8 @@ const checks = {
     const bad = [];
     if (value(css, ".hps-safety-number", "white-space") !== "nowrap") bad.push("number may break");
     if (value(css, ".hps-safety-number", "user-select") !== "text") bad.push("number not selectable");
+    if (value(css, ".hps-safety-note", "display") !== "inline-block") bad.push("dialling note may split between the area code and the number");
+    if (value(css, ".hps-safety-note", "white-space") === "nowrap") bad.push("dialling note cannot wrap in a narrow column");
     if (value(css, ".hps-safety-lines", "flex-wrap") !== "wrap") bad.push("lines do not wrap");
     if (value(css, ".hps-safety-msg", "overflow-wrap") !== "anywhere") bad.push("long sentence may overflow");
     return bad;
@@ -129,12 +131,14 @@ const mutations = {
   ],
   "no motion": [[S, ".hps-safety-title { margin: 0 0 4px;", ".hps-safety-title { animation: hp-pulse 1s infinite; margin: 0 0 4px;"]],
   "14px text everywhere in the notice": [
-    [S, ".hps-safety-msg, .hps-safety-intro, .hps-safety-adult { margin: 0 0 6px; font-size: 14px;", ".hps-safety-msg, .hps-safety-intro, .hps-safety-adult { margin: 0 0 6px; font-size: 12px;"],
+    [S, ".hps-safety-msg, .hps-safety-intro { margin: 0 0 6px; font-size: 14px;", ".hps-safety-msg, .hps-safety-intro { margin: 0 0 6px; font-size: 12px;"],
     [S, "  font-size: 14px; font-weight: 600;\n}\n.hps-safety-dismiss:focus-visible", "  font-size: 12px; font-weight: 600;\n}\n.hps-safety-dismiss:focus-visible"],
   ],
   "numbers stay whole and selectable; lines wrap as units": [
     [S, "user-select: text; white-space: nowrap; }", "user-select: text; }"],
     [S, "user-select: text; white-space: nowrap; }", "user-select: none; white-space: nowrap; }"],
+    [S, "user-select: text; word-break: keep-all; }", "user-select: text; white-space: nowrap; }"],
+    [S, ".hps-safety-note { display: inline-block; ", ".hps-safety-note { "],
   ],
   "close button: 44px target and a hugging focus ring": [
     [S, "min-width: 44px; min-height: 44px; padding: 6px 14px;", "min-width: 44px; min-height: 32px; padding: 6px 14px;"],
