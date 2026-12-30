@@ -62,7 +62,7 @@ import {
   type SeatHost,
 } from "./rehearsalSeat";
 import { getRehearsalSeatHost, setRehearsalSeatHost } from "./rehearsalSeatHost";
-import { ENTER_DEV_INMEMORY_BLOCKED, reopenInProcess, seatReopenMode, type WorkspaceFolderEdit } from "./devSeatReopen";
+import { ENTER_DEV_INMEMORY_BLOCKED, moveInProcess, seatReopenMode, type WebviewTabs, type WorkspaceFolderEdit } from "./devSeatReopen";
 import { looksLikeIssuerTokenUnverified, testStateCandidates } from "./chatPanelHelpers";
 import { devIssuerSeedAllowed } from "./devIssuerSeed";
 import {
@@ -162,6 +162,12 @@ const vscodeWorkspaceFolderEdit: WorkspaceFolderEdit = {
     ? vscode.workspace.updateWorkspaceFolders(start, deleteCount, { uri: vscode.Uri.file(add) })
     : vscode.workspace.updateWorkspaceFolders(start, deleteCount),
 };
+/** #5463 — the webview tabs of every tab group, for the same-process move. */
+const vscodeWebviewTabs: WebviewTabs<vscode.Tab> = {
+  webviewTabs: () => vscode.window.tabGroups.all.flatMap(g => g.tabs)
+    .flatMap(tab => (tab.input instanceof vscode.TabInputWebview ? [{ tab, viewType: tab.input.viewType }] : [])),
+  close: (tabs) => vscode.window.tabGroups.close(tabs),
+};
 
 /** The rehearsal folder is named by the rehearsal id, under global storage. The learner never picks it. */
 function rehearsalSeatHostFor(context: vscode.ExtensionContext, connections: ActivityConnections): SeatHost {
@@ -181,7 +187,8 @@ function rehearsalSeatHostFor(context: vscode.ExtensionContext, connections: Act
     makeFolder: () => undefined,
     openFolder: async (folder) => {
       // #5425 — the Dev app with in-memory secrets changes the folders instead: a reload would empty its store.
-      if (currentSeatReopenMode() === "same-process") return reopenInProcess(vscodeWorkspaceFolderEdit, folder);
+      // #5463 — it closes the Chalk tabs first, as a reload would.
+      if (currentSeatReopenMode() === "same-process") return moveInProcess(vscodeWorkspaceFolderEdit, vscodeWebviewTabs, folder);
       if (folder) await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(folder), { forceReuseWindow: true });
       else await vscode.commands.executeCommand("workbench.action.closeFolder");
     },
