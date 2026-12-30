@@ -11,7 +11,7 @@ async function harness(t) {
 }
 test('host keeps typed failures and classroom identity without auth modal or purchase',async t=>{
  const f=await harness(t); const {ProxyAuthError,ProxyTransportError}=f.internals;
- for(const [status,code,cause] of [[401,undefined,'auth'],[401,'expired','expired'],[403,'session_window','ended'],[403,'cohort_paused','paused'],[429,'budget_exhausted','exhausted'],[429,undefined,'limited'],[503,undefined,'outage']]) {
+ for(const [status,code,cause] of [[401,undefined,'auth'],[401,'expired','expired'],[403,'session_window','class_over'],[403,'cohort_paused','paused'],[429,'budget_exhausted','exhausted'],[429,undefined,'limited'],[503,undefined,'outage']]) {
   const e=status<429?new ProxyAuthError(status===401?'missing':'other','trial_exhausted'):new ProxyTransportError('trial_exhausted'); e.evidence={status,code};
   await f.h.handleSendError(e,'turn',{profile:{activity_kind:'classroom'},proxyUrl:'http://127.0.0.1/v1'});
   const m=f.posts.at(-1);assert.equal(m.type,'streamError'); assert.equal(m.activityUnavailable.cause,cause);assert.equal(m.activityUnavailable.audience,'classroom');assert.equal(m.trialEndCard,undefined);
@@ -112,7 +112,7 @@ test('a CLI/SDK refusal carries the Service evidence to the status',async t=>{
   try{await runSdkCoach({sdk,binaryResolution:{available:true,reasons:[]},gatewayUrl:'http://127.0.0.1:1/v1',token:'t',model:'m',profile:{},systemPrompt:'',history:[],userText:'q',signal:new AbortController().signal,stallTimeoutMs:0,onDelta:()=>{}});}catch(e){return e;}
   assert.fail('the SDK turn should have failed');
  };
- for(const [status,body,cause] of [[403,'{"error":{"code":"cohort_paused"}}','paused'],[403,'{"error":{"code":"session_window"}}','ended'],[429,'{"error":{"code":"budget_exhausted"}}','exhausted'],[403,'{"error":{"type":"session_inactive"}}','not_started']]){
+ for(const [status,body,cause] of [[403,'{"error":{"code":"cohort_paused"}}','paused'],[403,'{"error":{"code":"session_window"}}','class_over'],[429,'{"error":{"code":"budget_exhausted"}}','exhausted'],[403,'{"error":{"type":"session_inactive"}}','not_started']]){
   const err=await refusal(status,body);
   assert.equal(err.status,status); assert.equal(err.evidence?.code??err.evidence?.type,body.match(/"(?:code|type)":"(\w+)"/)[1],'evidence is attached to the refusal');
   const m=await fail(f,err,{activity_kind:'classroom'});
@@ -121,7 +121,7 @@ test('a CLI/SDK refusal carries the Service evidence to the status',async t=>{
  // A refusal with no complete JSON body carries a status but no invented code.
  // REQ-B6: a class with a lesson, as the Service answers it: not begun is not over.
  const door=JSON.parse(await (await import('node:fs/promises')).readFile(new URL('./fixtures/class-door-answers.json',import.meta.url),'utf8'));
- for(const [name,cause] of [['lesson_early','not_started'],['lesson_over','ended'],['no_session','not_started']])assert.equal((await fail(f,await refusal(403,JSON.stringify(door[name])),{activity_kind:'classroom'})).activityUnavailable.cause,cause,name);
+ for(const [name,cause] of [['lesson_early','not_started'],['lesson_over','class_over'],['no_session','not_started']])assert.equal((await fail(f,await refusal(403,JSON.stringify(door[name])),{activity_kind:'classroom'})).activityUnavailable.cause,cause,name);
  const bare=await refusal(403,'denied');
  assert.deepEqual({...bare.evidence},{status:403,code:undefined,type:undefined});
 });
@@ -171,4 +171,33 @@ test('stale picker: a switch while a dialog is open stops the open and the expor
  // Positive control: nothing switched, the same open runs.
  f.connections.active=f.activity; f.vscode.window.showOpenDialog=async()=>[source];
  await f.handle(f.scoped({type:'activityLocalFile',action:'open'})); assert.equal(f.browserState.commands.at(-1),'vscode.open');
+});
+
+// The agent program unwraps the Service's JSON: only the sentence reaches Studio. The code is asked for once.
+test('a class that is over is told by the Service\'s own code, also when the agent program dropped it',async t=>{
+ const f=await harness(t); const noted=[]; f.h.noteSendFailure=(...a)=>{noted.push(a);};
+ let answer=[200,{activity_id:'a'}],asked=0,hold;
+ const server=http.createServer(async(req,res)=>{assert.equal(req.url,'/v1/activity');asked++;if(hold)await hold;res.writeHead(answer[0],{'content-type':'application/json'});res.end(JSON.stringify(answer[1]));});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r)); t.after(()=>server.close());
+ const proxyUrl=`http://127.0.0.1:${server.address().port}/v1`;
+ const bare=()=>Object.assign(new Error('Failed to authenticate. API Error: 403 수업이 끝났어요.'),{status:403,evidence:{status:403,code:undefined,type:undefined}});
+ const door=JSON.parse(fs.readFileSync(new URL('./fixtures/class-door-answers.json',import.meta.url),'utf8'));
+ const ask=async(status,body,profile={activity_kind:'classroom'},err=bare())=>{answer=[status,body];asked=0;noted.length=0;return (await fail(f,err,profile,{proxyUrl})).activityUnavailable.cause;};
+ for(const [name,body] of [['clock',door.lesson_over],['session time',door.session_over],['ended by the leader',{error:{type:'session_inactive',code:'class_ended'}}]]){
+  assert.equal(await ask(403,body),'class_over',name); assert.equal(asked,1,`${name}: asked once`); assert.equal(noted.length,0,`${name}: not recorded as a fault`);
+ }
+ // Every other answer leaves the refusal as it was, and it stays recorded.
+ for(const [name,status,body] of [['open',200,{activity_id:'a'}],['not begun',403,door.lesson_early],['no session',403,door.no_session],['not on the list',403,door.roster_chat],['paused',503,{error:{type:'cohort_paused'}}],['no JSON',403,'x'],['outage',503,{}],['code expired',401,{error:{code:'expired'}}]]){
+  assert.equal(await ask(status,body),'forbidden',name); assert.equal(noted.length,1,`${name}: recorded`);
+ }
+ // Not asked: another seat, a refusal with its own code, another status.
+ assert.equal(await ask(403,door.lesson_over,{activity_kind:'personal'}),'forbidden'); assert.equal(asked,0,'a personal seat has no class');
+ assert.equal(await ask(403,door.lesson_over,undefined,transport(f,403,'cohort_paused')),'paused'); assert.equal(asked,0);
+ assert.equal(await ask(403,door.lesson_over,undefined,transport(f,503)),'outage'); assert.equal(asked,0);
+ assert.equal((await fail(f,bare(),{activity_kind:'classroom'})).activityUnavailable.cause,'forbidden','unreachable: unchanged');
+ // Stop while the question is out: nothing is posted afterwards.
+ let release; hold=new Promise(r=>{release=r;}); answer=[403,door.lesson_over]; asked=0; f.posts.length=0;
+ const ctrl=new AbortController(); const run=f.h.handleSendError(bare(),'turn',{profile:{activity_kind:'classroom'},proxyUrl,token:'t',signal:ctrl.signal});
+ while(!asked)await new Promise(r=>setTimeout(r,5)); ctrl.abort(); release(); await run;
+ assert.equal(f.posts.filter(m=>m.type==='streamError').length,0);
 });

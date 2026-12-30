@@ -167,7 +167,7 @@ import { type SeatAccountStatus } from "./instructorAccountIssuer";
 import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, decidedSeat, type DecidedSeat, type InstructorOpenVerdict } from "./instructorSeatChoice";
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
-import { proxyChat, fetchProfileResult, ProxyAuthError, ProxyTransportError } from "./proxyClient";
+import { proxyChat, fetchProfileResult, readSeatRefusal, ProxyAuthError, ProxyTransportError } from "./proxyClient";
 import { helpLinesEnabled, moderationBlockOf, ModerationBlockError, safetyNoticeView } from "./safetyNotice.ts";
 import { TOKEN_MISSING_FRIENDLY, buildProxyHeaders, lessonBindingHeader, paidPassEndNotice, type ProfileFailure } from "./proxyClientHelpers";
 import { resolveSdkBinaryForHost, runSdkCoach, SdkGatewayAuthError, SdkUnavailableError, type BrowserMcpHost } from "./sdkCoach";
@@ -622,6 +622,24 @@ const ANNOTATION_LEAVE_KEPT = '표시를 그대로 두었어요. 계속 고친 �
 /** CGP-CHAT-R-023 — served lesson step per user message id (lessonStepMarks.ts). */
 const STEP_MARKS_KEY = "hps.lessonStepMarks";
 const MATERIAL_MARKS_KEY = "hps.materialTurnMarks";
+
+/** What the transport or the agent program is known to have said about a failed turn. */
+function sendEvidence(err: unknown): FailureEvidence {
+  return err instanceof ProxyAuthError || err instanceof ProxyTransportError
+    ? { ...err.evidence, ...(err instanceof ProxyAuthError ? { kind: err.kind } : {}) }
+    : err && typeof err === "object" ? { status: (err as FailureEvidence).status, ...(err as { evidence?: FailureEvidence }).evidence } : {};
+}
+
+/**
+ * REQ-KNOW-68 — the Service's own word that the class of this seat is over, or null. The agent program hands on only the
+ * sentence of a refusal, not its code; then the Service is asked once for the code. Any other answer changes nothing.
+ */
+async function classOverEvidence(err: unknown, profile: ResolvedProfile | null | undefined, current?: { proxyUrl: string; token?: string }): Promise<FailureEvidence | null> {
+  if (profile?.activity_kind !== "classroom") return null;
+  let evidence: FailureEvidence | null = sendEvidence(err);
+  if (evidence.status === 403 && !evidence.code && !evidence.type && !evidence.kind && current?.token) evidence = await readSeatRefusal(current.proxyUrl, current.token);
+  return evidence && activityFailure(evidence, "classroom")?.cause === "class_over" ? evidence : null;
+}
 
 export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private effortNotice?: string;
@@ -4222,9 +4240,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.noteProblem({ step: "safety", code: "safety_blocked", requestId: err instanceof ModerationBlockError ? err.requestId : undefined });
       return;
     }
-    const evidence: FailureEvidence = err instanceof ProxyAuthError || err instanceof ProxyTransportError
-      ? { ...err.evidence, ...(err instanceof ProxyAuthError ? { kind: err.kind } : {}) }
-      : err && typeof err === "object" ? { status: (err as FailureEvidence).status, ...(err as { evidence?: FailureEvidence }).evidence } : {};
+    const evidence = sendEvidence(err);
     const requestId = err instanceof ProxyAuthError || err instanceof ProxyTransportError || err instanceof SdkRequiredError ? err.requestId : undefined;
     if (err instanceof SdkRequiredError) { this.noteProblem({ step: "agent", code: "sdk_required", requestId }); return; }
     this.noteProblem({ step: err instanceof SdkGatewayAuthError ? "agent" : evidence.status === 401 || evidence.status === 403 ? "access" : "chat",
@@ -12633,8 +12649,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // transport can also throw AbortError (for example on timeout), and still
     // needs a terminal error so the user can recover instead of waiting forever.
     if (current?.signal?.aborted) return;
+    const over = await classOverEvidence(err, current?.profile ?? this.cachedProfile, current);
+    if (current?.signal?.aborted) return;
     // Optional call: tests drive handleSendError with a bare `this` that has no problem reporting.
-    this.noteSendFailure?.(err, current);
+    // A class that is over is no fault: nothing is recorded and no report is offered.
+    if (!over) this.noteSendFailure?.(err, current);
     // REQ-CGP-LEARN-13 — a moderation block (either runtime) is drawn as a calm inline notice, not the
     // red card: the Service's own sentence, no retry, no OS notification or sound. The 109/1388 help
     // lines join it only for a self_harm block on a seat whose profile turned them on (DEC-LEARN-13a).
@@ -12651,9 +12670,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // before expired-code cleanup can remove its profile. All runtimes enter here.
     const statusProfile = current?.profile ?? this.cachedProfile;
     const audience = statusProfile?.activity_kind === "classroom" ? "classroom" : profileAudience(statusProfile);
-    const evidence = err instanceof ProxyAuthError || err instanceof ProxyTransportError
-      ? { ...err.evidence, ...(err instanceof ProxyAuthError ? { kind: err.kind } : {}) }
-      : err && typeof err === 'object' ? {status:(err as FailureEvidence).status,...(err as {evidence?:FailureEvidence}).evidence} : {};
+    const evidence = over ?? sendEvidence(err);
     // REQ-STUDIO-MAS-FREE-START — a free seat that ended over the proxy reads the same calm notices as on the agent SDK path below.
     const freeOver = isFreeSeat(statusProfile) ? freeProxyEnding(err) : null;
     if (freeOver) {

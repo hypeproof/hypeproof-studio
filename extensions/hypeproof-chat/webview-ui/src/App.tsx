@@ -372,7 +372,8 @@ function reducer(state: State, action: Action): State {
         safetyNotice: action.safetyNotice ?? null,
         // #2442: typed allowance endings are access decisions, not broken turns. "오늘" only when the host says midnight reopens it.
         // A class seat has no pass, so its state never names one; the notice in the conversation says what to do.
-        lastOutcome: action.activityUnavailable?.audience === "classroom" ? "error"
+        lastOutcome: action.activityUnavailable?.cause === "class_over" ? null // the class ended, the turn did not break
+          : action.activityUnavailable?.audience === "classroom" ? "error"
           : action.activityUnavailable?.reopens === "midnight" ? "access_today"
           : action.trialEndCard || action.activityUnavailable?.cause === "exhausted" || action.activityUnavailable?.cause === "expired" ? "access" : "error",
       };

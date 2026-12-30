@@ -153,6 +153,7 @@ export const PROFILE_NETWORK_FRIENDLY =
 const PROFILE_FORBIDDEN_FRIENDLY: Record<string, string | undefined> = {
   session_inactive: "지금은 수업이 열려 있지 않아요. 강사가 수업을 열면 다시 눌러 주세요.",
   session_window: "수업 시간이 끝났어요. 다음 시간에 다시 만나요.",
+  class_ended: "수업이 끝났어요. 다음 시간에 다시 만나요.",
   not_in_roster: "참가자 명단에 아직 없어요. 강사에게 알려 주세요.",
 };
 

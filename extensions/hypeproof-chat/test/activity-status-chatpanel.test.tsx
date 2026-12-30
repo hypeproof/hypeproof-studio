@@ -97,13 +97,13 @@ t("control: with no status the composer sends and nothing of the status is drawn
 // UX W4: the support card is for account or pass reasons only; an outage, a temporary limit and an unknown cause
 // are never one (see the outage tests and the limited/unknown test below).
 t("every cause is shown with its own sentence, the composer is held and the draft is kept", async () => {
-  const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "revoked"];
+  const causes: ActivityCause[] = ["auth", "expired", "ended", "class_over", "paused", "exhausted", "forbidden", "not_started", "revoked"];
   for (const cause of causes) {
     const h = await harness(personal, { activityUnavailable: status(cause), error: "x" });
     ok(h.status(), `status drawn for ${cause}`);
     eq(h.announcer()?.getAttribute("role"), "status", "announced");
     ok(h.text().includes(ACTIVITY_CAUSE_COPY[cause]), `the ${cause} sentence`);
-    ok(h.text().includes("내 파일을 계속") || h.text().includes("저장된 내 파일"), "files stay");
+    ok(h.text().includes("내 파일을 계속") || h.text().includes("저장된 내 파일") || cause === "class_over" && h.text().includes("이 컴퓨터에 있어요"), "files stay");
     await h.type("고양이 그려 줘");
     await h.enter();
     eq(h.sent.length, 0, `send held for ${cause}`);
@@ -229,7 +229,7 @@ t("D-036: the status screen takes the composer area; the input card is hidden an
 });
 
 t("D-036: cause headline, 아직 할 수 있는 것 list with enabled own-file buttons, 다시 쓰려면 contact, announced", async () => {
-  const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "outage", "limited", "unknown", "revoked"];
+  const causes: ActivityCause[] = ["auth", "expired", "ended", "class_over", "paused", "exhausted", "forbidden", "not_started", "outage", "limited", "unknown", "revoked"];
   ok(new Set(causes.map((c) => ACTIVITY_CAUSE_HEADLINE[c])).size === causes.length, "one headline per cause");
   // UX W4: the status screen is drawn only for account or pass causes.
   for (const cause of causes.filter((c) => c !== "outage" && c !== "limited" && c !== "unknown")) for (const config of [personal, classroom]) {
@@ -241,7 +241,8 @@ t("D-036: cause headline, 아직 할 수 있는 것 list with enabled own-file b
     ok([...headline.textContent].length <= 20, `${cause}: headline fits one line at 740px (<= 20 characters)`);
     eq(h.status().getAttribute("aria-describedby"), headline.getAttribute("id"), `${cause}: the region is described by its headline`);
     const sub = h.status().findAll((e) => e.localName === "h4")[0];
-    eq(sub?.textContent, "아직 할 수 있는 것", `${cause}: list heading`);
+    const over = cause === "class_over"; // an ordinary end: no heading about what is still possible, no contact line
+    eq(sub?.textContent, over ? undefined : "아직 할 수 있는 것", `${cause}: list heading`);
     const items = h.status().findAll((e) => e.localName === "li");
     for (const label of ["내 파일 열기", "내 파일 내보내기"]) {
       const li = items.find((e) => e.findAll((b) => b.localName === "button" && b.textContent === label).length === 1);
@@ -249,8 +250,8 @@ t("D-036: cause headline, 아직 할 수 있는 것 list with enabled own-file b
       ok(!li!.findAll((b) => b.localName === "button")[0].hasAttribute("disabled"), `${cause}: ${label} enabled`);
     }
     const contact = h.status().findAll((e) => cls(e).includes("hps-activity-status-contact"))[0];
-    ok(contact && contact.textContent.startsWith("다시 쓰려면"), `${cause}: contact line`);
-    ok(contact.textContent.includes(config === classroom ? "강사" : "HypeProof 지원팀"), `${cause}: contact names the right person`);
+    ok(over ? !contact : contact && contact.textContent.startsWith("다시 쓰려면"), `${cause}: contact line`);
+    ok(over || contact.textContent.includes(config === classroom ? "강사" : "HypeProof 지원팀"), `${cause}: contact names the right person`);
     ok(h.announcer().textContent.includes(ACTIVITY_CAUSE_HEADLINE[cause]), `${cause}: the live region announces the headline`);
     ok(!/구매|결제|이용권 보기/.test(h.status().textContent), `${cause}: no payment on any seat, even with a card sent`);
   }

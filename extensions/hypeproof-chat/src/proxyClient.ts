@@ -569,6 +569,14 @@ export async function readClassSession(proxyUrl: string, token: string, waitMs =
   } catch { return 'unknown'; }
 }
 
+/** Why the Service refuses this seat now, in its own codes: the same question. Null when it does not refuse or cannot be asked. */
+export async function readSeatRefusal(proxyUrl: string, token: string, waitMs = 5_000): Promise<FailureEvidence | null> {
+  try {
+    const response = await fetch(proxyUrl.replace(/\/$/, '') + '/activity', { headers: observationHeaders(token), signal: AbortSignal.timeout(waitMs) });
+    return response.ok ? null : responseEvidence(response.status, await response.text());
+  } catch { return null; }
+}
+
 /** Validates current execution eligibility without issuing a model request. */
 export async function verifyActivity(args: FetchProfileArgs, expectedId: string): Promise<void> {
   let response: Response;

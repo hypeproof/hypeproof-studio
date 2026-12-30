@@ -102,6 +102,7 @@ async function main(){
       ['free day used up',{cause:'exhausted',audience:'solo',reopens:'midnight'},'access_today','오늘 이용 끝남'],
       ['class exhausted',{cause:'exhausted',audience:'classroom'},'error','문제가 생겼어요'],
       ['class expired',{cause:'expired',audience:'classroom'},'error','문제가 생겼어요'],
+      ['class over',{cause:'class_over',audience:'classroom'},'class_over','수업 끝남'],
     ];
     for(const [where,activityUnavailable,key,text] of ends){
       await send({type:'streamStart',streamId:where,messageId:where});
