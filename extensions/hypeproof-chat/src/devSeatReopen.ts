@@ -54,3 +54,32 @@ export function reopenInProcess(ws: WorkspaceFolderEdit, folder: string): void {
   const accepted = folder ? ws.update(0, count, folder) : ws.update(0, count);
   if (!accepted) throw new Error("workspace folder change refused");
 }
+
+/**
+ * #5463 — the Chalk tabs the same-process move would leave behind. The extension host restart does not close the
+ * webview tabs of the old host (VS Code keeps their WebviewInput), so after the move the old "HypeProof Chalk" tab
+ * stays with no host behind it and Chalk opens a second one. A window reload drops such a tab, because Chalk registers
+ * no webview serializer. The same-process move closes the Chalk tabs first, so the window ends as a reload leaves it.
+ * Only Chalk tabs: other webview tabs are left as they are (#5463 decision (i)).
+ */
+export const CHALK_VIEW_TYPE_PREFIX = "hypeproof.chalk.";
+// The tab API reports a webview panel's viewType with the main thread prefix.
+const MAIN_THREAD_WEBVIEW_PREFIX = "mainThreadWebview-";
+
+export function isChalkWebviewTab(viewType: string): boolean {
+  const external = viewType.startsWith(MAIN_THREAD_WEBVIEW_PREFIX) ? viewType.slice(MAIN_THREAD_WEBVIEW_PREFIX.length) : viewType;
+  return external.startsWith(CHALK_VIEW_TYPE_PREFIX);
+}
+
+/** The webview editor tabs of the window (vscode.window.tabGroups in the host). */
+export interface WebviewTabs<T> {
+  webviewTabs(): readonly { tab: T; viewType: string }[];
+  close(tabs: T[]): PromiseLike<unknown>;
+}
+
+/** The same-process move: close the Chalk tabs, then change the folders (reopenInProcess). */
+export async function moveInProcess<T>(ws: WorkspaceFolderEdit, tabs: WebviewTabs<T>, folder: string): Promise<void> {
+  const chalk = tabs.webviewTabs().filter(t => isChalkWebviewTab(t.viewType)).map(t => t.tab);
+  if (chalk.length) await tabs.close(chalk);
+  reopenInProcess(ws, folder);
+}
