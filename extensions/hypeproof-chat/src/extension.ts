@@ -58,7 +58,7 @@ import { readSeatChoice, writeSeatChoice, reconcileSeatAccount, showAccountOffNo
 import {
   RESUME_CONTINUE, RESUME_QUESTION, RESUME_RETURN, RETURN_FAILED,
   enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, returnHeld, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
-  leaveWithoutReport, leaveAfterReport, leaveFromBand, recordReportSent, storeDevSeed, seatFacts, seatLogLine, returnAfterUnsettled, type LeaveAsk,
+  leaveWithoutReport, leaveAfterReport, leaveFromBand, leaveFromBandInPanel, recordReportSent, storeDevSeed, seatFacts, seatLogLine, returnAfterUnsettled, type LeaveAsk,
   type SeatHost,
 } from "./rehearsalSeat";
 import { getRehearsalSeatHost, setRehearsalSeatHost } from "./rehearsalSeatHost";
@@ -141,6 +141,12 @@ const askLeave: LeaveAsk = async (message, buttons) => vscode.window.showInforma
 export async function leaveRehearsalFromBand(): Promise<void> {
   const seatHost = getRehearsalSeatHost();
   if (seatHost) await leaveFromBand(seatHost, askLeave).catch(() => undefined);
+}
+/** #5485 — the band button: returns at once after a sent report; otherwise "confirm" (the panel asks once in itself). */
+export async function leaveRehearsalFromBandInPanel(confirmed: boolean): Promise<"none" | "confirm" | "reloading" | "done" | "failed"> {
+  const seatHost = getRehearsalSeatHost();
+  if (!seatHost) return "none";
+  return leaveFromBandInPanel(seatHost, confirmed).catch(() => "failed" as const);
 }
 /** #4514 — called only after the report route answered 200. A refused or failed report never reaches it. */
 export async function markRehearsalReportSent(): Promise<void> {

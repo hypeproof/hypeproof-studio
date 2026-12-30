@@ -158,7 +158,7 @@ import {OBSERVATION_FORMATS, validateFindings, validateObservation, asCapability
 import {acceptSubmit, learningEventRequest, learningState, type CompletionItem} from './learningStateHelpers';
 import {FlowSession, flowErrorCode, flowLessonOf, flowNotice, learningTaskIdOf, runTaskFlowOn, runsTaskFlow, screenFlow, taskRecordIdOf, type FlowLesson, type FlowOutcome, type FlowSignal, type ShownFlow} from './taskFlowHelpers';
 import {observationHeaders} from './proxyClientHelpers.ts';
-import { TOKEN_KEY, resolveWorkspaceRoot, leaveRehearsalAfterReport, leaveRehearsalFromBand, markRehearsalReportSent } from "./extension";
+import { TOKEN_KEY, resolveWorkspaceRoot, leaveRehearsalAfterReport, leaveRehearsalFromBandInPanel, markRehearsalReportSent } from "./extension";
 import { rehearsalSeatActiveFor, rehearsalInsideFor, rehearsalStucksAt, checklistForReport, rehearsalRouteFor } from "./rehearsalSeat";
 import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers";
 import { REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY } from "./rehearsalSeat";
@@ -10698,9 +10698,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
 
-      // #4048 — the band's button asks first (the host confirms and leaves only on the chosen button).
+      // #4048 / #5485 — the band's button: a sent report returns at once; otherwise the panel asks once in itself (no
+      // fading notification), and only its 돌아가기 (confirmed) leaves.
       case "rehearsalSeatEnd": {
-        await leaveRehearsalFromBand();
+        if (await leaveRehearsalFromBandInPanel(msg.confirmed === true) === "confirm") await this.post({ type: "rehearsalLeaveConfirm" });
         return;
       }
 

@@ -41,8 +41,9 @@ await t('the leave question after a report comes only after a sent report', () =
   assert.equal(marks.length, 1, 'exactly one mark site');
 });
 
-await t('the band button and the palette item share one host function (leaveRehearsalFromBand)', () => {
-  assert.match(provider, /case "rehearsalSeatEnd": \{\s*await leaveRehearsalFromBand\(\);/);
+// #5485 — the band asks in the panel (leaveRehearsalFromBandInPanel); the palette item keeps leaveRehearsalFromBand.
+await t('the band button leaves through the in-panel path; the palette item keeps its own host function', () => {
+  assert.match(provider, /case "rehearsalSeatEnd": \{\s*(?:\/\/[^\n]*\s*)*if \(await leaveRehearsalFromBandInPanel\(msg\.confirmed === true\) === "confirm"\) await this\.post\(\{ type: "rehearsalLeaveConfirm" \}\);/);
   assert.match(ext, /registerCommand\("hypeproof-chat\.endRehearsalSeat", \(\) => leaveRehearsalFromBand\(\)\)/);
   assert.doesNotMatch(provider, /leaveRehearsalWithoutReport/, 'no path asks the without-report question directly');
 });
@@ -60,9 +61,9 @@ await t('the palette item is hidden outside the seat by its when clause and list
   assert.ok(pkg.contributes.commands.some((c) => c.command === 'hypeproof-chat.endRehearsalSeat' && c.title === '리허설 끝내고 강사로 돌아가기'));
 });
 
-await t('the webview band is drawn only from the config flag and calls the host on its button', () => {
+await t('the webview band is drawn only from the config flag and calls the host on its button (#5485: and its in-panel answer)', () => {
   // The band rides in the banner slot, and only a rehearsal signal puts it there (no new sibling without the signal).
-  assert.match(panel, /const updateBanner = config\?\.rehearsalSeat \? \(\n\s*<>\{updateBannerCore\}<RehearsalSeatBand visible onEnd=\{props\.onEndRehearsalSeat \?\? \(\(\) => undefined\)\} panel=\{config\.rehearsalPanel\} onInsertExpected=\{insertExpected\} folded=\{classChat\} \/><\/>\n\s*\) : updateBannerCore;/);
+  assert.match(panel, /const updateBanner = config\?\.rehearsalSeat \? \(\n\s*<>\{updateBannerCore\}<RehearsalSeatBand visible onEnd=\{props\.onEndRehearsalSeat \?\? \(\(\) => undefined\)\} panel=\{config\.rehearsalPanel\} onInsertExpected=\{insertExpected\} folded=\{classChat\}\n\s*asking=\{rehearsalLeaveAsk\} onConfirm=\{\(\) => \{ setRehearsalLeaveAsk\(false\); postToHost\(\{ type: \"rehearsalSeatEnd\", confirmed: true \}\); \}\} onCancel=\{\(\) => setRehearsalLeaveAsk\(false\)\} \/><\/>\n\s*\) : updateBannerCore;/);
   assert.doesNotMatch(panel, /<RehearsalSeatBand visible=\{!!config/, 'no separate sibling band');
   assert.match(app, /onEndRehearsalSeat=\{\(\) => postToHost\(\{ type: "rehearsalSeatEnd" \}\)\}/);
 });

@@ -407,6 +407,19 @@ export async function leaveFromBand(h: SeatHost, ask: LeaveAsk): Promise<"none" 
   return sent ? leaveAfterReport(h, ask) : leaveWithoutReport(h, ask);
 }
 
+/**
+ * #5485 — the band button in the panel. A sent report: return at once (no question). No report yet: "confirm", and the
+ * panel asks once in itself (LEAVE_WITHOUT_TEXT with 돌아가기 / 취소); its 돌아가기 comes back confirmed. No notification.
+ * Outside the seat: "none". The palette item keeps leaveFromBand.
+ */
+export async function leaveFromBandInPanel(h: SeatHost, confirmed: boolean): Promise<"none" | "confirm" | "reloading" | "done" | "failed"> {
+  if (!(await rehearsalSeatActiveFor(h.secrets, h.currentRoot()))) return "none";
+  const seat = await readSeat(h);
+  const sent = !!seat?.rehearsalId && (await h.secrets.get(REHEARSAL_REPORT_SENT_KEY)) === seat.rehearsalId;
+  if (!sent && !confirmed) return "confirm";
+  return endRehearsal(h) as Promise<"reloading" | "done" | "failed">;
+}
+
 /** Is a credential held for a return (the seat is running or was interrupted)? Used by the chalk side. */
 export async function hasReturnIssuer(h: SeatHost): Promise<boolean> {
   return !!(await h.secrets.get(REHEARSAL_RETURN_KEY));

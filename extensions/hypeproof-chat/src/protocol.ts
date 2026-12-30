@@ -968,7 +968,7 @@ export type WebviewMessage = (
   | { type: "materialReport"; stepId: string; reason: import("./lessonFocus").MaterialReportReason }
   // #751 G2 — rehearsal only: what the panel DREW for each step, read back from the rendered DOM. The host adds App identity and sends it.
   | { type: "rehearsalSend"; steps: import("./lessonFocus").RenderedStep[]; mission?: import("./lessonFocus").RenderedMission; checklist?: unknown }
-  | { type: "rehearsalSeatEnd" }
+  | { type: "rehearsalSeatEnd"; confirmed?: boolean }
   // AE-01 (#554) — the learner saves their own goal and completion criteria for the lesson revision `lesson` (sha256),
   // starting from revision `base`; `requestId` is the sending view's id for the save. Only these fields are read; the
   // lesson's own criteria are never part of it.
@@ -1142,6 +1142,7 @@ export type HostMessage = (
   | { type: "config"; config: ChatConfig }
   /** #751 G2 — the learner's saved work-surface entries for the lesson `sha256` (read from this device), and the rehearsal result. */
   | { type: "lessonWorkState"; sha256: string; work: Record<string, import("./lessonFocus").StepWork> }
+  | { type: "rehearsalLeaveConfirm" }
   | { type: "rehearsalState"; state: "sending" | "sent" | "error"; verdict?: string; reasons?: string[]; message?: string }
   /**
    * CGP-LEARN-R-011 — what the Service did with a material report: `sent` (accepted), `already` (it already holds this
