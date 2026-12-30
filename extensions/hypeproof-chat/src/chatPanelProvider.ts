@@ -164,7 +164,7 @@ import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers";
 import { REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY } from "./rehearsalSeat";
 // #4934 — the picked seat and the open verdict (pure; no secret).
 import { type SeatAccountStatus } from "./instructorAccountIssuer";
-import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, decidedSeat, type DecidedSeat, type InstructorOpenVerdict } from "./instructorSeatChoice";
+import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, INSTRUCTOR_SEAT_CONTEXT_KEY, decidedSeat, type DecidedSeat, type InstructorOpenVerdict } from "./instructorSeatChoice";
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
 import { proxyChat, fetchProfileResult, ProxyAuthError, ProxyTransportError } from "./proxyClient";
@@ -622,6 +622,12 @@ const ANNOTATION_LEAVE_KEPT = '표시를 그대로 두었어요. 계속 고친 �
 /** CGP-CHAT-R-023 — served lesson step per user message id (lessonStepMarks.ts). */
 const STEP_MARKS_KEY = "hps.lessonStepMarks";
 const MATERIAL_MARKS_KEY = "hps.materialTurnMarks";
+
+/** #5479 — the context key of the palette's "HypeProof: 학생 모드로 돌아가기" (instructor seat only). A free function, not a
+ * method: harnesses that build a provider from parts of the prototype reach invalidateProfile without it. */
+function publishInstructorSeatContext(on: boolean): void {
+  void (async () => vscode.commands.executeCommand("setContext", INSTRUCTOR_SEAT_CONTEXT_KEY, on))().catch(() => undefined);
+}
 
 export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private effortNotice?: string;
@@ -6486,6 +6492,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.instructorSeatGen = (this.instructorSeatGen ?? 0) + 1;
     this.instructorSeat = false;
     this.decidedSeat = "undecided";
+    publishInstructorSeatContext(false);
     // #1298 — re-check instructor status + brief after token change.
     this._instructorMode.reset();
     // REQ-N11 — sign-out or another seat drops the saved link safety.
@@ -13458,6 +13465,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.instructorSeat = instructorSeat;
       this.onCoachSurfaceChanged?.();
     }
+    // #5479 — the palette's return command follows this decision. Here, not in postConfig: a start with a stored issuer
+    // decides the seat with no chat view (decideInstructorSeatWithoutView), and the palette must have it there too.
+    if (seatGen === this.instructorSeatGen) publishInstructorSeatContext(instructorSeat);
     this.doctor?.syncSeat?.();
     // #3597 — the release app's instructor CLI gate (re-checked only when its inputs change).
     await refreshReleaseGate(this as unknown as ReleaseGateHost, isInstructor, panelMode);
@@ -13556,7 +13566,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
     }
     // #4936 — the learner-mode header: local state only (the stored choice), never a Lab call.
-    const learnerSeatLabel = learnerSeatLabelFor({ studentSeat: panelMode === "student", storedChoice: readSeatChoice(this.context.globalState, this.accountIdSource?.()) });
+    // The 학생 모드 · 이용권 header names an account pass: a choice made with no account (#5424) does not draw it.
+    const seatAccount = this.accountIdSource?.();
+    const learnerSeatLabel = learnerSeatLabelFor({ studentSeat: panelMode === "student", storedChoice: seatAccount ? readSeatChoice(this.context.globalState, seatAccount) : undefined });
     await this.prepareTaskWorkspace?.(isInstructor);
     if (scope !== activityConnections(this.context)?.scope) return;
     const taskStore = this.currentTaskStore?.();

@@ -2608,7 +2608,7 @@ final class StudioJourneyTests: XCTestCase {
         try armOrdinaryRead()
         XCTAssertEqual(syncRetry.exists, syncRetryShown, "A quiet read must not add or remove the sync retry button.")
         XCTAssertTrue(app.buttons["sharedResponseStop"].isEnabled, "A running read keeps the way back to the message box on.")
-        XCTAssertEqual(retry.frame, retryFrame, "A quiet read must not move the retry button.")
+        assertSameFrame(retry.frame, retryFrame, "A quiet read must not move the retry button.")
         XCTAssertTrue(retry.isEnabled, "A background read must not swallow the user's explicit retry.")
         XCTAssertTrue(retry.isHittable)
         retry.tap() // Exactly one real tap; keep the original answer and receipt assertions.
@@ -2944,7 +2944,7 @@ final class StudioJourneyTests: XCTestCase {
         plain.terminate()
         let app = launch("long-history"); signInToHistory(app)
         let with = app.scrollViews["conversationTimeline"].frame
-        XCTAssertEqual(with, without, "Diagnostics must not occupy conversation layout space.")
+        assertSameFrame(with, without, "Diagnostics must not occupy conversation layout space.")
         XCTAssertEqual(try trace(app)["history_window_messages"] as? Int, 80)
     }
     @MainActor private func assertSingleRecordedQuestion(_ words: String, in app: XCUIApplication) {
@@ -3014,7 +3014,7 @@ final class StudioJourneyTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.17))
             try assertWaiting("still waiting for the same reply")
             let next = progress.screenshot()
-            XCTAssertEqual(progress.frame, initialFrame, "Layout movement must not masquerade as spinner animation.")
+            assertSameFrame(progress.frame, initialFrame, "Layout movement must not masquerade as spinner animation.")
             let nextPixels = try pixels(next)
             XCTAssertEqual(nextPixels.count, initialPixels.count)
             moved = moved || nextPixels != initialPixels
@@ -4039,4 +4039,16 @@ func signInMarks(_ trace: String) -> String {
           let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return "trace not readable" }
     let marks = (object["sign_in_timing"] as? [String: Any])?["marks"] as? String ?? ""
     return marks.isEmpty ? "none" : marks
+}
+
+/// True when every edge of two frames agrees within 0.01 point. XCTest can report the same layout as
+/// 873.9999999999991 once and 874.0 the next time (run 52709174368, shard 3). One pixel at 3x is 0.33 point and still counts as moved.
+func sameFrame(_ one: CGRect, _ other: CGRect) -> Bool {
+    let edges = [(one.minX, other.minX), (one.minY, other.minY), (one.maxX, other.maxX), (one.maxY, other.maxY)]
+    return edges.allSatisfy { abs($0 - $1) <= 0.01 }
+}
+
+func assertSameFrame(_ actual: CGRect, _ expected: CGRect, _ message: String,
+                     file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertTrue(sameFrame(actual, expected), "\(message) actual=\(actual) expected=\(expected)", file: file, line: line)
 }

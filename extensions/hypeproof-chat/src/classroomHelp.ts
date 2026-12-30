@@ -223,6 +223,8 @@ export const REASON_TEXT: Record<string, string> = {
   // A children's class: the Service refuses sharing and the class connection, so the card never names a code or a consent.
   child_class: "여기에서는 선생님께 글을 보낼 수 없어요. 막히면 손을 들고 선생님이나 가까이 있는 어른을 불러 주세요.",
   no_token: "수업 참여 확인 전입니다. 참여 코드로 들어온 뒤에 도움을 요청할 수 있습니다.",
+  // #5484 — a rehearsal seat has no class connection, and the Service has no rehearsal help route yet: no code is asked for.
+  rehearsal: "리허설에서는 도움 요청을 강사에게 보내지 않습니다. 실제 수업에서는 여기에서 강사에게 도움을 요청할 수 있습니다.",
   not_paired: "이 창은 아직 수업에 연결되지 않았습니다. 강사에게 받은 ‘수업 연결’ 코드로 연결하면 강사에게 도움을 요청할 수 있습니다.",
   other_learner: "이 창의 수업 연결은 다른 참여자의 것입니다. 지금 로그인한 참여자로 다시 연결해야 도움을 요청할 수 있습니다.",
   not_connected: "이번 수업에서 이 자리의 연결이 확인되지 않습니다. 강사에게 새 연결 코드를 받아 주세요.",
