@@ -279,13 +279,33 @@ test('verify-branding.sh refuses an app with another icon or none; the build ins
     const app = path.join(dir, 'HypeProof Studio.app'), res = path.join(app, 'Contents/Resources');
     fs.mkdirSync(res, {recursive: true});
     const verify = () => spawnSync('bash', [VERIFY, app], {encoding: 'utf8', env: {...process.env, HOME: dir}}).stdout;
-    assert.match(verify(), /✗.* App icon \(\.icns\) missing/);
+    const plist = icon => fs.writeFileSync(path.join(app, 'Contents/Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleName</key><string>HypeProof Studio</string>${icon === undefined ? '' : `<key>CFBundleIconFile</key><string>${icon}</string>`}</dict></plist>`);
+    assert.match(verify(), /✗.* App icon unknown/, 'no Info.plist');
+    plist(undefined);
+    assert.match(verify(), /✗.* App icon unknown/, 'no CFBundleIconFile');
+    plist('HypeProof Studio.icns');
+    assert.match(verify(), /✗.* App icon file missing: Contents\/Resources\/HypeProof Studio\.icns/);
     fs.copyFileSync(ICNS, path.join(res, 'HypeProof Studio.icns'));
     assert.match(verify(), /✓.* App icon is assets\/brand\/hp-studio-app\.icns/);
     assert.match(verify(), /✓.* App icon: all ten sizes/);
     fs.writeFileSync(path.join(res, 'HypeProof Studio.icns'), 'icns');
     assert.match(verify(), /✗.* App icon is not assets/);
     assert.match(verify(), /✗.* App icon cannot be shown by macOS/);
+    // A real app has an icon for each file type beside its own. Only the one Info.plist names counts.
+    const types = ['bat', 'c', 'Code', 'config', 'default', 'go', 'html', 'java', 'javascript', 'json', 'python', 'shell', 'typescript', 'yaml'];
+    const typeIcons = data => types.forEach(name => fs.writeFileSync(path.join(res, `${name}.icns`), data));
+    typeIcons(fs.readFileSync(ICNS));
+    assert.match(verify(), /✗.* App icon is not assets/, 'the right icon in the type files does not excuse a wrong app icon');
+    fs.rmSync(path.join(res, 'HypeProof Studio.icns'));
+    assert.match(verify(), /✗.* App icon file missing/, 'a type icon never stands in for a missing app icon');
+    typeIcons('icns');
+    fs.copyFileSync(ICNS, path.join(res, 'HypeProof Studio.icns'));
+    for (const name of ['HypeProof Studio.icns', 'HypeProof Studio']) {
+      plist(name);
+      assert.match(verify(), /✓.* App icon is assets\/brand\/hp-studio-app\.icns/, name);
+      assert.doesNotMatch(verify(), /✗.* App icon/, name);
+    }
     // The real installer, in a copy of the folders it needs.
     for (const rel of ['scripts/install-brand-assets.sh', 'scripts/check-icns.py', 'assets/brand']) fs.cpSync(path.join(ROOT, rel), path.join(dir, 'repo', rel), {recursive: true});
     for (const rel of ['icons/stable', 'src/stable/resources/darwin']) fs.mkdirSync(path.join(dir, 'repo/vscodium-base', rel), {recursive: true});
