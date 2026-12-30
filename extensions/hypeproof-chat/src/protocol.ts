@@ -1205,6 +1205,8 @@ export type HostMessage = (
   /** CGP-SHELL-R-026 — confirm an external link before it opens (null closes the dialog). */
   | { type: "linkConfirmPrompt"; prompt: import("./linkConfirm").LinkConfirmPrompt | null }
   | { type: "history"; messages: ChatMessage[] }
+  /** REQ-CGP-LEARN-13 — the stopped messages of the open conversation. For the chat window only; never sent back. */
+  | { type: "stoppedMessages"; messages: import("./stoppedMessages").StoppedMessage[] }
   | { type: "answerAttemptSelected"; root: ChatMessage; scope: string }
   /** REQ-STUDIO-CONTEXT-TRIM-MARKER — first saved message the next model call still sends, when older ones are clamped. */
   | { type: "contextTrim"; boundaryId: string | null }
@@ -1333,7 +1335,7 @@ export type HostMessage = (
   /** `retry: false` — resending cannot help (REQ-M45 missing SDK binary); the panel hides "다시 보내기". `retryable: false` (#1819) — the answer could not be saved; same effect. */
   | { type: "streamRefusal"; streamId: string }
   | { type: "downloadQuestion"; pending: boolean }
-  | { type: "streamError"; streamId: string; error: string; activityUnavailable?: import("./activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; /** Seconds the Service itself asked to wait: 다시 보내기 is locked until then. */ retryAfterSeconds?: number; retryable?: boolean; trialEndCard?: TrialEndCardView | AllowanceEndCardView; safetyNotice?: import("./safetyNotice").SafetyNoticeView }
+  | { type: "streamError"; streamId: string; error: string; activityUnavailable?: import("./activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; /** Seconds the Service itself asked to wait: 다시 보내기 is locked until then. */ retryAfterSeconds?: number; retryable?: boolean; trialEndCard?: TrialEndCardView | AllowanceEndCardView; safetyNotice?: import("./safetyNotice").SafetyNoticeView; /** The request that was stopped leaves the conversation; `shownAttemptId`: the earlier try that comes back. */ stopped?: { message: import("./stoppedMessages").StoppedMessage; shownAttemptId?: string } }
   | { type: "actionResult"; requestId: string; approved: boolean }
   /** TUX-COND-08 — the answer to notifyOptinSubmit / notifyOptinWithdraw. Never carries the address. */
   | { type: "notifyOptinResult"; state: "subscribed" | "withdrawn" | "error"; message?: string }

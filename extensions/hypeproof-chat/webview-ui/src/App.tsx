@@ -1,5 +1,7 @@
 import { ReportInstead } from './reportInstead';
 import { withoutReportHint } from '../../src/childSeatReport';
+import { withoutStoppedTry } from '../../src/stoppedTurns';
+import type { StoppedMessage } from '../../src/stoppedMessages';
 import { FolderConsentDialog } from './FolderConsentDialog';
 import { DoctorNoticeLine, ProblemReportDialog, ProblemReportOffer } from './ProblemReportDialog';
 import type { DoctorNotice } from '../../src/studioDoctor';
@@ -93,6 +95,9 @@ interface State {
   trialEndCard: TrialEndCardView | AllowanceEndCardView | null;
   /** REQ-CGP-LEARN-13 — a moderation block is drawn as a calm notice instead of the error card. */
   safetyNotice: import("../../src/safetyNotice").SafetyNoticeView | null;
+  /** REQ-CGP-LEARN-13 — beside the timeline, never in it: everything that reads the conversation reads the timeline. */
+  stopped: StoppedMessage[];
+  stoppedClosed: string[];
   errorRunbookUrl: string | null;  // #165 — banner renders as clickable link
   errorRetry: boolean;             // REQ-M45 — false when resending cannot help (missing SDK binary)
   errorRetryInline: boolean;       // UX W4 — the host marked the failure retryable (529, timeout, stalled): 다시 시도 inside the failed turn
@@ -150,6 +155,7 @@ type Action =
   | { type: "visibleProgress" }
   | { type: "config"; config: ChatConfig }
   | { type: "history"; messages: ChatMessage[] }
+  | { type: "stoppedMessages"; messages: StoppedMessage[] }
   | { type: "streamStart"; streamId: string; messageId: string; userMessageId?: string }
   | { type: "streamChunk"; delta: string }
   | { type: "streamCitations"; citations: Citation[] }
@@ -181,7 +187,7 @@ type Action =
   | { type: "worldOpened"; id: string }
   | { type: "publishStart" }
   | { type: "publishResult"; state: "uploading" | "done" | "error"; url?: string; message?: string }
-  | { type: "streamError"; error: string; activityUnavailable?: import("../../src/activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryAfterSeconds?: number; retryable?: boolean; trialEndCard?: TrialEndCardView | AllowanceEndCardView; safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView }
+  | { type: "streamError"; error: string; activityUnavailable?: import("../../src/activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryAfterSeconds?: number; retryable?: boolean; trialEndCard?: TrialEndCardView | AllowanceEndCardView; safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView; stopped?: { message: StoppedMessage; shownAttemptId?: string } }
   | { type: "answerAttemptSelected"; root: ChatMessage }
   | { type: "userSent"; text: string; images?: string[]; toolMode?: TurnToolMode; id?: string; editOf?: string; retryOf?: string }
   /** D-028 — the host saved this send's attached photos; append their paths to the message. */
@@ -205,6 +211,8 @@ const initialState: State = {
   errorRetryInline: false,
   trialEndCard: null,
   safetyNotice: null,
+  stopped: [],
+  stoppedClosed: [],
   pageNotice: null,
   elementPreview: null, annotations: [], annotationsEnabled: false,
   pageAttachment: null,
@@ -230,12 +238,18 @@ const initialState: State = {
   publish: null,
 };
 
+function stoppedOut(timeline: TimelineState, stopped: { message: StoppedMessage; shownAttemptId?: string }): TimelineState {
+  return { ...timeline, items: withoutStoppedTry(timeline.items, stopped.message.id, stopped.shownAttemptId) };
+}
+
 function reducer(state: State, action: Action): State {
   switch (action.type) {
     case "config":
       return { ...(state.config?.activity?.id === action.config.activity?.id && state.config?.taskWorkspace?.activeTaskId === action.config.taskWorkspace?.activeTaskId ? state : initialState), config: action.config };
     case "answerAttemptSelected":
       return { ...state, timeline: { ...state.timeline, items: applyAttemptSelection(state.timeline.items, action.root) } };
+    case "stoppedMessages":
+      return { ...state, stopped: action.messages };
     case "history":
       // 대화·툴·에러가 한 번에 갈린다. Clear 를 눌러도 직전 턴의 툴 호출 목록이
       // 화면에 남아 있었다(2026-07-27 실사용) — 이제 툴이 타임라인의 일부라
@@ -334,6 +348,7 @@ function reducer(state: State, action: Action): State {
         safetyNotice: null,
         // #3302: once the used-up amount has come back, the header stops saying that it is used up.
         lastOutcome: action.dismissed ? (Date.now() >= (state.activityUnavailable?.reopensAt ?? Infinity) ? null : state.lastOutcome) : action.failed ? "error" : "done",
+        ...(action.dismissed && state.safetyNotice && state.stopped.length ? { stoppedClosed: [...state.stoppedClosed, state.stopped.at(-1)!.id] } : {}),
       };
     case "streamStopped":
       // #497 — 턴이 완주한 게 아니라 사용자가 끊은 것. streamEnd 와 같은 상태
@@ -361,7 +376,8 @@ function reducer(state: State, action: Action): State {
       return {
         ...state,
         streamId: null,
-        timeline: timelineEnd(state.timeline, Date.now()),
+        timeline: action.stopped ? stoppedOut(timelineEnd(state.timeline, Date.now()), action.stopped) : timelineEnd(state.timeline, Date.now()),
+        ...(action.stopped ? { stopped: [...state.stopped.filter(known => known.id !== action.stopped!.message.id), action.stopped.message] } : {}),
         error: action.error,
         activityUnavailable: action.activityUnavailable,
         errorRetryable: action.retryable !== false,
@@ -638,7 +654,8 @@ export function App() {
         case "turnDelay": dispatch({ type: "turnDelay", streamId: msg.streamId, state: msg.state }); break;
         case "streamStopped": dispatch({ type: "streamStopped", by: msg.by }); break;
         // A safety stop also closes a report offer that was already open above the conversation.
-        case "streamError": if (msg.safetyNotice) setProblemOffer(null); dispatch({ type: "streamError", error: msg.error, activityUnavailable: msg.activityUnavailable, requestId: msg.requestId, runbookUrl: msg.runbookUrl, retry: msg.retry, retryAfterSeconds: msg.retryAfterSeconds, retryable: msg.retryable, trialEndCard: msg.trialEndCard, safetyNotice: msg.safetyNotice }); break;
+        case "streamError": if (msg.safetyNotice) setProblemOffer(null); dispatch({ type: "streamError", error: msg.error, activityUnavailable: msg.activityUnavailable, requestId: msg.requestId, runbookUrl: msg.runbookUrl, retry: msg.retry, retryAfterSeconds: msg.retryAfterSeconds, retryable: msg.retryable, trialEndCard: msg.trialEndCard, safetyNotice: msg.safetyNotice, stopped: msg.stopped }); break;
+        case "stoppedMessages": dispatch({ type: "stoppedMessages", messages: msg.messages }); break;
         case "actionResult": /* not yet routed to UI */ break;
         case "attachImage": setIncomingImage({ dataUrl: msg.dataUrl, nonce: Date.now(), name: msg.name }); break;
         case "webviewTestCrash": setShouldCrash(true); break;
@@ -974,6 +991,7 @@ export function App() {
         errorRunbookUrl={state.errorRunbookUrl}
         trialEndCard={state.trialEndCard}
         safetyNotice={state.error ? state.safetyNotice : null}
+        stoppedMessages={state.stopped} stoppedClosed={state.stoppedClosed}
         canRetryLast={state.errorRetryable && hasLastUserPrompt && !state.streamId && state.errorRetry}
         errorRetryInline={state.errorRetryInline}
         onSend={send}

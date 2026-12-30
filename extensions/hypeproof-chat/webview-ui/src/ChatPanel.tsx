@@ -2,6 +2,8 @@ import { webPhoto } from "./webPhoto";
 import { FEEDBACK_ENTRY_LABEL } from '../../src/problemReport';
 import { AskAdult, useReportInstead } from './reportInstead';
 import { withoutReportHint } from '../../src/childSeatReport';
+import { placeStoppedMessages, type StoppedMessage } from '../../src/stoppedMessages';
+import { StoppedMessages } from './StoppedMessages';
 import { useMenuTypeahead } from './menuTypeahead';
 import { citationKindLabel } from './citationKind';
 import { elapsedWorkLabel } from '../../src/turnElapsed';
@@ -316,6 +318,9 @@ interface Props {
   trialEndCard?: import("../../src/protocol").TrialEndCardView | import("../../src/protocol").AllowanceEndCardView | null;
   /** REQ-CGP-LEARN-13 — a moderation block for this turn ending; drawn instead of every other ending card. */
   safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView | null;
+  /** REQ-CGP-LEARN-13 — drawn among the messages, never one of them. */
+  stoppedMessages?: readonly StoppedMessage[];
+  stoppedClosed?: readonly string[];
   canRetryLast: boolean;
   sendPending?: boolean;
   onSend: (text: string, images?: string[], imports?: ImportRef[], attachments?: StagedPhoto[], toolMode?: TurnToolMode) => void | boolean | string;
@@ -2105,8 +2110,9 @@ export function ChatPanel(props: Props) {
   const lessonStarters = learnerHasSent(messages) ? [] : servedLessonStarters(config?.profile);
   // CGP-AGENT-R-020 — the lesson's learner skill cards; unlike starters they stay after the first message.
   const skillCards = servedSkillCards(config?.profile);
+  const nothingSaid = messages.length === 0 && !props.stoppedMessages?.length;
   const showInitialChips =
-    messages.length === 0 &&
+    nothingSaid &&
     !streaming &&
     initialChips.length > 0;
 
@@ -2158,6 +2164,9 @@ export function ChatPanel(props: Props) {
   // CGP-SHELL-R-024 / D-023 — the instructor's settings changes, as system lines among the messages (classroom seats only).
   const lessonLines = placeLessonSettingsLines(config?.lessonSettingsChanges, shown.items.map(m => m.id), config?.taskWorkspace?.activeTaskId ?? null);
   const stepOnScreen = servedLesson ? (servedLesson.content.steps.find(s => s.id === currentStepId) ?? servedLesson.content.steps[0])?.id ?? null : null;
+  const stoppedAt = placeStoppedMessages(shown.items, props.stoppedMessages ?? []);
+  const stoppedBefore = (id: string) => <StoppedMessages messages={stoppedAt.get(id)} personal={personalWorkspace} closed={props.stoppedClosed ?? []}
+    live={error && props.safetyNotice ? props.stoppedMessages?.at(-1)?.id : undefined} />;
   // CGP-CHAT-R-028 — the "내 질문" list: the drawn prompts (one version each), offered from 4 on.
   const questionList = myQuestions(shown.items);
   const jumpTarget = currentDividerId(dividers, servedLesson?.sha256, stepOnScreen);
@@ -2554,7 +2563,7 @@ export function ChatPanel(props: Props) {
           </div>
         )}
 
-        {messages.length === 0 && (
+        {nothingSaid && (
           <EmptyState
             ux={ux}
             coachName={coachName}
@@ -2583,6 +2592,7 @@ export function ChatPanel(props: Props) {
               ? liveToolTurn.current.boundary.before : undefined);
           return shown.items.map((m, i) => <TurnBoundary key={`${activityId ?? ""}/${taskId ?? ""}/${m.id}`} messageId={m.id} rawText={m.content}>{() => <Fragment>
           {i === 0 && lessonLines.top.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
+          {stoppedBefore(m.id)}
           {i === trimAt && <ContextNote text={CONTEXT_TRIM_NOTE} />}
           {dividers.has(m.id) && <StepDivider id={m.id} label={stepDividerLabel(dividers.get(m.id)!)} />}
           {plan.groups.has(m.id) && <ToolGroup steps={plan.groups.get(m.id)!} onReport={props.onReportProblem} />}
@@ -2674,6 +2684,7 @@ export function ChatPanel(props: Props) {
         {shown.items.length === 0 && lessonLines.top.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
         {lessonLines.bottom.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
         </CodeBlockScope>
+        {stoppedBefore("")}
         {!streaming && serverCard && <PanelBoundary panel="server-card">{() => <ConversationServerCard key={serverCard.binding} view={serverCard} post={postToHost} />}</PanelBoundary>}
 
         {/* CGP-ART-D-019 — one calm hint for the active turn after20s without visible progress. */}

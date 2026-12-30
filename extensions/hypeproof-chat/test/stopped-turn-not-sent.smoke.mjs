@@ -14,7 +14,8 @@ const STOPPED = '멈춘말하나', PARTIAL = '반쪽답변', roots = [];
 const root = () => { const dir = mkdtempSync(path.join(tmpdir(), 'hps-stopped-')); roots.push(dir); return dir; };
 test.after(() => { for (const dir of roots) rmSync(dir, { recursive: true, force: true }); });
 const files = dir => readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => readFileSync(path.join(e.parentPath, e.name), 'utf8')).join('\n');
-const everything = (f, dir) => files(dir) + JSON.stringify([...f.state]);
+// Everything that is kept, but for the chat window's own record (stopped-message-kept.smoke.mjs).
+const everything = (f, dir) => files(dir) + JSON.stringify([...f.state].filter(([key]) => !key.startsWith('hypeproofChat.stoppedMessages.v1:')));
 const partial = end => (M, args) => { args.onDelta(PARTIAL); return end(M, args); };
 const open = f => { const taskId = f.h.currentTaskStore?.()?.getView().activeTaskId; return taskId ? { taskId } : {}; };
 // A person's messages are never in the same millisecond, and an edit asks which one is later.

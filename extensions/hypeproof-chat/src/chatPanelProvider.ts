@@ -168,8 +168,9 @@ import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabe
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
 import { proxyChat, fetchProfileResult, ProxyAuthError, ProxyTransportError } from "./proxyClient";
+import { stoppedMessagesKey, stoppedMessagesOf, withStoppedMessage, type StoppedMessage } from "./stoppedMessages.ts";
 import { rememberStoppedTurn, STOPPED_TURNS_KEY, stoppedTurnIds, withoutStoppedTry, withoutStoppedTurns } from "./stoppedTurns.ts";
-import { helpLinesEnabled, moderationBlockOf, ModerationBlockError, safetyNoticeView } from "./safetyNotice.ts";
+import { helpLinesEnabled, moderationBlockOf, ModerationBlockError, safetyNoticeView, type ModerationBlock } from "./safetyNotice.ts";
 import { TOKEN_MISSING_FRIENDLY, buildProxyHeaders, lessonBindingHeader, paidPassEndNotice, type ProfileFailure } from "./proxyClientHelpers";
 import { resolveSdkBinaryForHost, runSdkCoach, SdkGatewayAuthError, SdkUnavailableError, type BrowserMcpHost } from "./sdkCoach";
 import { fetchSdkSeed } from "./sdkSeedFetch";
@@ -632,6 +633,9 @@ function publishInstructorSeatContext(on: boolean): void {
   void (async () => vscode.commands.executeCommand("setContext", INSTRUCTOR_SEAT_CONTEXT_KEY, on))().catch(() => undefined);
 }
 
+const safetyNoticeFor = (block: ModerationBlock, profile: ResolvedProfile | null | undefined) =>
+  safetyNoticeView(block, { helpLines: helpLinesEnabled(profile), audience: profileAudience(profile) });
+
 export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private effortNotice?: string;
   /** #897 H-13 — has the model-substitution notice already been attached to this turn? One turn per seat (REQ-M37 ③). */
@@ -731,6 +735,16 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (temporary) { (this.temporaryStopped ??= new Set()).add(id); return; }
     try { await this.context.workspaceState.update(STOPPED_TURNS_KEY, rememberStoppedTurn(this.context.workspaceState.get(STOPPED_TURNS_KEY), id)); }
     catch { (this.temporaryStopped ??= new Set()).add(id); }
+  }
+  /** The open task (its id is unique), else the activity's own conversation. */
+  private stoppedMessagesKey(taskId: string | null | undefined = this.currentTaskStore?.()?.getView().activeTaskId): string {
+    return stoppedMessagesKey(taskId ?? this.historyKey());
+  }
+  private async postStoppedMessages(): Promise<void> {
+    await this.post({ type: "stoppedMessages", messages: stoppedMessagesOf(this.context.workspaceState.get(this.stoppedMessagesKey())) });
+  }
+  private async forgetStoppedMessages(taskId?: string): Promise<void> {
+    await this.context.workspaceState.update(this.stoppedMessagesKey(taskId), undefined);
   }
   private interruptedHistory?: { scope: string; messages: ChatMessage[] };
   private interruptedHistoryError(): string | null {
@@ -1282,7 +1296,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           else if (msg.type === 'taskMove') { moved = await this.moveTask(store, msg.id, msg.destination, expected); void this.purgeTaskMemoryQuarantine(msg.id); }
           // The store drops the task file entry first (the commit point), then its versions and verdicts;
           // the open task going opens the most recently changed one, or an empty 새 작업 if none is left.
-          else if (msg.type === 'taskDelete') { await store.releaseTask(msg.id, expected); deleted = true; void this.purgeTaskMemoryQuarantine(msg.id); await this.forgetPageCards?.(msg.id); }
+          else if (msg.type === 'taskDelete') { await store.releaseTask(msg.id, expected); deleted = true; void this.purgeTaskMemoryQuarantine(msg.id); await this.forgetStoppedMessages?.(msg.id); await this.forgetPageCards?.(msg.id); }
           this.readingTask = undefined;
           this.orchestratorState = undefined;
           // CGP-AGENT-R-004 — "이번 작업 동안" ends with the task.
@@ -6416,6 +6430,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         await this.post({ type: 'taskWorkspaceState', view: taskStore.getView() });
       }
       await this.context.workspaceState.update(key, []);
+      await this.forgetStoppedMessages?.(taskId ?? undefined);
+      await this.postStoppedMessages?.();
       if (this.interruptedHistory && this.interruptedHistory.scope === this.turnRequestScope()) {
         this.interruptedHistory = undefined;
         await this.post({ type: 'taskWorkspaceError', error: null, historySaveFailed: true });
@@ -10954,8 +10970,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // CGP-CHAT-R-002 — only the latest version of each prompt goes to the model. A turn that belongs to a
     // version group (an edit, or the error retry of one, which arrives without editOf) drops its whole group.
     // REQ-CGP-LEARN-13 — a stopped request is in neither list.
-    const stopped = this.stoppedTurns(), savedHistory = withoutStoppedTurns(this.getHistory(), stopped);
-    rawHistory = withoutStoppedTurns(rawHistory, stopped);
+    const stoppedIds = this.stoppedTurns(), savedHistory = withoutStoppedTurns(this.getHistory(), stoppedIds);
+    rawHistory = withoutStoppedTurns(rawHistory, stoppedIds);
     const conversation = activityConnections(this.context) || savedHistory.length ? savedHistory : rawHistory;
     const history = modelHistory(clampTimeline(modelConversation(attemptHistory(conversation, retrySourceId), versionOf), HISTORY_MAX));
     // AE-02 / AE-41 (#555) — a material taken out of the conversation stays out: from the first message that carried it, the
@@ -11413,6 +11429,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     let spoolErrorKind: string | undefined;
     // A safety stop ends the turn without a fault: the class board and the finish notice read it like a stop by a person.
     let safetyStop = false;
+    let stopped: { message: StoppedMessage; shownAttemptId?: string } | undefined;
     // Why a holder: TS's CFA cannot see the reassignment inside the callback, so a
     // plain let is narrowed to null by the time finally runs.
     let opsSdkFallback = false;
@@ -12222,6 +12239,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if (safetyStop) {
         for (const id of retryRoot ? [retryRoot.id, userId] : [userId]) await this.rememberStoppedTurn(id, temporaryTurn);
         if (questGuide) this.questIntake.withdrawTurn(questTask);
+        stopped = { message: { id: userId, text, at: Date.now(), notice: safetyNoticeFor(moderationBlockOf(err)!, profile) }, ...(shownAttemptId && retryRoot?.id !== userId ? { shownAttemptId } : {}) };
+        if (!temporaryTurn) try {
+          const key = stoppedMessagesKey(turnTaskId ?? turnHistoryKey);
+          await this.context.workspaceState.update(key, withStoppedMessage(this.context.workspaceState.get(key), stopped.message));
+        } catch { /* it stays on screen until the window closes */ }
         if (retryRoot && userId !== retryRoot.id) await this.forgetStoppedTry({ store: turnTaskStore, taskId: turnTaskId, key: turnHistoryKey }, userId, shownAttemptId).catch(() => undefined);
       }
       { const e = err as { status?: unknown; kind?: unknown; requestId?: unknown }; opsFailure = { ...(typeof e?.status === "number" ? { status: e.status } : {}), ...(typeof e?.kind === "string" ? { code: e.kind } : {}), ...(typeof e?.requestId === "string" ? { requestId: e.requestId } : {}) }; }
@@ -12234,8 +12256,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       else if (!ctrl.signal.aborted) {
         // An edited request with no answer has not reached persisted history.
         // Preserve it through the existing durable recovery path before reporting the error.
-        if (mode === 'web-search' || (versionOf && assistantText.length === 0)) await this.post({ type: 'inputRejected', text, images, toolMode: mode });
-        await this.handleSendError(err, streamId, { profile, proxyUrl, token, signal: ctrl.signal });
+        if (!safetyStop && (mode === 'web-search' || (versionOf && assistantText.length === 0))) await this.post({ type: 'inputRejected', text, images, toolMode: mode });
+        await this.handleSendError(err, streamId, { profile, proxyUrl, token, signal: ctrl.signal, stopped });
       }
       // #1298 — revert model choice if a direct-entry model caused this turn to fail.
       await this._instructorMode.revertModelOnTurnError(c => Promise.resolve(this.context.workspaceState.update('hps.modelChoice', c)));
@@ -12704,7 +12726,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private async handleSendError(
     err: unknown,
     streamId: string,
-    current?: { profile: ResolvedProfile | null; proxyUrl: string; token?: string; signal?: AbortSignal },
+    current?: { profile: ResolvedProfile | null; proxyUrl: string; token?: string; signal?: AbortSignal; stopped?: { message: StoppedMessage; shownAttemptId?: string } },
   ): Promise<void> {
     // Only this turn's cancellation signal identifies a deliberate Stop. A
     // transport can also throw AbortError (for example on timeout), and still
@@ -12720,8 +12742,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const profile = current?.profile ?? this.cachedProfile;
       const requestId = err instanceof ModerationBlockError ? err.requestId : undefined;
       if (requestId) this.lastRequestId = requestId;
-      const safetyNotice = safetyNoticeView(block, { helpLines: helpLinesEnabled(profile), audience: profileAudience(profile) });
-      await this.post({ type: "streamError", streamId, error: safetyNotice.message, safetyNotice, retry: false, ...(requestId ? { requestId } : {}) });
+      const safetyNotice = current?.stopped?.message.notice ?? safetyNoticeFor(block, profile);
+      await this.post({ type: "streamError", streamId, error: safetyNotice.message, safetyNotice, retry: false, ...(requestId ? { requestId } : {}), ...(current?.stopped ? { stopped: current.stopped } : {}) });
       return;
     }
     // REQ-KNOW-68: classify evidence before prose-only legacy notices. Preserve the seat
@@ -13933,6 +13955,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const ids = new Set(saved.map(message => message.id));
     const messages = pending ? [...saved, ...pending.messages.filter(message => !ids.has(message.id))] : saved;
     await this.post({ type: "history", messages });
+    await this.postStoppedMessages?.();
     await this.postStepMarks(messages);
     await this.postContextTrim();
     await this.postVerdicts();
