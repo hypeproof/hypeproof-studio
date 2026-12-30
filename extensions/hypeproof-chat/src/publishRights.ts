@@ -19,3 +19,6 @@ export function newLinkRefusal(profile: ResolvedProfile | null | undefined): str
   if (profile.curriculum_runtime?.test_links === false) return TEST_LINKS_OFF;
   return profile.minor_cohort === false ? null : PUBLISH_RIGHTS_UNKNOWN;
 }
+
+/** An action was refused and the account or folder changed meanwhile: said instead of its reason, which can name a file. */
+export const PUBLISH_SCOPE_CHANGED = "계정이나 작업 폴더가 바뀌었어요. 다시 해 주세요.";

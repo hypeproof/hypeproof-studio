@@ -37,7 +37,7 @@ vm.runInNewContext(bundle.outputFiles[0].text, {
     return served ? new Response(JSON.stringify(served), { status: 200 }) : new Response(JSON.stringify({ error: { code: "expired" } }), { status: 401 });
   }, crypto: globalThis.crypto, structuredClone, performance,
 });
-const { ChatPanelProvider, PublishSession, newLinkRefusal, TEST_LINKS_OFF, PUBLISH_MINOR_REFUSAL, PUBLISH_RIGHTS_UNKNOWN, PUBLISH_RIGHTS_UNREAD } = mod.exports;
+const { ChatPanelProvider, PublishSession, newLinkRefusal, TEST_LINKS_OFF, PUBLISH_MINOR_REFUSAL, PUBLISH_RIGHTS_UNKNOWN, PUBLISH_RIGHTS_UNREAD, PUBLISH_SCOPE_CHANGED } = mod.exports;
 const memento = () => ({ get: () => undefined, update: async () => {}, keys: () => [] });
 const context = {
   subscriptions: [], extensionUri: { fsPath: "/ext" }, extensionPath: "/ext", extension: { packageJSON: {} },
@@ -212,6 +212,7 @@ for (const [name, msg, overtake, refusal, says] of [
   ["a new link", LINK, again, null, (m) => assert.equal(m.shareUrl, "https://test.invalid/l/new/", "it is shown")],
   ["a new link, the seat may make none by now", LINK, () => seat(YOUNG), PUBLISH_MINOR_REFUSAL, (m) => assert.equal(m.shareUrl, undefined, "a refused seat is not handed the address")],
   ["a new link, another account by now", LINK, () => { account = "s2"; again(); }, null, (m) => assert.equal(m.shareUrl, undefined, "another account is not shown the address")],
+  ["a refused copy, another account by now", { type: "publishCopy", versionId: "none" }, () => { account = "s2"; again(); }, null, (m) => assert.equal(m.error, PUBLISH_SCOPE_CHANGED, "a fixed sentence: a reason can name a file")],
 ]) {
   await act(ADULT, { type: "publishOpen" }); // the seat is drawn as allowed, so no redraw is under way
   requests = []; posted = [];
@@ -227,6 +228,17 @@ for (const [name, msg, overtake, refusal, says] of [
   assert.equal(drawn()[0].view.new_link_refusal, refusal, name); says(drawn()[0]);
   posted = []; await provider.handleMessage({ type: "publishRefresh" });
   assert.ok(!drawn()[0].error && !drawn()[0].shareUrl, `${name}: said once`);
+  account = "s";
+}
+// The account changes while the last sending request is on its way: the action belongs to the account that began it.
+for (const msg of [LINK, SUBMIT]) {
+  await act(ADULT, { type: "publishOpen" }); requests = []; posted = [];
+  let changed = false;
+  atSent = async () => { if (/\/links$/.test(sent().at(-1))) { changed = true; account = "s2"; } };
+  await provider.handleMessage(msg); await until(1); atSent = async () => {};
+  assert.ok(changed, `${msg.type}: control, the account changed during the link request`);
+  assert.equal(drawn().at(-1).view.new_link_refusal, null);
+  assert.ok(!drawn().some((m) => m.shareUrl), `${msg.type}: the next account is not shown the address`);
   account = "s";
 }
 ok("R12 a redraw that overtakes an action's drawing says its reason, and its link where the seat may have it");
