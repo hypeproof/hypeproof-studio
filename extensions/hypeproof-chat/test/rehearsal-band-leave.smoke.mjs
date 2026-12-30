@@ -133,7 +133,7 @@ await t("B7 the band stays on screen: the shell's band child is sticky under the
   const css = readFileSync(new URL("../webview-ui/src/styles.css", import.meta.url), "utf8");
   const rule = css.match(/\.hps-shell > \.hps-rehearsal-seat \{([^}]*)\}/)?.[1] ?? "";
   assert.match(rule, /position: sticky;/);
-  assert.match(rule, /inset-block-start: var\(--hps-edge-head, 0px\);/);
+  assert.match(rule, /inset-block-start: var\(--hps-edge-head, 0\);/);
   assert.match(rule, /background: linear-gradient\(var\(--ds-c-studio-styles-surface-50\)/);
 });
 

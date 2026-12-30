@@ -1207,7 +1207,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 /* #5485 — the way back stays on screen while the panel scrolls. With a lesson the shell scrolls as a whole when its parts are
  * taller than the window (an opened 강사에게 도움 요청 box, after a turn); the mission header sticks (rule below), and the band sticks
  * right under it (--hps-edge-head, stickyEdges.ts), in the class chat too. */
-.hps-shell > .hps-rehearsal-seat { position: sticky; inset-block-start: var(--hps-edge-head, 0px); z-index: 2;
+.hps-shell > .hps-rehearsal-seat { position: sticky; inset-block-start: var(--hps-edge-head, 0); z-index: 2;
   /* The band's tint is translucent: lay it over the panel colour so scrolled text does not show through. */
   background: linear-gradient(var(--ds-c-studio-styles-surface-50), var(--ds-c-studio-styles-surface-50)), var(--vscode-sideBar-background, var(--vscode-editor-background)); }
 .hps-rehearsal-leave { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-c-studio-styles-space-1); }
