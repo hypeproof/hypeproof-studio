@@ -129,11 +129,11 @@ await t("B6 wiring: the band message goes to the in-panel leave and posts the qu
   assert.match(ext, /registerCommand\("hypeproof-chat\.endRehearsalSeat", \(\) => leaveRehearsalFromBand\(\)\)/);
 });
 
-await t("B7 the band stays on screen: outside the class chat the shell's band child is sticky at the top with an opaque base", () => {
+await t("B7 the band stays on screen: the shell's band child is sticky under the header with an opaque base (layout: rehearsal-band-sticky-browser)", () => {
   const css = readFileSync(new URL("../webview-ui/src/styles.css", import.meta.url), "utf8");
-  const rule = css.match(/\.hps-shell:not\(\[data-class-chat\]\) > \.hps-rehearsal-seat \{([^}]*)\}/)?.[1] ?? "";
+  const rule = css.match(/\.hps-shell > \.hps-rehearsal-seat \{([^}]*)\}/)?.[1] ?? "";
   assert.match(rule, /position: sticky;/);
-  assert.match(rule, /inset-block-start: 0;/);
+  assert.match(rule, /inset-block-start: var\(--hps-edge-head, 0px\);/);
   assert.match(rule, /background: linear-gradient\(var\(--ds-c-studio-styles-surface-50\)/);
 });
 
