@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ACTIVITY_CAUSE_COPY, ACTIVITY_CAUSE_HEADLINE, TAKEAWAY_CAUSES, type ActivityUnavailable } from '../../src/activityAvailability';
+import { CLASS_CLOSED_CAUSES, ACTIVITY_CAUSE_COPY, ACTIVITY_CAUSE_HEADLINE, TAKEAWAY_CAUSES, type ActivityUnavailable } from '../../src/activityAvailability';
 /**
  * REQ-KNOW-68 / CGP-KNOW-D-036: the activity status screen. ChatPanel draws it in the composer area
  * (the input card is hidden, the draft is kept) instead of a banner in the message list: a one-line
@@ -13,9 +13,10 @@ export function ActivityStatus({ status, onOpen, onExport, onRecover, onSupport,
 }) {
   const headingId = useId();
   const headline = ACTIVITY_CAUSE_HEADLINE[status.cause] ?? ACTIVITY_CAUSE_HEADLINE.unknown;
-  // An ordinary end: the made things and the way to them, nothing about a cause to be cleared up.
-  const over = status.cause === 'class_over';
-  const spoken = over ? `${headline}. ${ACTIVITY_CAUSE_COPY.class_over}` : `지금은 AI를 사용할 수 없습니다. ${headline}`;
+  // No class now: the made things and the way to them, nothing about a cause to be cleared up. True as well when the class opens again.
+  const over = CLASS_CLOSED_CAUSES.includes(status.cause);
+  const copy = over && !status.files ? '' : ACTIVITY_CAUSE_COPY[status.cause] ?? ACTIVITY_CAUSE_COPY.unknown;
+  const spoken = over ? `${headline}. ${copy}`.trim() : `지금은 AI를 사용할 수 없습니다. ${headline}`;
   // The live region exists empty first and is filled after mount, so assistive technology announces the
   // screen when it appears (a region inserted together with its text is often read silently).
   const [announced, setAnnounced] = useState('');
@@ -35,19 +36,19 @@ export function ActivityStatus({ status, onOpen, onExport, onRecover, onSupport,
   return <section className="hps-activity-status" aria-label="AI 이용 상태" aria-describedby={headingId} data-testid="activity-status">
     <p className="hps-sr-only" role="status" aria-live="polite" data-testid="activity-status-announcer">{announced}</p>
     <h3 id={headingId} ref={headingRef} tabIndex={-1} className="hps-activity-status-headline">{headline}</h3>
-    <p>{ACTIVITY_CAUSE_COPY[status.cause] ?? ACTIVITY_CAUSE_COPY.unknown}{over ? '' : ' 새 AI 요청은 실행되지 않습니다.'}</p>
+    {copy && <p>{copy}{over ? '' : ' 새 AI 요청은 실행되지 않습니다.'}</p>}
     {status.cause === 'exhausted' && request}
     {!over && <h4 className="hps-activity-status-subhead">아직 할 수 있는 것</h4>}
     <ul className="hps-activity-status-can">
-      <li><span>{over ? '만든 것을 다시 열어 볼 수 있어요.' : '이 컴퓨터에 저장된 내 파일을 열고 편집·저장할 수 있습니다.'}</span><button type="button" onClick={onOpen}>내 파일 열기</button></li>
-      <li><span>{over ? '다른 곳에 하나 더 저장할 수 있어요.' : '내 파일을 새 이름으로 다른 곳에 저장할 수 있습니다.'}</span><button type="button" onClick={onExport}>내 파일 내보내기</button></li>
+      <li><span>{over ? '파일을 열어 볼 수 있어요.' : '이 컴퓨터에 저장된 내 파일을 열고 편집·저장할 수 있습니다.'}</span><button type="button" onClick={onOpen}>내 파일 열기</button></li>
+      <li><span>{over ? '파일을 다른 곳에 하나 더 저장할 수 있어요.' : '내 파일을 새 이름으로 다른 곳에 저장할 수 있습니다.'}</span><button type="button" onClick={onExport}>내 파일 내보내기</button></li>
       {takeaway && <li><span>{over ? '만든 것을 한 번에 가져갈 수 있어요.' : '이 활동에서 만든 작업을 내 컴퓨터로 가져갈 수 있습니다.'}</span><button type="button" onClick={onTakeaway}>내 작업 가져가기</button></li>}
       {token && <li><span>참여 코드를 다시 확인할 수 있습니다.</span><button type="button" onClick={onToken}>참여 코드 확인</button></li>}
     </ul>
     {!over && <p className="hps-activity-status-contact"><strong>다시 쓰려면</strong> {status.audience === 'classroom' ? '강사에게 활동 상태와 참여 코드를 확인해 주세요. 서비스 장애는 HypeProof 지원팀에 문의해 주세요.' : 'HypeProof 지원팀에 이용 상태를 문의해 주세요.'}</p>}
     <div className="hps-activity-status-actions">
       <button type="button" onClick={onRecover}>상태 다시 확인</button>
-      <button type="button" onClick={onSupport}>HypeProof 지원 문의</button>
+      {!over && <button type="button" onClick={onSupport}>HypeProof 지원 문의</button>}
     </div>
     {status.audience === 'solo' && children}
   </section>;

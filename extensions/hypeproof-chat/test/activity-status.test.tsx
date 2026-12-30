@@ -49,7 +49,7 @@ async function transportAndFiles() {
 transportAndFiles().catch(e=>{console.error(e);process.exitCode=1;});
 
 import {classifyProfileFailure} from '../src/proxyClientHelpers';
-for (const [type,cause] of [['cohort_paused','paused'],['session_window','class_over'],['session_inactive','not_started']] as const) assert.equal(activityFailure(classifyProfileFailure(403,JSON.stringify({error:{type}})),'classroom')?.cause,cause);
+for (const [type,cause] of [['cohort_paused','paused'],['session_window','class_over'],['session_inactive','class_closed']] as const) assert.equal(activityFailure(classifyProfileFailure(403,JSON.stringify({error:{type}})),'classroom')?.cause,cause);
 // REQ-B6: a class with a lesson sends `session_window` before it begins too; only the code tells "not yet" from "over".
 for (const [code,cause] of [['opening_not_started','not_started'],['opening_expired','class_over'],['class_ended','class_over']] as const) assert.equal(activityFailure(classifyProfileFailure(403,JSON.stringify({error:{type:'session_window',code}})),'classroom')?.cause,cause);
 
@@ -82,25 +82,27 @@ assert.doesNotMatch(renderToStaticMarkup(<ActivityStatus status={{cause:'exhaust
   assert.deepEqual(responseEvidence(502, '[]'), { status: 502, code: undefined, type: undefined });
   // The token button belongs to auth and expired only, and only when the host gave it a handler.
   const noop = () => {};
-  const causes = ['auth', 'expired', 'ended', 'class_over', 'paused', 'exhausted', 'forbidden', 'not_started', 'outage', 'limited', 'unknown', 'revoked'] as const;
+  const causes = ['auth', 'expired', 'ended', 'class_over', 'class_closed', 'paused', 'exhausted', 'forbidden', 'not_started', 'outage', 'limited', 'unknown', 'revoked'] as const;
   for (const cause of causes) {
     const withToken = renderToStaticMarkup(<ActivityStatus status={{ cause, audience: 'solo' }} onOpen={noop} onExport={noop} onRecover={noop} onSupport={noop} onToken={noop} />);
     assert.equal(/참여 코드 확인/.test(withToken), cause === 'auth' || cause === 'expired', `token button for ${cause}`);
-    assert.match(withToken, /상태 다시 확인/); assert.match(withToken, /HypeProof 지원 문의/);
+    assert.match(withToken, /상태 다시 확인/); assert.equal(/HypeProof 지원 문의/.test(withToken), !cause.startsWith('class_'), `support button for ${cause}`);
     const without = renderToStaticMarkup(<ActivityStatus status={{ cause, audience: 'solo' }} onOpen={noop} onExport={noop} onRecover={noop} onSupport={noop} />);
     assert.doesNotMatch(without, /참여 코드 확인/);
   }
   // Solo seats receive the host's child (the trial card slot); classroom seats never do.
   assert.match(renderToStaticMarkup(<ActivityStatus status={{ cause: 'exhausted', audience: 'solo' }} onOpen={noop} onExport={noop} onRecover={noop} onSupport={noop}><b>슬롯</b></ActivityStatus>), /슬롯/);
   assert.doesNotMatch(renderToStaticMarkup(<ActivityStatus status={{ cause: 'exhausted', audience: 'classroom' }} onOpen={noop} onExport={noop} onRecover={noop} onSupport={noop}><b>슬롯</b></ActivityStatus>), /슬롯/);
-  // A class that is over: calm words, the same buttons, nothing about a cause to be cleared up.
-  const over = renderToStaticMarkup(<ActivityStatus status={{ cause: 'class_over', audience: 'classroom' }} onOpen={noop} onExport={noop} onRecover={noop} onSupport={noop} />);
-  for (const words of ['수업이 끝났어요', '만든 것은 이 컴퓨터에 있어요.', '내 파일 열기', '내 파일 내보내기', '상태 다시 확인', 'HypeProof 지원 문의']) assert.ok(over.includes(words), words);
-  assert.doesNotMatch(over, /정책|담당자|막았|장애|실행되지 않|사용할 수 없|참여 코드/);
-  assert.equal(activityFailure({ status: 403, type: 'session_inactive', code: 'class_ended' }, 'classroom')?.cause, 'class_over', 'the code outranks the type');
+  // No class now: calm words, the buttons for the files and to check again, nothing about a cause to be cleared up.
+  for (const [cause, headline] of [['class_over', '수업이 끝났어요'], ['class_closed', '지금은 수업이 열려 있지 않아요']] as const) for (const files of [true, undefined]) {
+    const html = renderToStaticMarkup(<ActivityStatus status={{ cause, audience: 'classroom', ...(files ? { files } : {}) }} onOpen={noop} onExport={noop} onRecover={noop} onSupport={noop} />);
+    for (const words of [headline, '내 파일 열기', '내 파일 내보내기', '상태 다시 확인']) assert.ok(html.includes(words), `${cause}: ${words}`);
+    assert.equal(html.includes('만든 것은 이 컴퓨터에 그대로 있어요.'), !!files, `${cause}: the files are named only when there are some`);
+    assert.doesNotMatch(html, /정책|담당자|막았|장애|실행되지 않|사용할 수 없|참여 코드|지원/);
+  }
   assert.equal(activityFailure({ status: 403, type: 'session_window', code: 'trial_expired' }, 'classroom')?.cause, 'expired');
   // Every cause has its own sentence; none of them is the fallback.
   const sentences = new Set(causes.map(c => ACTIVITY_CAUSE_COPY[c]));
-  assert.equal(sentences.size, causes.length);
+  assert.equal(sentences.size, causes.length - 1, 'the two class states share the sentence about the files');
   console.log('activity-status: evidence codes, sanitiser, token button gate PASS');
 }

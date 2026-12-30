@@ -64,6 +64,7 @@ import type { MemoryView } from "../../src/memoryView";
 import type { EvidenceView } from "../../src/evidenceView";
 import type { PublishView } from "../../src/publishView";
 import type { VerifyView } from "../../src/verifyView";
+import { CLASS_CLOSED_CAUSES } from "../../src/activityAvailability";
 import { deriveTaskRunState, type TaskTurnOutcome } from "../../src/taskRunState";
 import { useOnline, guardSend } from "./connectivity";
 import { settleUndo } from "./UndoToast";
@@ -372,7 +373,7 @@ function reducer(state: State, action: Action): State {
         safetyNotice: action.safetyNotice ?? null,
         // #2442: typed allowance endings are access decisions, not broken turns. "오늘" only when the host says midnight reopens it.
         // A class seat has no pass, so its state never names one; the notice in the conversation says what to do.
-        lastOutcome: action.activityUnavailable?.cause === "class_over" ? null // the class ended, the turn did not break
+        lastOutcome: action.activityUnavailable && CLASS_CLOSED_CAUSES.includes(action.activityUnavailable.cause) ? null // no class now; the turn did not break
           : action.activityUnavailable?.audience === "classroom" ? "error"
           : action.activityUnavailable?.reopens === "midnight" ? "access_today"
           : action.trialEndCard || action.activityUnavailable?.cause === "exhausted" || action.activityUnavailable?.cause === "expired" ? "access" : "error",

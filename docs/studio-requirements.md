@@ -5011,12 +5011,15 @@ expiry, class ending, pause, exhaustion and outage. Unknown causes stay unknown.
 files can be opened or explicitly exported to a new filename without an AI token. No
 remote authorization is granted. Classroom status names the instructor and HypeProof
 support and has no purchase action. A remounted panel restores the current activity/task
-refusal; a new turn or explicit recovery clears it. In a class seat a class that is over is
-an ordinary end: only the Service's codes `session_window`, `opening_expired` and `class_ended`
-say it (cause `class_over`). The screen then reads "수업이 끝났어요" and "만든 것은 이 컴퓨터에
-있어요." with the same buttons and without the heading and the contact line, the header says
-"수업 끝남", and no problem is recorded. When the agent program passes on a 403 without a code,
-the host asks `GET /activity` once; any other answer changes nothing. Cancelled or stale file pickers do
+refusal; a new turn or explicit recovery clears it. In a class seat "no class now" is
+an ordinary state, not a fault, and only the Service's codes say it: `session_window` and
+`opening_expired` (over by the clock, cause `class_over`, "수업이 끝났어요") and `session_inactive`
+(not begun or closed by the instructor, cause `class_closed`, "지금은 수업이 열려 있지 않아요").
+The screen adds "만든 것은 이 컴퓨터에 그대로 있어요." only when the work folder holds files, keeps the
+own-file buttons and 상태 다시 확인, and has no list heading, contact line or support button. The
+header says "수업 시간이 아니에요", no problem is recorded, and the words just sent go back into the
+input. When the agent program passes on a 403 without a code, the host asks `GET /activity` once
+per refusal (5 s); any other answer changes nothing. Cancelled or stale file pickers do
 nothing, and exporting never silently overwrites a destination.
 
 Status screen (CGP-KNOW-D-036 / DES-KNOW-68, ADAPT, extends US-12). The status is one

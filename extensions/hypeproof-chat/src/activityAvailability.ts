@@ -1,14 +1,16 @@
 /** REQ-KNOW-68: display only causes supported by transport or access evidence. */
-export type ActivityCause = 'auth' | 'expired' | 'ended' | 'class_over' | 'paused' | 'exhausted' | 'forbidden' | 'not_started' | 'outage' | 'limited' | 'unknown' | 'revoked';
+export type ActivityCause = 'auth' | 'expired' | 'ended' | 'class_over' | 'class_closed' | 'paused' | 'exhausted' | 'forbidden' | 'not_started' | 'outage' | 'limited' | 'unknown' | 'revoked';
 /** CGP-KNOW-R-035: the local takeaway is offered only when the class itself has ended; never for outage, limit, auth or other causes. */
 export const TAKEAWAY_CAUSES: readonly ActivityCause[] = ['ended', 'class_over'];
 /**
  * UX W4: the causes that name the learner's account or pass. Only these hold the composer behind the support card;
  * an outage, a temporary limit or an unknown cause keeps the composer and lets the learner send again.
  */
-export const ACCOUNT_OR_PASS_CAUSES: readonly ActivityCause[] = ['auth', 'expired', 'ended', 'class_over', 'paused', 'exhausted', 'forbidden', 'not_started', 'revoked'];
+export const ACCOUNT_OR_PASS_CAUSES: readonly ActivityCause[] = ['auth', 'expired', 'ended', 'class_over', 'class_closed', 'paused', 'exhausted', 'forbidden', 'not_started', 'revoked'];
+/** A class seat outside its class: over by the clock, or no class open now (not begun, or closed by the instructor; the Service cannot tell which). An ordinary state, not a fault. */
+export const CLASS_CLOSED_CAUSES: readonly ActivityCause[] = ['class_over', 'class_closed'];
 /** `reopens` — set only when the host knows that this seat's free use opens again at midnight (#2442). */
-export interface ActivityUnavailable { cause: ActivityCause; audience: 'solo' | 'classroom'; reopens?: 'midnight' }
+export interface ActivityUnavailable { cause: ActivityCause; audience: 'solo' | 'classroom'; reopens?: 'midnight'; /** The work folder holds files: only then the screen says that they are still here. */ files?: true }
 export interface FailureEvidence { status?: number; code?: string; type?: string; kind?: string }
 export function responseEvidence(status: number, body: string): FailureEvidence {
   let error: unknown;
@@ -25,11 +27,11 @@ export function activityFailure(e: FailureEvidence, audience: ActivityUnavailabl
   else if (has('expired', 'token_expired', 'trial_expired')) cause = 'expired';
   // The Service sends `session_window` for a class that has not begun too; only the code says which (REQ-B6).
   else if (has('opening_not_started')) cause = 'not_started';
-  // A finished class is an ordinary end, not a fault. Only these codes of the Service say it, never a refusal without a code.
+  // Only these codes of the Service say that a class is over or not open, never a refusal without a code.
   else if (has('session_window', 'class_ended')) cause = audience === 'classroom' ? 'class_over' : 'ended';
   else if (has('cohort_paused', 'paused')) cause = 'paused';
   else if (has('budget_exhausted', 'trial_exhausted', 'trial_cost_exhausted', 'exhausted', 'open_trial_daily_cap')) cause = 'exhausted';
-  else if (has('session_inactive')) cause = 'not_started';
+  else if (has('session_inactive')) cause = audience === 'classroom' ? 'class_closed' : 'not_started';
   else if (e.status === 401 || has('missing', 'wrong_role')) cause = 'auth';
   else if (e.status === 403 || has('not_in_roster', 'other')) cause = 'forbidden';
   else if (e.status === 429) cause = 'limited';
@@ -57,7 +59,8 @@ export const ACTIVITY_CAUSE_COPY: Record<ActivityCause, string> = {
   auth: '참여 인증을 확인하지 못해 AI를 실행할 수 없습니다. 참여 코드를 확인해 주세요.',
   expired: '참여 인증의 이용 기간이 끝나 AI를 실행할 수 없습니다.',
   ended: '이 활동의 이용 시간이 끝나 AI를 실행할 수 없습니다.',
-  class_over: '만든 것은 이 컴퓨터에 있어요.',
+  class_over: '만든 것은 이 컴퓨터에 그대로 있어요.',
+  class_closed: '만든 것은 이 컴퓨터에 그대로 있어요.',
   paused: '활동이 일시정지되어 새 AI 실행을 할 수 없습니다.',
   exhausted: '이 활동에 배정된 AI 자원을 모두 사용했습니다.',
   forbidden: '현재 참여·수업·이용 정책에서 AI 실행을 허용하지 않습니다. 담당자의 확인이 필요합니다.',
@@ -76,6 +79,7 @@ export const ACTIVITY_CAUSE_HEADLINE: Record<ActivityCause, string> = {
   expired: '이용 기간이 끝났습니다',
   ended: '활동 시간이 끝났습니다',
   class_over: '수업이 끝났어요',
+  class_closed: '지금은 수업이 열려 있지 않아요',
   paused: '활동이 일시정지되었습니다',
   exhausted: 'AI 사용량을 모두 썼습니다',
   forbidden: '이용 정책이 AI 실행을 막았습니다',
