@@ -85,7 +85,7 @@ private struct SharedCacheFile: Codable {
     @Published private var guestDraft = GuestDraft()
     private var guestDraftReadable = true
     private var guestDraftFailure: String?
-    @Published private(set) var signedIn = false
+    @Published private(set) var signedIn = false { didSet { if !signedIn { afterRead = nil } } }
     @Published private(set) var approvalEntryVisible = false
     @Published private(set) var conversations: [SharedConversation] = []
     @Published private(set) var entries: [String: ConversationCache] = [:]
@@ -1201,7 +1201,7 @@ private struct SharedCacheFile: Codable {
     func checkAgain() { contextFeedback.checkedByHand(); press(.check) }
     /// A read never takes a press away: it is done right after the read, never beside it. A newer press replaces it.
     func press(_ press: Press) {
-        guard syncing else { perform(press); return }
+        guard syncing else { afterRead = nil; perform(press); return }
         afterRead = press
         if press == .check { showsSyncProgress = true }
         // Words that still wait behind this read were not sent yet, so stopping keeps them here.
@@ -1250,8 +1250,11 @@ private struct SharedCacheFile: Codable {
                    entries[queued.id]?.request?.id == queued.requestID { retry() }
             }
             if let press = afterRead {
-                afterRead = nil
-                if epoch == attempt, visible, !loggingOut { perform(press) }
+                var staysWhileAway: Bool { switch press { case .stop, .cancelRequest: true; default: false } }
+                if epoch != attempt || loggingOut { afterRead = nil }
+                else if visible { afterRead = nil; perform(press) }
+                // The app left the screen meanwhile. The read on coming back does these, if their request is still the same.
+                else if !staysWhileAway { afterRead = nil }
             }
         }
         do {
@@ -1574,7 +1577,7 @@ private struct SharedCacheFile: Codable {
         let intent = LogoutIntent(epoch: epoch, accountID: account.accountID, sessionID: account.tokens.session_id)
         // Consume only the in-memory scheduling intent, never durable words or
         // request identity. Reopening must not replay an uncertain request.
-        queuedSend = nil; busy = true; loggingOut = true; error = nil
+        queuedSend = nil; afterRead = nil; busy = true; loggingOut = true; error = nil
         notice = "진행 중인 계정 확인을 마친 뒤 로그아웃할게요."
         if syncing { queuedLogout = intent }
         else { finishLogout(intent) }
