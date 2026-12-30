@@ -21261,6 +21261,251 @@
           "section": "## Tests"
         }
       ]
+    },
+    {
+      "id": "ST-REQ-CUSTOMER-DASHBOARD",
+      "stage": "requirement",
+      "depends_on": [
+        "LAB-FOUNDRY-INTENT"
+      ],
+      "sources": [
+        {
+          "path": "docs/migration/customer-dashboard.md",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        }
+      ],
+      "owner": "jayleekr"
+    },
+    {
+      "id": "ST-TEST-CUSTOMER-DASHBOARD",
+      "stage": "test",
+      "depends_on": [
+        "ST-REQ-CUSTOMER-DASHBOARD"
+      ],
+      "sources": [
+        {
+          "path": "worker/test/customer-access.test.mjs",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        },
+        {
+          "path": "worker/test/customer-membership.test.mjs",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        },
+        {
+          "path": "worker/test/customer-browser.test.mjs",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        },
+        {
+          "path": "worker/test/customer-publication.test.mjs",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        },
+        {
+          "path": "worker/test/customer-trial.test.mjs",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        }
+      ],
+      "owner": "jayleekr"
+    },
+    {
+      "id": "ST-IMP-ROUTE-CUSTOMER-BROWSER",
+      "stage": "implementation",
+      "depends_on": [
+        "ST-REQ-CUSTOMER-DASHBOARD",
+        "ST-TEST-CUSTOMER-DASHBOARD"
+      ],
+      "sources": [
+        {
+          "path": "worker/src/routes/customer-browser.ts",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        }
+      ],
+      "owner": "jayleekr"
+    },
+    {
+      "id": "ST-IMP-ROUTE-CUSTOMER-PROJECTS",
+      "stage": "implementation",
+      "depends_on": [
+        "ST-REQ-CUSTOMER-DASHBOARD",
+        "ST-TEST-CUSTOMER-DASHBOARD"
+      ],
+      "sources": [
+        {
+          "path": "worker/src/routes/customer-projects.ts",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        }
+      ],
+      "owner": "jayleekr"
+    },
+    {
+      "id": "ST-REQ-CUSTOMER-RECOVERY",
+      "stage": "requirement",
+      "depends_on": [
+        "LAB-FOUNDRY-INTENT"
+      ],
+      "sources": [
+        {
+          "path": "docs/migration/customer-dashboard.md",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        }
+      ],
+      "owner": "jayleekr"
+    },
+    {
+      "id": "ST-TEST-CUSTOMER-RECOVERY",
+      "stage": "test",
+      "depends_on": [
+        "ST-REQ-CUSTOMER-RECOVERY"
+      ],
+      "sources": [
+        {
+          "path": "worker/test/customer-recovery.test.mjs",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        },
+        {
+          "path": "worker/test/customer-recovery-bridge.test.mjs",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        },
+        {
+          "path": "worker/test/customer-store.test.mjs",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        }
+      ],
+      "owner": "jayleekr"
+    },
+    {
+      "id": "ST-IMP-ROUTE-CUSTOMER-RECOVERY",
+      "stage": "implementation",
+      "depends_on": [
+        "ST-REQ-CUSTOMER-RECOVERY",
+        "ST-TEST-CUSTOMER-RECOVERY"
+      ],
+      "sources": [
+        {
+          "path": "worker/src/routes/customer-recovery.ts",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        }
+      ],
+      "owner": "jayleekr"
+    },
+    {
+      "id": "ST-REQ-CUSTOMER-OPERATOR",
+      "stage": "requirement",
+      "depends_on": [
+        "LAB-FOUNDRY-INTENT"
+      ],
+      "sources": [
+        {
+          "path": "docs/migration/customer-dashboard.md",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        }
+      ],
+      "owner": "jayleekr"
+    },
+    {
+      "id": "ST-TEST-CUSTOMER-OPERATOR",
+      "stage": "test",
+      "depends_on": [
+        "ST-REQ-CUSTOMER-OPERATOR"
+      ],
+      "sources": [
+        {
+          "path": "worker/test/customer-operator.test.mjs",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        }
+      ],
+      "owner": "jayleekr"
+    },
+    {
+      "id": "ST-IMP-ROUTE-CUSTOMER-OPERATOR",
+      "stage": "implementation",
+      "depends_on": [
+        "ST-REQ-CUSTOMER-OPERATOR",
+        "ST-TEST-CUSTOMER-OPERATOR"
+      ],
+      "sources": [
+        {
+          "path": "worker/src/routes/customer-operator.ts",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        },
+        {
+          "path": "worker/src/lib/customer-operator-authority.ts",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        },
+        {
+          "path": "worker/migrations/0124-customer-operator-consent.sql",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        },
+        {
+          "path": "worker/src/lib/customer-recovery-source.ts",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        }
+      ],
+      "owner": "jayleekr"
+    },
+    {
+      "id": "ST-REQ-MCP-CHECKS",
+      "stage": "requirement",
+      "depends_on": [
+        "LAB-FOUNDRY-INTENT"
+      ],
+      "sources": [
+        {
+          "path": "docs/requirements/mcp-checks.md",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        }
+      ],
+      "owner": "jayleekr"
+    },
+    {
+      "id": "ST-TEST-MCP-CHECKS",
+      "stage": "test",
+      "depends_on": [
+        "ST-REQ-MCP-CHECKS"
+      ],
+      "sources": [
+        {
+          "path": "worker/test/mcp-checks-d1.test.mjs",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        }
+      ],
+      "owner": "jayleekr"
+    },
+    {
+      "id": "ST-IMP-ROUTE-MCP-CHECKS",
+      "stage": "implementation",
+      "depends_on": [
+        "ST-REQ-MCP-CHECKS",
+        "ST-TEST-MCP-CHECKS"
+      ],
+      "sources": [
+        {
+          "path": "worker/src/routes/mcp-checks.ts",
+          "repository": "hypeproof/hypeproof-service",
+          "commit": "053cdeb5d6521a2096a0a5a86f40f40c234332a3"
+        }
+      ],
+      "owner": "jayleekr"
     }
   ]
 }
