@@ -168,6 +168,7 @@ import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabe
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
 import { proxyChat, fetchProfileResult, ProxyAuthError, ProxyTransportError } from "./proxyClient";
+import { rememberStoppedTurn, STOPPED_TURNS_KEY, stoppedTurnIds, withoutStoppedTry, withoutStoppedTurns } from "./stoppedTurns.ts";
 import { helpLinesEnabled, moderationBlockOf, ModerationBlockError, safetyNoticeView } from "./safetyNotice.ts";
 import { TOKEN_MISSING_FRIENDLY, buildProxyHeaders, lessonBindingHeader, paidPassEndNotice, type ProfileFailure } from "./proxyClientHelpers";
 import { resolveSdkBinaryForHost, runSdkCoach, SdkGatewayAuthError, SdkUnavailableError, type BrowserMcpHost } from "./sdkCoach";
@@ -715,6 +716,16 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (ChatPanelProvider.learnerClosed(this) || !validEditTarget(visibleAttempts(this.editableHistory()).items, editOf)) {
       throw new TurnToolModeError('마지막으로 보낸 메시지만 고칠 수 있어요. 고친 내용은 입력창에 남겨 두었어요.');
     }
+  }
+  /** REQ-CGP-LEARN-13 — stopped requests of "기록 없이 묻기": in memory only. */
+  private temporaryStopped?: Set<string>;
+  private stoppedTurns(): Set<string> {
+    return new Set([...stoppedTurnIds(this.context?.workspaceState?.get(STOPPED_TURNS_KEY)), ...this.temporaryStopped ?? []]);
+  }
+  private async rememberStoppedTurn(id: string, temporary: boolean): Promise<void> {
+    if (temporary) { (this.temporaryStopped ??= new Set()).add(id); return; }
+    try { await this.context.workspaceState.update(STOPPED_TURNS_KEY, rememberStoppedTurn(this.context.workspaceState.get(STOPPED_TURNS_KEY), id)); }
+    catch { (this.temporaryStopped ??= new Set()).add(id); }
   }
   private interruptedHistory?: { scope: string; messages: ChatMessage[] };
   private interruptedHistoryError(): string | null {
@@ -10885,7 +10896,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const releasePower = workPower.acquire("coach-turn");
     try {
     // CGP-CHAT-R-002 — an error retry of an edited prompt (same id) stays a version of its group.
-    const retryRoot = retrySourceId ? attemptGroups(this.editableHistory()).find(group => group.attempts.some(attempt => attempt.user.id === retrySourceId))?.root : undefined;
+    const retryGroup = retrySourceId ? attemptGroups(this.editableHistory()).find(group => group.attempts.some(attempt => attempt.user.id === retrySourceId)) : undefined;
+    const retryRoot = retryGroup?.root, shownAttemptId = retryGroup?.attempts[retryGroup.index]?.user.id;
     const versionOf = editOf ?? retryRoot?.editOf ?? (retrySourceId !== undefined && retrySourceId === userMessageId ? this.retryMessages().find(message => message.id === retrySourceId)?.editOf : undefined);
     const editedFrom = editOf ? latestUserTurn(visibleAttempts(this.editableHistory()).items) : null;
     const versions = editOf ? versionCount(visibleAttempts(this.editableHistory()).items, editOf) : 0;
@@ -10934,7 +10946,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // The proxy/SDK gateway calls below are a contract that knows only user/assistant.
     // CGP-CHAT-R-002 — only the latest version of each prompt goes to the model. A turn that belongs to a
     // version group (an edit, or the error retry of one, which arrives without editOf) drops its whole group.
-    const savedHistory = this.getHistory();
+    // REQ-CGP-LEARN-13 — a stopped request is in neither list.
+    const stopped = this.stoppedTurns(), savedHistory = withoutStoppedTurns(this.getHistory(), stopped);
+    rawHistory = withoutStoppedTurns(rawHistory, stopped);
     const conversation = activityConnections(this.context) || savedHistory.length ? savedHistory : rawHistory;
     const history = modelHistory(clampTimeline(modelConversation(attemptHistory(conversation, retrySourceId), versionOf), HISTORY_MAX));
     // AE-02 / AE-41 (#555) — a material taken out of the conversation stays out: from the first message that carried it, the
@@ -12186,18 +12200,23 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       // Received text belongs to the conversation even when the transport fails.
       // Keep a visible incomplete marker across reload without treating it as a
       // successful answer or silently retrying the model request.
+      // REQ-CGP-LEARN-13 — except a stopped one: neither the request nor what was answered to it is saved.
+      safetyStop = moderationBlockOf(err) !== null;
       if (!ctrl.signal.aborted && assistantText.length > 0) {
         this.postToolLog(streamId, { id: `incomplete-${streamId}`, icon: '⚠️', label: '답변을 완료하지 못했어요. 위 내용은 부분 답변입니다.', state: 'error' });
-        captureInterrupted();
-        failedPartial = true;
+        if (!safetyStop) { captureInterrupted(); failedPartial = true; }
       }
-      if (!failedPartial && this.turnTimelines.get(streamId)?.items.some(m => m.tool && storedDenialNotice(m.tool.label))) {
+      if (!safetyStop && !failedPartial && this.turnTimelines.get(streamId)?.items.some(m => m.tool && storedDenialNotice(m.tool.label))) {
         captureInterrupted();
         failedPartial = true;
       }
       spoolStatus = "error";
       spoolErrorKind = classifyTurnError(err);
-      safetyStop = moderationBlockOf(err) !== null;
+      if (safetyStop) {
+        for (const id of retryRoot?.content === text ? [retryRoot.id, userId] : [userId]) await this.rememberStoppedTurn(id, temporaryTurn);
+        if (questGuide) this.questIntake.withdrawTurn(questTask);
+        if (retryRoot && userId !== retryRoot.id) await this.forgetStoppedTry(userId, shownAttemptId).catch(() => undefined);
+      }
       { const e = err as { status?: unknown; kind?: unknown; requestId?: unknown }; opsFailure = { ...(typeof e?.status === "number" ? { status: e.status } : {}), ...(typeof e?.kind === "string" ? { code: e.kind } : {}), ...(typeof e?.requestId === "string" ? { requestId: e.requestId } : {}) }; }
       // #751 — a stop (the learner's or the instructor's) is judged by THIS turn's abort signal, not by the shape of what
       // the runtime threw while dying: the SDK can surface an abort as a transport-looking error, and the learner then
@@ -12219,7 +12238,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       void this.refreshLowDisk();
       let interruptedSaveError: unknown;
       let interruptedSaveFailed = false;
-      if (ctrl.signal.aborted || failedPartial) {
+      if (!safetyStop && (ctrl.signal.aborted || failedPartial)) {
         try {
           this.interruptedHistory = { scope: this.turnRequestScope(), messages: [
             userLine(historyText),
@@ -13921,6 +13940,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    */
   private async postContextTrim(): Promise<void> {
     await this.post({ type: "contextTrim", boundaryId: trimBoundaryId(this.getHistory()) });
+  }
+
+  private async forgetStoppedTry(id: string, shownAttemptId?: string): Promise<void> {
+    const change = (messages: ChatMessage[]) => withoutStoppedTry(messages, id, shownAttemptId);
+    const taskStore = this.currentTaskStore?.(), taskId = taskStore?.getView().activeTaskId;
+    if (taskStore && taskId) {
+      await taskStore.rewriteConversation(taskId, change);
+      await this.post({ type: 'taskWorkspaceState', view: taskStore.getView() });
+    } else await this.context.workspaceState.update(this.historyKey(), change(this.getHistory()));
   }
 
   private async appendHistory(msgs: ChatMessage[]): Promise<void> {
