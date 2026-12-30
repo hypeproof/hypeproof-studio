@@ -1528,8 +1528,10 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(still, "The reply menu did not come to rest, so its row was not tapped.", file: file, line: line)
         guard still else { return }
         // Touch the middle of the row on the screen, as a person does. Xcode 27.3 once refused to work out a tap point
-        // for a menu row in plain view ("Activation point invalid", #5352); a touch in the middle worked every time.
-        copy.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // for a menu row in plain view ("Activation point invalid", #5352); a touch in the middle worked until nightly run
+        // 52740903722: the resting menu lit up under the 0.05 s touch of `tap()` but chose no row. One touch of 0.2 s is
+        // closer to a finger; that this prevents the failure is reasoned, not proven (not reproduced in 12 runs with `tap()`).
+        copy.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.2)
         XCTAssertTrue(copy.waitForNonExistence(timeout: 3), "The menu stayed open after the tap, so nothing was chosen.", file: file, line: line)
     }
     // TC-0276
