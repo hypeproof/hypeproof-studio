@@ -304,6 +304,7 @@ test('actual host publish message handler closes the MAS panel before invoking a
       postPublishState: async () => calls.push('view'),
       publishReadGate: { open() {}, close() { closed++; }, beginAction() {}, endAction() {} },
       publishSession: {
+        readScope: () => 'fixture',
         setManifest() { calls.push('manifest'); },
         async submit() { calls.push('submit'); return { ok: true, share_url: 'https://example.invalid' }; },
         async link() { calls.push('link'); return { ok: true, share_url: 'https://example.invalid' }; },
