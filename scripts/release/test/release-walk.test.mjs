@@ -71,20 +71,22 @@ function rehearse(fault = '') {
   tool('sleep', '[ "$1" = 600 ] && exec /bin/sleep 600; exec /bin/sleep 0.02');
   tool('df', 'printf "x\\nx x x 99\\n"');
   tool('tart', `echo "$*" >> ${here}/tart.txt; case $1 in clone) [ "$FAULT" = clone ] && exit 1; mkdir ${here}/vms/$3;; ip) echo 10.0.0.1;; delete) rm -r ${here}/vms/$2;; esac; exit 0`);
-  tool('lsof', `[[ "$*" == *:19333* ]] && { [ "$FAULT" = port ] || [ -e ${here}/lost ]; } && exit 1; [ "$FAULT" = service ] && exit 1; echo "$4"`);
-  tool('ssh', `[[ "$*" == *" -N "* ]] && exec sleep 600; c="\${@: -1}"; case $c in *"cat > "*settings.json*) [ "$FAULT" = settings ] || cat > ${here}/settings;; "cat "*settings.json*) cat ${here}/settings;; *"defaults read"*) echo 2026.1228.0;; "ps -axo"*) exit 1;; esac; exit 0`);
+  tool('lsof', `[[ "$*" == *@127.0.0.1:19333* ]] && { [ "$FAULT" = port ] || [ -e ${here}/lost ]; } && exit 1; [ "$FAULT" = service ] && exit 1; echo "$4"`);
+  tool('ssh', `[[ "$*" == *" -N "* ]] && { echo "$*" >> ${here}/ways.txt; exec sleep 600; }; c="\${@: -1}"; case $c in *"cat > "*settings.json*) [ "$FAULT" = settings ] || cat > ${here}/settings;; "cat "*settings.json*) cat ${here}/settings;; *"defaults read"*) echo 2026.1228.0;; "ps -axo"*) exit 1;; esac; exit 0`);
   tool('curl', 'exit 0');
   tool('node', `[[ $1 == *stand-in.mjs ]] && exec sleep 600; echo "$2" >> ${here}/seats.txt; [ "$FAULT" = crash ] && [ "$2" = child ] && kill -9 $$; [ "$FAULT" = lost ] && [ "$2" = adult ] && touch ${here}/lost; echo "ok     $2"`);
   try {
     const run = spawnSync('bash', [join(folder, 'walk.sh'), '2026.1228.0'], { encoding: 'utf8', cwd: here, timeout: 60000, env: { PATH: `${bin}:${process.env.PATH}`, HOME: here, FAULT: fault, WALK_TART_HOME: here, WALK_KEY: 'none', WALK_OUT: join(here, 'out') } });
     const lines = (name) => existsSync(join(here, name)) ? readFileSync(join(here, name), 'utf8').trim().split('\n') : [];
-    return { status: run.status, text: run.stdout, seats: lines('seats.txt'), tart: lines('tart.txt') };
+    return { status: run.status, text: run.stdout, seats: lines('seats.txt'), tart: lines('tart.txt'), ways: lines('ways.txt') };
   } finally { rmSync(here, { recursive: true, force: true }); }
 }
 
 test('walk.sh goes through every seat and removes each machine it made', () => {
   const walk = rehearse(); assert.equal(walk.status, 0, walk.text);
   assert.deepEqual(walk.seats, ['start', 'child', 'child-end', 'adult', 'quit', 'adult-again', 'leader', 'quit', 'leader-again']);
+  // Without the address ssh would take ::1 when another program holds 127.0.0.1, and the seats would go to that program.
+  assert.equal(walk.ways.length, 6); assert.ok(walk.ways.every((way) => way.includes('-L 127.0.0.1:19333:127.0.0.1:9333')), walk.ways.join());
   const names = (verb) => walk.tart.filter((l) => l.startsWith(verb)).map((l) => l.split(' ').at(-1)).sort();
   assert.deepEqual(names('delete'), names('clone')); assert.equal(names('clone').length, 5);
 });

@@ -47,7 +47,7 @@ begin() { # begin <copy of> : a new machine, started without a window
   for _ in $(seq 40); do inside true 2>/dev/null && break; sleep 3; done
   inside 'for i in $(seq 60); do pgrep -x Dock >/dev/null && break; sleep 2; done; nohup caffeinate -d -i -t 3600 >/dev/null 2>&1 &' < /dev/null || { say "NOT OK the machine does not answer"; exit 1; }
 }
-listens() { [ -n "$1" ] && [ "$(lsof -nP -a -p "$1" -iTCP:"$2" -sTCP:LISTEN -t 2>/dev/null)" = "$1" ]; } # process, port
+listens() { [ -n "$1" ] && [ "$(lsof -nP -a -p "$1" -iTCP@127.0.0.1:"$2" -sTCP:LISTEN -t 2>/dev/null)" = "$1" ]; } # process, port; 127.0.0.1 because a foreign program can hold that one alone
 own_way() { listens "$tunnel" "$debug" || { say "NOT OK port $debug does not lead to this run's machine: $(tail -1 "$out/tunnel.log" 2>/dev/null)"; exit 1; }; } # else the keys go to a foreign program
 open_app() { # open_app live|walk : live = the real Service, untouched settings; walk = the invented class of this run
   close_tunnel
@@ -58,7 +58,7 @@ open_app() { # open_app live|walk : live = the real Service, untouched settings;
     # Without this file the app would talk to the real Service.
     [ "$(inside "cat $file" < /dev/null)" = "$settings" ] || { say 'NOT OK the settings for the invented class are not in place'; exit 1; }
   fi
-  ssh "${ssh_options[@]}" -o ExitOnForwardFailure=yes -N -L "$debug:127.0.0.1:9333" -R "$port:127.0.0.1:$port" "admin@$address" < /dev/null > "$out/tunnel.log" 2>&1 & tunnel=$!
+  ssh "${ssh_options[@]}" -o ExitOnForwardFailure=yes -N -L "127.0.0.1:$debug:127.0.0.1:9333" -R "$port:127.0.0.1:$port" "admin@$address" < /dev/null > "$out/tunnel.log" 2>&1 & tunnel=$!
   for _ in $(seq 15); do listens "$tunnel" "$debug" && break; sleep 1; done; own_way
   inside "open -a \"$app\" --args --remote-debugging-port=9333 --lang=ko" < /dev/null
 }
