@@ -12,7 +12,10 @@ export const RESUME_QUESTION = "리허설 중에 앱이 닫혔습니다. 리허�
 export const RESUME_CONTINUE = "이어가기";
 export const RESUME_RETURN = "끝내고 돌아가기";
 export const RETURN_FAILED = "강사 자격으로 돌아가지 못했습니다. 앱을 다시 켜면 다시 시도합니다.";
-export const ENTER_OPEN_FAILED = "리허설 창을 열지 못했습니다. 강사 자격은 그대로입니다.";
+// #5160 — a refusal says what to do next, never only that it failed.
+export const ENTER_OPEN_FAILED = "리허설 창을 열지 못했습니다. 강사 자격은 그대로입니다. 다시 눌러 주세요. 그래도 안 열리면 앱을 껐다가 켜 주세요.";
+export const ENTER_NO_ISSUER = "강사 연결이 끊겨서 리허설을 열지 못했습니다. 강사 코드를 다시 입력한 뒤 눌러 주세요.";
+export const ENTER_ALREADY = "이미 리허설 중입니다. 리허설 창에서 '끝내고 돌아가기'를 눌러 주세요. 그 창이 없으면 앱을 껐다가 켜 주세요.";
 export const ISSUER_REPLACE_BLOCKED = "리허설을 끝낸 뒤에 강사 토큰을 바꾸세요.";
 export const MINT_BLOCKED = "리허설을 끝낸 뒤에 학생 토큰을 발급하세요.";
 
@@ -26,6 +29,7 @@ export interface SeatRecord {
   rehearsalId: string;
   /** Epoch milliseconds when the student token expires. */
   expiresAt: number;
+  /** The folder the instructor came from; empty when the window had none (the start screen). */
   homeFolder: string;
   rehearsalFolder: string;
   pendingToken?: string;
@@ -42,7 +46,7 @@ export interface SeatHost {
   /** The dedicated rehearsal folder for one rehearsal (canonical spelling, not chosen by the learner). */
   rehearsalFolderFor(rehearsalId: string): string;
   makeFolder(folder: string): void;
-  /** Opens the folder in this window (forceReuseWindow). The window reloads; the promise may reject. */
+  /** Opens the folder in this window (forceReuseWindow); an empty name closes the open one. The window reloads; the promise may reject. */
   openFolder(folder: string): Promise<void>;
   /** Stores the student token under the activity wrap, so it binds to the current (rehearsal) folder. */
   bindStudentToken(token: string): Promise<void>;
@@ -81,12 +85,13 @@ async function restoreIssuer(h: SeatHost): Promise<void> {
 /** Start a rehearsal in this window: move the credential aside, then open the dedicated folder. */
 export async function enterRehearsal(h: SeatHost, input: { token: string; expiresAt: number; rehearsalId: string; stucks?: unknown }): Promise<void> {
   if (!input.token || !input.rehearsalId || !Number.isFinite(input.expiresAt))
-    throw new RehearsalSeatError("리허설 정보를 확인해 주세요.");
+    throw new RehearsalSeatError(ENTER_OPEN_FAILED);
+  // While a rehearsal runs the credential is held aside, so this comes before the question whether there is one.
+  if (await h.secrets.get(REHEARSAL_RETURN_KEY)) throw new RehearsalSeatError(ENTER_ALREADY);
   const issuer = await h.secrets.get(ISSUER_TOKEN_KEY);
-  if (!issuer) throw new RehearsalSeatError("강사 자격이 없어서 리허설을 열 수 없어요.");
-  if (await h.secrets.get(REHEARSAL_RETURN_KEY)) throw new RehearsalSeatError("이미 리허설 중이에요.");
-  const home = h.currentRoot();
-  if (!home) throw new RehearsalSeatError("작업 폴더를 먼저 열어 주세요.");
+  if (!issuer) throw new RehearsalSeatError(ENTER_NO_ISSUER);
+  // #5160 — an instructor who comes from the start screen has no folder open; the way back is then that empty window.
+  const home = h.currentRoot() ?? "";
   const folder = h.rehearsalFolderFor(input.rehearsalId);
   await h.secrets.store(REHEARSAL_RETURN_KEY, issuer);
   const stucks = sanitizeStucks(input.stucks);
@@ -119,7 +124,7 @@ async function resumeReturn(h: SeatHost, seat: SeatRecord): Promise<"done" | "re
     const ret = await h.secrets.get(REHEARSAL_RETURN_KEY);
     if (!ret) throw new RehearsalSeatError("return key missing");
     await h.secrets.store(ISSUER_TOKEN_KEY, ret);
-    if (!sameFolder(root, seat.homeFolder)) {
+    if (!atHome(root, seat)) {
       await h.openFolder(seat.homeFolder);
       return "reloading";
     }
@@ -138,7 +143,7 @@ async function resumeReturn(h: SeatHost, seat: SeatRecord): Promise<"done" | "re
 async function finishInterrupted(h: SeatHost, seat: SeatRecord | undefined): Promise<"done" | "reloading" | "failed"> {
   const root = h.currentRoot();
   if (seat && sameFolder(root, seat.rehearsalFolder)) await h.releaseStudentBinding(root as string);
-  if (seat && !sameFolder(root, seat.homeFolder)) {
+  if (seat && !atHome(root, seat)) {
     try { await h.openFolder(seat.homeFolder); return "reloading"; }
     catch { h.notify(RETURN_FAILED); return "failed"; }
   }
@@ -306,6 +311,9 @@ export function sameFolder(a: string | undefined, b: string | undefined): boolea
   const na = norm(a), nb = norm(b);
   return na.length > 0 && na === nb;
 }
+
+/** The window is where the rehearsal was started: the same folder, or none when there was none. */
+const atHome = (root: string | undefined, seat: SeatRecord): boolean => seat.homeFolder ? sameFolder(root, seat.homeFolder) : !root;
 
 export interface SeatFacts { phase: string; rootMatch: boolean; retHeld: boolean; issuerHeld: boolean }
 /** Facts only, for the diagnostic line: no path, token or cohort. */

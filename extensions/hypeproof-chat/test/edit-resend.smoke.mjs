@@ -93,13 +93,13 @@ t("an orphan editOf (its v1 failed and was never saved) reads as a single versio
   assert.ok(validEditTarget(orphan, "u8"));
 });
 
-const idle = { streaming: false, sendPending: false, parked: false, instructor: false, locked: false };
+const idle = { streaming: false, sendPending: false, parked: false, locked: false };
 t("수정 is offered on the latest user line only, when idle (positive control)", () => {
   assert.equal(editableUserId(legacy, idle), "u2");
   assert.equal(editableUserId(edited, idle), "u2b");
 });
-t("수정 is withheld while streaming, pending, queued/parked, instructor, locked, or with no prompt (negative controls)", () => {
-  for (const key of ["streaming", "sendPending", "parked", "instructor", "locked"]) assert.equal(editableUserId(legacy, { ...idle, [key]: true }), null, key);
+t("수정 is withheld while streaming, pending, queued/parked, locked, or with no prompt (negative controls)", () => {
+  for (const key of ["streaming", "sendPending", "parked", "locked"]) assert.equal(editableUserId(legacy, { ...idle, [key]: true }), null, key);
   assert.equal(editableUserId([a("a0", "안녕")], idle), null, "no user line");
   assert.equal(editableUserId([u("u0", "   ")], idle), null, "blank prompt");
 });
@@ -259,8 +259,9 @@ t("composer send is refused while the edit box is open, and only then", () => {
     assert.ok(at > 0, fn);
     assert.match(panel.slice(at, at + 260), /if \(composerBlockedByEdit\(editingId, editableId\)\) \{ setImgNote\(EDIT_OPEN_NOTE\); return/, fn);
   }
-  // The error banner's 다시 보내기 also starts a turn, which would close the editor and drop its text.
-  assert.match(panel, /onRetry=\{\(\) => \{ if \(composerBlockedByEdit\(editingId, editableId\)\) \{ setImgNote\(EDIT_OPEN_NOTE\); return; \} recoverToComposer\(\(\) => \{ sendWhenOnline\(props\.onRetryLast, 'press'\); \}\); \}\}/, "banner retry");
+  // 다시 보내기 on the error banner and the stop notice also starts a turn, which would close the editor and drop its text.
+  assert.match(panel, /const resendLast = \(\) => \{\s*if \(composerBlockedByEdit\(editingId, editableId\)\) \{ setImgNote\(EDIT_OPEN_NOTE\); return; \}\s*recoverToComposer\(\(\) => \{ sendWhenOnline\(props\.onRetryLast, 'press'\); \}\);\s*\};/, "resend");
+  assert.ok(panel.includes("onRetry={resendLast}") && panel.includes("onClick={resendLast}"), "both buttons use it");
 });
 
 console.log(`edit-resend smoke OK (${n})`);

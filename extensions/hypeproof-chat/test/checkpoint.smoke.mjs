@@ -100,7 +100,7 @@ async function hostFixture(profile = ADULT_SITE) {
   h.h.resolveCoachCwd = () => f.root;
   h.h.profileGeneration = 1;
   h.h.cachedProfile = profile;
-  h.h._instructorMode = { isInstructor: false };
+  h.h._instructorMode = { isInstructor: false }; h.h.decidedSeat = 'learner';
   h.h.provenanceRecorder = () => null;
   h.h.postArtifactProvenance = async () => {};
   h.h.post = async (message) => h.posts.push(message);
@@ -150,7 +150,7 @@ test('real host: no checkpoint for a minor, a kids tier, a non-website tier or t
   for (const [label, profile, instructor] of [['minor', { ...ADULT_SITE, minor_cohort: true }, false], ['kids', { ...ADULT_SITE, game: { template_tier: 'kids' } }, false], ['search-webapp', { ...ADULT_SITE, game: { template_tier: 'search-webapp' } }, false], ['instructor', ADULT_SITE, true]]) {
     const f = await hostFixture(profile);
     try {
-      f.h._instructorMode = { isInstructor: instructor };
+      f.h._instructorMode = { isInstructor: instructor }; f.h.decidedSeat = instructor ? 'instructor' : 'learner';
       await f.end('답');
       assert.equal(f.h.turnReview.view.checkpoint, undefined, label);
       await f.save('강제 저장');

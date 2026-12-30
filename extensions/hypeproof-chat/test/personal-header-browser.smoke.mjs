@@ -53,7 +53,11 @@ async function open(width, initial = config()) {
 }
 async function click(selector) {
   await waitFor(`document.querySelector(${JSON.stringify(selector)})`, selector);
-  const point = await browser.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});const r=e.getBoundingClientRect();const x=r.left+r.width/2,y=r.top+r.height/2;const h=document.elementFromPoint(x,y);return {x,y,visible:r.width>0&&r.height>0&&e.contains(h),disabled:e.disabled,hit:h?(h.localName+'.'+[...h.classList].join('.')):'none'}})()`);
+  const look = () => browser.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});const r=e.getBoundingClientRect();const x=r.left+r.width/2,y=r.top+r.height/2;const h=document.elementFromPoint(x,y);return {x,y,visible:r.width>0&&r.height>0&&e.contains(h),disabled:e.disabled,hit:h?(h.localName+'.'+[...h.classList].join('.')):'none'}})()`);
+  // Rows of the task list are content-visibility:auto: until the list's first picture is drawn, a hit lands on the row,
+  // not on its button. Wait for that picture; a control that stays covered still fails below.
+  let point = await look();
+  for (const end = Date.now() + 5000; !point.visible && Date.now() < end; point = await look()) await new Promise(resolve => setTimeout(resolve, 20));
   assert.ok(point.visible && !point.disabled, `${selector}: reachable control ${JSON.stringify(point)}`);
   await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 });
   await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 });

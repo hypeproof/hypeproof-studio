@@ -82,4 +82,36 @@ assert.deepEqual(H.cleanDraft({ question: 5, turnId: "../x", duration: 45 }, 7),
 assert.deepEqual(H.cleanDraft({ question: "그대로 ", turnId: "u1", duration: 120 }, 7), { question: "그대로 ", turnId: "u1", duration: 120, updated_at: 7 }, "typed text is kept exactly");
 ok("drafts of others expire from the device; the current learner's are kept; malformed drafts become empty, not widened");
 
+// #5294 — the web sharing page's decision on feedback (#1013 AE-43), moved into the help card
+const sh = (o) => ({ id: "s1", session_id: "run-a", status: "answered", revision: 3, recipient_id: "t", created_at: 1, expires_at: 2, content: {}, feedback: "고쳐 보세요", next_action: "n", ...o });
+const mine = { decision: "keep", reason: "이유", created_at: 1, answers_current_feedback: true };
+const offeredCard = H.cardOf(sh({ response: null }));
+assert.equal(offeredCard.decision_offered, true); assert.equal(offeredCard.can_decide, true, "positive control: answered + feedback + offered → may decide");
+assert.equal(H.cardOf(sh({ status: "resolved", response: null })).can_decide, true, "resolved with feedback may be decided too");
+assert.equal(H.cardOf(sh({})).decision_offered, false, "no `response` key → the Service does not run the loop: not offered");
+assert.equal(H.cardOf(sh({})).can_decide, false);
+for (const [why, o] of [["reviewing", { status: "reviewing" }], ["received", { status: "received" }], ["empty feedback", { feedback: "  " }]]) assert.equal(H.cardOf(sh({ ...o, response: null })).can_decide, false, "not decidable: " + why);
+assert.equal(H.cardOf(sh({ response: mine })).can_decide, false, "already answered the current text");
+assert.deepEqual(H.cardOf(sh({ response: mine })).decision, mine);
+const old = H.cardOf(sh({ response: { ...mine, answers_current_feedback: false } }));
+assert.equal(old.can_decide, true, "an answer to an earlier text leaves the new text open"); assert.equal(old.decision.answers_current_feedback, false);
+assert.equal(H.cardOf(sh({ response: { decision: 1 } })).decision, null, "a malformed answer is not drawn");
+ok("a decision is offered only where the Service runs the loop, only on a person's feedback, once per feedback text");
+
+assert.deepEqual(H.decisionBody({ revision: 3, decision: "hold", reason: " 왜냐면 " }), { expected_revision: 3, decision: "hold", reason: " 왜냐면 " }, "the reason is sent as written");
+for (const bad of [{ revision: 3, decision: "", reason: "r" }, { revision: 3, decision: "keep", reason: " " }, { revision: "3", decision: "keep", reason: "r" }, { revision: 3, decision: "toString", reason: "r" }, { revision: 3, decision: "keep", reason: "x".repeat(2001) }])
+  assert.equal(H.decisionBody(bad), null, "refused before sending: " + JSON.stringify(bad).slice(0, 60));
+assert.ok(H.decisionBody({ revision: 3, decision: "keep", reason: "x".repeat(2000) }), "2,000 characters is allowed");
+assert.deepEqual(H.decisionOutcome(201), { saved: true, text: "결정을 남겼습니다. 강사에게 보입니다." });
+assert.equal(H.decisionOutcome(409, "already_answered").text, "이 피드백에는 이미 결정을 남겼습니다. 입력 내용은 유지됩니다.");
+assert.equal(H.decisionOutcome(409, "share_changed").text, "기록이 변경됐습니다. 새로고침 후 확인하세요. 입력 내용은 유지됩니다.", "an unnamed reason falls back to the status");
+assert.equal(H.decisionOutcome(0).text, "서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요. 입력 내용은 유지됩니다.");
+assert.equal(H.decisionOutcome(409, "__proto__").text, "기록이 변경됐습니다. 새로고침 후 확인하세요. 입력 내용은 유지됩니다.", "an inherited key is not a reason");
+ok("the decision body is the learner's own; refusals are the web page's words and keep the input");
+
+assert.deepEqual(H.auditOf(200, { audit: [{ actor_id: "t", action: "view", at: 5 }, { actor_id: 7 }] }), [{ actor_id: "t", action: "view", at: 5 }]);
+assert.deepEqual(H.auditOf(200, { audit: [] }), [], "positive control: an empty record is empty");
+assert.equal(H.auditOf(200, {}), null, "an unreadable answer is not 'no views'"); assert.equal(H.auditOf(500, { audit: [] }), null); assert.equal(H.auditOf(0, {}), null);
+ok("a view record is read only from a well-formed 200; anything else is a failure, never 'no views'");
+
 console.log(`${n} native help device checks passed`);

@@ -263,15 +263,6 @@ export interface ChatConfig {
    * the webview, so the button and the host gate cannot drift apart.
    */
   sitePublish?: boolean;
-  // #1298 — true when the active token verified as an issuer via GET /admin/chalk/whoami.
-  // Drives rendering of InstructorChatPanel (header band + unrestricted model select).
-  isInstructor?: boolean;
-  // #1298 — versioned instructor system prompt text from GET /admin/chalk/instructor-brief.
-  // Injected as system prompt for instructor-mode chat turns. Absent = use no extra system prompt.
-  instructorBrief?: string;
-  // #1298 — human-readable connection label shown in the instructor band.
-  // "내 Claude 구독" | "내 Codex 구독" (local runtime) or "서버" (proxy/worker path).
-  instructorConnection?: string;
   // #4934 — the seat this band is in. Shown only in the instructor seat. Copy is proposed for chalk-po review.
   instructorSeatLabel?: string;
   // #4936 — the 학생 모드로 돌아가기 control on the instructor seat's band (the band is drawn only with this flag).
@@ -280,9 +271,6 @@ export interface ChatConfig {
   accountSignedIn?: boolean;
   // #4936 — the learner-mode header label; set only for a learner seat the instructor flow used here.
   learnerSeatLabel?: string;
-  // #1298 — model choices for the instructor band dropdown. Set from localModelSelection
-  // when instructor mode is active; profile is null so cannot use profile.model_selection.
-  instructorModelChoices?: Array<{ id: string; alias: string; label: string }>;
 }
 
 /**
@@ -846,7 +834,6 @@ export type WebviewMessage = (
   | { type: "reviewDecision"; projectId: string; week: number; revision: number; form: import("./reviewView").DirectorDecisionForm }
   | { type: "selectModel"; alias: string }
   // #1298 — instructor-only: free-form model id that bypasses the profile's choices list.
-  | { type: "selectModelDirect"; modelId: string }
   | { type: "selectEffort"; value: CourseEffort }
   | { type: "refreshEffort" }
   | { type: "sendMessage"; activityId?:string; text: string; history: ChatMessage[]; images?: string[]; /** #751 U3 — instructor prompts imported into the draft this message was sent from (bodiless). */ imports?: Array<{ object_id: string; revision: number; hash16: string }>;
@@ -928,6 +915,8 @@ export type WebviewMessage = (
   | { type: "problemReportOfferAnswer"; reason: import("./problemReport").OfferReason; accept: boolean }
   /** REQ-STUDIO-DOCTOR — the quiet doctor line's answer (`fix` = its fix button) and the error card's 「진단하기」. */
   | { type: "doctorNoticeAnswer"; id: string; fix: boolean }
+  /** At least half of the quiet doctor line is on the screen. */
+  | { type: "doctorNoticeSeen"; id: string }
   | { type: "runDoctor" }
   | { type: "problemReportAutoSetting"; enabled: boolean }
   /** CONV-FUNNEL-R-003 — the person pressed the end card's escape (오늘은 여기까지); the webview closes the card. */
@@ -1040,6 +1029,9 @@ export type WebviewMessage = (
   | { type: "pageCardsRequest" }
   | { type: "pageCardOpen"; turnId: string; path: string }
   | { type: "pageCardReveal"; turnId: string; path: string }
+  // REQ-STUDIO-PAGE-FILE — save that page as one file on this computer, and a press on the line that answered.
+  | { type: "pageFileSave"; turnId: string; path: string }
+  | { type: "pageFilePress"; id: string; action: import("./pageFileView").PageFileAction }
   // CGP-ART-R-023 — 폴더에서 보기 on the deck PDF's saved notice; the host knows which file, the webview sends no path.
   | { type: "deckPdfReveal" }
   // CGP-KNOW-D-021 — 열기 / 폴더에서 보기 on a stored "다운로드 완료" line of the open task; the host re-checks the file.
@@ -1050,6 +1042,8 @@ export type WebviewMessage = (
   | { type: "inboxAnswer"; objectId: string; revision: number; generation: number; answer: import("./classroomInbox").InboxAnswer }
   // #751 native help — every message names the learner-in-class key the view was drawn under; the host ignores a mismatch.
   | { type: "helpRequest" }
+  // The help light of a children's class: press, put out, ask for the present state. No text.
+  | import("./helpLight").HelpLightMessage
   // #751 U1b — the learner opens the approval question for the current index.html (the host asks; nothing is approved or sent by this message).
   | { type: "artifactApprove" }
   | { type: "helpDraft"; key: string; draft: { question: string; turnId: string | null; duration: number } }
@@ -1060,6 +1054,8 @@ export type WebviewMessage = (
   | { type: "helpDiscard"; key: string; requestId: string }
   | { type: "helpConfirm"; key: string; id: string; revision: number }
   | { type: "helpWithdraw"; key: string; id: string }
+  | { type: "helpDecide"; key: string; id: string; revision: number; decision: string; reason: string }
+  | { type: "helpAudit"; key: string; id: string }
   | { type: "traceTrialStart"; taskLabel?: string }
   | { type: "traceTrialEnd"; trialId: string }
   | {
@@ -1121,6 +1117,7 @@ export type HostMessage = (
   /** Explicit Focus command targets the existing editor composer, not background restore. */
   | {type:'focusInput'}
   | { type: "attachmentsPrepared"; requestId: string; failures: import("./attachmentFailure").AttachmentFailure[] }
+  | {type:'draftRestore';text:string}
   | {type:'inputRejected';text:string;images?:string[];photos?:Array<{id:string;name:string}>;toolMode?:import('./turnTools').TurnToolMode;notice?:string}
   /** D-028 — the host did not keep a staged photo; the webview drops its chip and says why. */
   | {type:'imageStageRefused';stageId:string;reason:string}
@@ -1176,9 +1173,11 @@ export type HostMessage = (
   | { type: "serviceStatus"; busy: boolean; /** Closed by the learner for this busy episode (kept by the host). */ dismissed?: boolean }
   /** CGP-AGENT-D-026 (REQ-STUDIO-PERF-TRACE) — a 느려요 기록 is running (red 기록 중 · 멈추기 pill above the composer) or not; `id` names the recording. */
   | { type: "perfTraceState"; recording: boolean; id: string | null }
-  /** REQ-STUDIO-PREVIEW-RECOVERY — the learner's preview tab as measured (server state, HTTP status); null = no preview tab. `result` answers a press. */
-  /** One line and one ready sentence for the message field (REQ-STUDIO-PIECE-KEEPS-PAGE); null takes it away. */
+  /** One line and one ready sentence for the message field (REQ-STUDIO-PIECE-KEEPS-PAGE, REQ-STUDIO-PAGE-ERROR); null takes it away. */
   | { type: "pageAsk"; ask: import("./pageAsk").PageAsk | null }
+  /** REQ-STUDIO-PAGE-FILE — the answer to "내가 만든 화면 파일로 저장"; `saving` while the computer's save window is open. */
+  | { type: "pageFileState"; view: import("./pageFileView").PageFileView | null; saving: boolean }
+  /** REQ-STUDIO-PREVIEW-RECOVERY — the learner's preview tab as measured (server state, HTTP status); null = no preview tab. `result` answers a press. */
   | { type: "previewRecovery"; signals: import("./previewFailure").PreviewSignals | null; result?: import("./previewFailure").PreviewRecoveryResult }
   /** REQ-STUDIO-ARTIFACT-PROVENANCE — one label per work-folder file, from recorded events only; null when there is no folder. */
   /** CGP-KNOW-D-013 — the current activity's trash; null when unavailable. `requestId`/`result` answer one press. */
@@ -1201,6 +1200,8 @@ export type HostMessage = (
   /** REQ-STUDIO-PAGE-CARD — every page card of the current task this session (in memory only); [] removes them. */
   | { type: "pageCardsState"; cards: import("./pageCard").PageCardView[] }
   | { type: "helpState"; help: import("./classroomHelp").HelpView }
+  /** The help light of a children's class seat; null draws nothing. */
+  | { type: "helpLight"; view: import("./helpLight").HelpLightView | null }
   /** CGP-SHELL-R-026 — confirm an external link before it opens (null closes the dialog). */
   | { type: "linkConfirmPrompt"; prompt: import("./linkConfirm").LinkConfirmPrompt | null }
   | { type: "history"; messages: ChatMessage[] }
@@ -1210,6 +1211,8 @@ export type HostMessage = (
   /** CGP-CHAT-R-005 — the active task's latest verdict per answer, read from the local sidecar. */
   | { type: "answerVerdicts"; requestId?: string; messageId?: string; taskId?: string; verdicts: import('./answerVerdict').VerdictMap }
   /** `userMessageId` (REQ-STUDIO-STEER-NOW): the learner request this turn answers; absent for app-initiated replies. */
+  /** #5316 — the Service refuses this turn's requests, has done so for 5 s, or answers again (turnDelay.ts). */
+  | { type: "turnDelay"; streamId: string; state: import("./turnDelay").TurnDelayState }
   | { type: "streamStart"; streamId: string; messageId: string; userMessageId?: string; /** CGP-CHAT-R-023 */ lessonStep?: import("./lessonStepMarks").LessonStepMark }
   /** CGP-CHAT-R-023 — served lesson step per user message id, for the transcript's step dividers. */
   | { type: "lessonStepMarks"; marks: import("./lessonStepMarks").LessonStepMarks; /** CGP-CHAT-R-023 — a delta: these ids lose their mark (lessonStepMarks.nextStepMarks). */ forget?: string[] }
@@ -1330,7 +1333,7 @@ export type HostMessage = (
   /** `retry: false` — resending cannot help (REQ-M45 missing SDK binary); the panel hides "다시 보내기". `retryable: false` (#1819) — the answer could not be saved; same effect. */
   | { type: "streamRefusal"; streamId: string }
   | { type: "downloadQuestion"; pending: boolean }
-  | { type: "streamError"; streamId: string; error: string; activityUnavailable?: import("./activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryable?: boolean; trialEndCard?: TrialEndCardView | AllowanceEndCardView; safetyNotice?: import("./safetyNotice").SafetyNoticeView }
+  | { type: "streamError"; streamId: string; error: string; activityUnavailable?: import("./activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; /** Seconds the Service itself asked to wait: 다시 보내기 is locked until then. */ retryAfterSeconds?: number; retryable?: boolean; trialEndCard?: TrialEndCardView | AllowanceEndCardView; safetyNotice?: import("./safetyNotice").SafetyNoticeView }
   | { type: "actionResult"; requestId: string; approved: boolean }
   /** TUX-COND-08 — the answer to notifyOptinSubmit / notifyOptinWithdraw. Never carries the address. */
   | { type: "notifyOptinResult"; state: "subscribed" | "withdrawn" | "error"; message?: string }

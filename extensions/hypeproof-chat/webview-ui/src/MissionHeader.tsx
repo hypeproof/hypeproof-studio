@@ -6,8 +6,8 @@
 // This screen does one thing: **keep you from losing track of what to do right now.**
 // So top to bottom it is week → one mission sentence → the 1–3 actions to do now →
 // completion conditions → "지난번 이어서" when an earlier session left the task mid-way
-// (SX-02) → the learner's own goal when they wrote one (AE-01) → steps remaining, and the
-// growth-record entry sits **below that, at link size** (SX-03).
+// (SX-02) → the learner's own goal when they wrote one (AE-01) → steps remaining. No entry to
+// the growth record: the chat has no way to open it, the start page has (SX-03).
 // The largest type is the mission sentence — the 5-second recall test (SX-T01) looks at it.
 //
 // What is not here, and why:
@@ -23,12 +23,13 @@
 // condition stays unchecked (☐) and the header says so: drawing a check mark with no
 // evidence is the one thing this product must most avoid.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChatIcon } from "./ChatDetails";
 import type { ResolvedProfile } from "../../src/protocol";
 import { STEP_JUMP_LABEL } from "../../src/lessonStepMarks";
 import { PAGE_CARD_COPY } from "../../src/pageCard";
-import { actionsFrom, completionMet, resumeStepOf, stepsRemaining, type LessonStep as Step } from "./missionHeaderLogic";
+import { PAGE_FILE_COPY } from "../../src/pageFileView";
+import { actionsFrom, completionMet, namesFrom, resumeStepOf, stepsRemaining, type LessonStep as Step } from "./missionHeaderLogic";
 
 type Lesson = NonNullable<ResolvedProfile["lesson"]>;
 
@@ -45,10 +46,14 @@ export interface MissionHeaderProps {
    */
   currentStepId: string | null;
   onSelectStep: (stepId: string) => void;
-  /** Feeds the current step's task to the coach. The screen's only Primary CTA (SX-04). */
+  /** Feeds a step's task to the coach: the current one by the screen's only Primary CTA (SX-04), another one with `onePress`. */
   onStartStep: (step: Step) => void;
-  /** To the growth record. A single small link (SX-03). */
-  onOpenGrowth: () => void;
+  /**
+   * SX-02 — one press on any step name starts that step, and no press moves a name (`oneStepPress`). `sent` changes when
+   * the learner's message goes out; only then are the names drawn from the current step again. Absent or null: a lower
+   * name only brings its step to the front, and the Primary starts it.
+   */
+  onePress?: { sent: string | null } | null;
   /**
    * While streaming the Primary goes busy and no second Primary appears (SX-04). ChatPanel also
    * holds it busy on a task-flow seat until the host's learning state has shown the task's record
@@ -79,6 +84,9 @@ export interface MissionHeaderProps {
   onJumpToStep?: (() => void) | null;
   /** REQ-STUDIO-PAGE-WAY-BACK — opens the newest page this learner made. Absent or null: none yet, no button. */
   onOpenPage?: (() => void) | null;
+  /** REQ-STUDIO-PAGE-FILE — saves that page as one file; null while there is no page. `savingPage`: the save window is open. */
+  onSavePage?: (() => void) | null;
+  savingPage?: boolean;
 }
 
 export function MissionHeader(props: MissionHeaderProps) {
@@ -86,9 +94,12 @@ export function MissionHeader(props: MissionHeaderProps) {
   const content = lesson?.content ?? null;
   const learning = content?.learning ?? null;
   const steps = content?.steps ?? [];
-  const actions = actionsFrom(steps, currentStepId);
+  const sent = props.onePress?.sent ?? null;
+  const [names, setNames] = useState({ sent, front: currentStepId });
+  if (names.sent !== sent) setNames({ sent, front: currentStepId });
+  const actions = props.onePress ? namesFrom(steps, names.sent === sent ? names.front : currentStepId, currentStepId) : actionsFrom(steps, currentStepId);
   const remaining = stepsRemaining(steps, currentStepId);
-  const current = actions[0] ?? null;
+  const current = actions.find((step) => step.id === currentStepId) ?? actions[0] ?? null;
   const resumeStep = resumeStepOf(steps, props.resume);
 
   // "지난번 이어서" hands the keyboard to the recorded step's action (the Primary). The view already
@@ -141,7 +152,7 @@ export function MissionHeader(props: MissionHeaderProps) {
           this line collapsed them into one sentence:
 
             SX-01 부정  design file present, mission empty
-                        -> "미션이 정해지지 않았습니다" (not an empty header)
+                        -> the lesson's title; "미션이 정해지지 않았습니다" without a title (not an empty header)
             SX-02 부정  no design file at all
                         -> "'지난번 이어서'만 보이고 진행률 카드로 대체하지 않는다"
 
@@ -160,7 +171,8 @@ export function MissionHeader(props: MissionHeaderProps) {
           line below and nothing invented above it. */}
       {content ? (
         <h1 className="hp-mission-sentence" data-placeholder={learning?.mission ? undefined : ""}>
-          {learning?.mission ?? "미션이 정해지지 않았습니다."}
+          {/* A child read "미션이 정해지지 않았습니다" as an own mistake, so the lesson's title comes first. */}
+          {learning?.mission ?? (content.title?.trim() || "미션이 정해지지 않았습니다.")}
         </h1>
       ) : null}
 
@@ -180,10 +192,10 @@ export function MissionHeader(props: MissionHeaderProps) {
       ) : null}
 
       {actions.length ? (
-        <ol className="hp-mission-actions" aria-label="지금 할 것">
-          {actions.map((step, index) => (
-            <li key={step.id} className={index === 0 ? "hp-mission-action hp-mission-action-now" : "hp-mission-action"}>
-              {index === 0 ? (
+        <ol className="hp-mission-actions" aria-label="지금 할 것" data-one-press={props.onePress ? "" : undefined}>
+          {actions.map((step) => (
+            <li key={step.id} className={step === current ? "hp-mission-action hp-mission-action-now" : "hp-mission-action"} data-name={props.onePress ? step.title : undefined}>
+              {step === current ? (
                 <button
                   ref={primary}
                   type="button"
@@ -194,7 +206,7 @@ export function MissionHeader(props: MissionHeaderProps) {
                   {step.title}
                 </button>
               ) : (
-                <button type="button" className="hp-cta-quiet" data-step-id={step.id} onClick={() => props.onSelectStep(step.id)}>
+                <button type="button" className="hp-cta-quiet" data-step-id={step.id} onClick={() => props.onePress ? props.onStartStep(step) : props.onSelectStep(step.id)}>
                   {step.title}
                 </button>
               )}
@@ -232,7 +244,7 @@ export function MissionHeader(props: MissionHeaderProps) {
       ) : null}
 
       {/* SX-02 — "지난번 이어서": below the actions and the completion conditions, above the
-          growth-record link (PROJECT_RULES order). A quiet button, never a Primary (SX-04): the
+          steps remaining (PROJECT_RULES order). A quiet button, never a Primary (SX-04): the
           one emphasized action stays the step to do now. No date, count or progress figure
           (SX-51) — the step's own title is the whole entry. */}
       {resumeStep ? (
@@ -253,18 +265,24 @@ export function MissionHeader(props: MissionHeaderProps) {
         </p>
       ) : null}
 
-      <p className="hp-mission-foot">
+      {steps.length || props.onOpenPage || props.onJumpToStep ? <p className="hp-mission-foot">
         {steps.length ? <span className="hp-mission-remaining">남은 단계 {remaining}</span> : null}
-        {props.onOpenPage ? (
-          <button type="button" className="hp-cta-quiet hp-mission-page" onClick={props.onOpenPage}>{PAGE_CARD_COPY.openLatest}</button>
+        {/* REQ-STUDIO-PAGE-FILE — the same page as one file. Together the two buttons ask for the width the first one had
+            alone (data-size, styles.css), so the header breaks its lines as before. While the computer's save window is open
+            a press does nothing; the button stays, so the keyboard comes back to it. */}
+        {props.onOpenPage && props.onSavePage ? (
+          <span className="hp-mission-pages" data-size={PAGE_CARD_COPY.openLatest.join("")}><span>
+            <button type="button" className="hp-cta-quiet hp-mission-page" onClick={props.onOpenPage}><span>{PAGE_CARD_COPY.openLatest[0]}</span>{PAGE_CARD_COPY.openLatest[1]}</button>
+            <button type="button" className="hp-cta-quiet hp-mission-page hp-mission-save" aria-disabled={props.savingPage || undefined}
+              onClick={props.savingPage ? undefined : props.onSavePage}><span>{PAGE_FILE_COPY.button[0]}</span><span>{PAGE_FILE_COPY.button[1]}</span>{PAGE_FILE_COPY.button[2]}</button>
+          </span></span>
+        ) : props.onOpenPage ? (
+          <button type="button" className="hp-cta-quiet hp-mission-page" onClick={props.onOpenPage}>{PAGE_CARD_COPY.openLatest.join("")}</button>
         ) : null}
         {props.onJumpToStep ? (
           <button type="button" className="hp-cta-quiet hp-mission-jump" onClick={props.onJumpToStep}>{STEP_JUMP_LABEL}</button>
         ) : null}
-        <button type="button" className="hp-mission-growth" onClick={props.onOpenGrowth}>
-          나의 변화 기록 ›
-        </button>
-      </p>
+      </p> : null}
     </header>
   );
 }

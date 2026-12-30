@@ -59,14 +59,15 @@ public struct TeamRelationDraft: Codable, Sendable {
               targetID.isEmpty || (TeamRequestRecord.validID(targetID) && targetID != request),["link","unlink"].contains(action),expectedRevision>=0,expectedRevision<999999999,reason.utf16.count<=2000,!reason.contains("\0"),
               phase == .draft || !targetID.isEmpty, phase != .received || receiptID?.range(of:"^trl_[a-f0-9]{32}$",options:.regularExpression) != nil else{throw SyncFailure.invalidResponse}
     }
-    public func payload()throws->[String:Any]{try validate(account:accountID,request:requestID,product:product);guard !targetID.isEmpty,!reason.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{throw SyncFailure.invalidResponse};return["schema":"hps-team-relation-change/1","client_mutation_id":key,"target_request_id":targetID,"expected_revision":expectedRevision,"action":action,"reason":reason]}
+    public static func validReason(_ reason:String)->Bool{let t=reason.trimmingCharacters(in:.whitespacesAndNewlines);return !t.isEmpty && t.utf16.count<=500 && !t.contains("\0")}
+    public func payload()throws->[String:Any]{try validate(account:accountID,request:requestID,product:product);guard !targetID.isEmpty,Self.validReason(reason) else{throw SyncFailure.invalidResponse};return["schema":"hps-team-relation-change/1","client_mutation_id":key,"target_request_id":targetID,"expected_revision":expectedRevision,"action":action,"reason":reason]}
 }
 
 @MainActor public final class TeamRelationController {
     public struct View {
         public var draft:TeamRelationDraft?,list:TeamRelationPage?,history:TeamRelationPage?
         public var items:[TeamRelationEvent]=[],events:[TeamRelationEvent]=[],targets:[TeamRequestRecord]=[]
-        public var targetCursor:String?,message="",busy=false,storageReady=true
+        public var targetCursor:String?,message="",busy=false,storageReady=true,hasMoreItems=false,unavailableTarget:String?
         public init(){}
     }
     public private(set) var view=View()
@@ -79,11 +80,14 @@ public struct TeamRelationDraft: Codable, Sendable {
     private let save:(TeamRelationDraft)throws->Void
     private let changed:(View)->Void
     private var generation=UUID(),binding:MemberApprovalIdentity?
+    private var pool:[TeamRelationEvent]=[]
+    static let pageSize=20
+    private static func gone(_ e:Error)->Bool{if case SyncFailure.http(let s,_)=e{return s==404||s==410};return false}
     public init(requestID:String,product:String,identity:@escaping()async throws->MemberApprovalIdentity?,fetch:@escaping(MemberApprovalIdentity,String?,String?)async throws->TeamRelationPage,targets:@escaping(MemberApprovalIdentity,String?)async throws->TeamRequestPage,send:@escaping(MemberApprovalIdentity,TeamRelationDraft)async throws->TeamRelationEvent,load:@escaping(String)throws->TeamRelationDraft?,save:@escaping(TeamRelationDraft)throws->Void,changed:@escaping(View)->Void){self.requestID=requestID;self.product=product;self.identity=identity;self.fetch=fetch;self.targets=targets;self.send=send;self.load=load;self.save=save;self.changed=changed}
     public func invalidate(){generation=UUID();binding=nil;view=View();changed(view)}
     private func current(_ g:UUID,_ account:MemberApprovalIdentity)async->Bool{guard g==generation else{return false};guard (try? await identity())==account,g==generation else{if g==generation{invalidate()};return false};return true}
     private func persist(_ draft:TeamRelationDraft){view.draft=draft;do{try save(draft)}catch{view.storageReady=false;view.message="변경 내용을 기기에 저장하지 못했어요. 내보내 주세요."};changed(view)}
-    private func clearRemote(){view.list=nil;view.history=nil;view.items=[];view.events=[];view.targets=[];view.targetCursor=nil}
+    private func clearRemote(){view.list=nil;view.history=nil;view.items=[];view.events=[];view.targets=[];view.targetCursor=nil;view.hasMoreItems=false;view.unavailableTarget=nil;pool=[]}
     private func validateHistory(_ page:TeamRelationPage)throws{
         if let draft=view.draft,draft.phase == .received,page.target_request_id==draft.targetID{
             guard let current=page.current,current.revision>=draft.expectedRevision+1,
@@ -95,12 +99,19 @@ public struct TeamRelationDraft: Codable, Sendable {
     }
     private func read(_ account:MemberApprovalIdentity,_ g:UUID)async throws{
         let list=try await fetch(account,nil,nil);try list.validate(source:requestID)
+        var all=list.items,tail=list,pages=1
+        while let next=tail.next_cursor,pages<25{tail=try await fetch(account,nil,next);try tail.validate(source:requestID,after:next);all+=tail.items;pages+=1}
+        var seen=Set<String>();all=all.filter{seen.insert($0.id).inserted}
+        all.sort{$0.created_at != $1.created_at ? $0.created_at>$1.created_at:$0.other(requestID)<$1.other(requestID)}
+        all=Array(all.prefix(500))
         guard await current(g,account) else{return}
-        var history:TeamRelationPage?
-        if let target=view.draft?.targetID,!target.isEmpty{history=try await fetch(account,target,nil);try history?.validate(source:requestID,target:target);if let history{try validateHistory(history)}}
+        var history:TeamRelationPage?,unavailable:String?
+        if let target=view.draft?.targetID,!target.isEmpty{
+            do{history=try await fetch(account,target,nil);try history?.validate(source:requestID,target:target);if let history{try validateHistory(history)}}
+            catch where Self.gone(error){history=nil;unavailable=target;all.removeAll{$0.other(requestID)==target}}}
         let choices=list.can_manage ? try await targets(account,nil):nil;try choices?.validate(product:product)
         guard await current(g,account) else{return}
-        view.list=list;view.items=list.items;view.history=history;view.events=history?.items ?? [];view.targets=choices?.requests.filter{$0.id != requestID} ?? [];view.targetCursor=choices?.next_cursor
+        pool=all;view.list=list;view.items=Array(all.prefix(Self.pageSize));view.hasMoreItems=all.count>Self.pageSize;view.unavailableTarget=unavailable;view.history=history;view.events=history?.items ?? [];view.targets=choices?.requests.filter{$0.id != requestID} ?? [];view.targetCursor=choices?.next_cursor
     }
     public func open()async{
         guard !view.busy,view.storageReady else{return};let g=UUID();generation=g;view.busy=true;view.message="";clearRemote();changed(view)
@@ -115,7 +126,8 @@ public struct TeamRelationDraft: Codable, Sendable {
         guard !view.busy,let account=binding,view.items.contains(where:{$0.other(requestID)==target}) else{return}
         let g=generation;view.busy=true;view.history=nil;view.events=[];changed(view);defer{if g==generation{view.busy=false;changed(view)}}
         do{let page=try await fetch(account,target,nil);try page.validate(source:requestID,target:target);try validateHistory(page);guard await current(g,account) else{return};view.history=page;view.events=page.items}
-        catch{guard await current(g,account) else{return};view.message="이 연결의 이력을 불러오지 못했어요."}
+        catch{guard await current(g,account) else{return}
+            if Self.gone(error){pool.removeAll{$0.other(requestID)==target};view.items.removeAll{$0.other(requestID)==target};view.unavailableTarget=target;view.message="이 요청은 더 이상 이용할 수 없어요."}else{view.message="이 연결의 이력을 불러오지 못했어요."}}
     }
     public func select(_ target:String)async{
         guard !view.busy,view.storageReady,var draft=view.draft,draft.phase == .draft,let account=binding,
@@ -141,6 +153,7 @@ public struct TeamRelationDraft: Codable, Sendable {
     }
     public func more(_ kind:String)async{
         guard !view.busy,let account=binding else{return};let g=generation
+        if kind=="list"{guard view.hasMoreItems else{return};view.items=Array(pool.prefix(view.items.count+Self.pageSize));view.hasMoreItems=pool.count>view.items.count;changed(view);return}
         let target=kind=="history" ? view.history?.target_request_id:nil
         let cursor=kind=="history" ? view.history?.next_cursor:kind=="targets" ? view.targetCursor:view.list?.next_cursor
         let count=kind=="history" ? view.events.count:kind=="targets" ? view.targets.count:view.items.count

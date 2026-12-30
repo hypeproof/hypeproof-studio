@@ -2,18 +2,32 @@
 """Tell a simulator infrastructure failure of a nightly UI shard from a test failure.
 
 The nightly shard job runs a shard once. When it fails, `classify` decides whether the shard runs once
-more on a fresh simulator. The exit code decides nothing. Only two signatures qualify, each measured on
-a real run, and no test may have failed:
+more on a fresh simulator. The exit code decides nothing. Only four signatures qualify, each measured on
+a real run. In the first three no test ran:
 
   test-runner-launch  The result bundle exists and xcresulttool read both its summary and its tests
                       tree (exit 0). Every failure is "Failed to install or launch the test runner",
                       no test case ran, and the only Failed nodes in the tree are that runner error and
                       the nodes that contain it (run 49715168513 attempt 1, shard 3: Mach error -308).
+  test-runner-stalled The runner launched, but its own preparation stalled before the first test. The log and
+                      the result bundle hold one failure, the same one: "The test runner crashed while
+                      preparing to run tests: HPStudioUITests-Runner at -[XCTWaiter(StallHandling)
+                      handleStalledWait:]". The log has no line of a test suite or test case and no
+                      restarted test run, and the bundle holds no other test case (run 52222391500 shard 6,
+                      where the crash report shows XCTest still loading accessibility; the log of run
+                      48959155393 shard 3 has the same line).
   simctl-devicepair   No result bundle and no test case ran. The shard's last recorded step is the
                       simulator boot itself (`xcrun simctl boot` or `bootstatus`, step `boot` in
                       simulator-steps.jsonl), it exited non-zero, and its own output (`output_tail`)
                       holds the "Invalid parameter not satisfying: devicePair" crash (run 49715168513
                       attempt 1, shard 5).
+  app-terminate       Tests ran, and every failure of the shard is "Failed to terminate <app>:<pid>: Failed
+                      to terminate <app>:0" for the app under test, at a terminate step the test itself
+                      asked for (runs 51861215049 shard 6 and 49724908988 shard 4, #4863). The log and the
+                      result bundle must name the same failed cases, each with this one failure. The
+                      terminate that `app.launch()` does by itself does not count, and neither does a log
+                      with a test over its time allowance or a restarted test run. An app that really hangs
+                      when it quits fails the retry as well, and the retry's result stands.
 
 Anything else is not retried: a failed assertion, a test over its time allowance, a crash outside the
 boot step, a run that hung (no failed step is recorded), an unknown error, xcresulttool failing, or a
@@ -31,6 +45,9 @@ import re
 import sys
 
 RUNNER_LAUNCH = 'Failed to install or launch the test runner'
+RUNNER_STALLED = ('The test runner crashed while preparing to run tests: '
+                  'HPStudioUITests-Runner at -[XCTWaiter(StallHandling) handleStalledWait:]')
+STALLED_RUNNER = re.compile(r'HPStudioUITests-Runner \([1-9][0-9]*\) encountered an error')
 RUNNER_ERROR = re.compile(r'-Runner(?: \([0-9]+\))? encountered an error$')
 SYSTEM_FAILURES = 'System Failures'
 CONTAINERS = ('Test Plan', 'UI test bundle', 'Unit test bundle')
@@ -38,7 +55,16 @@ DEVICE_PAIR = "reason: 'Invalid parameter not satisfying: devicePair'"
 UNCAUGHT = "Terminating app due to uncaught exception 'NSInternalInconsistencyException'"
 BOOT_COMMANDS = ('xcrun simctl boot', 'xcrun simctl bootstatus')
 CASE_ANY = re.compile(r"^Test Case '-\[", re.M)
-SIGNATURES = ('test-runner-launch', 'simctl-devicepair')
+TEST_BEGAN = re.compile(r"^\s*Test (?:Suite|Case) '", re.M)
+SIGNATURES = ('test-runner-launch', 'test-runner-stalled', 'simctl-devicepair', 'app-terminate')
+APP = 'ai.hypeproof.studio.mobile'
+TERMINATE_FAILED = re.compile(rf'Failed to terminate {re.escape(APP)}:([1-9][0-9]*): Failed to terminate {re.escape(APP)}:0')
+# A step of the test's own code has one space after its time; a step inside another one, such as the terminate
+# that `app.launch()` starts with, is indented further.
+STEP = re.compile(r'^    t = +[0-9]+\.[0-9]+s( +)(.*?)\s*$')
+CASE_LINE = re.compile(r"^Test Case '-\[[\w.]*?(\w+) (\w+)\]' (started|passed|failed|skipped|exceeded)\b")
+CASE_ERROR = re.compile(r'^<unknown>:0: error: -\[[\w.]*?(\w+) (\w+)\] : (.*?)\s*$')
+RESTARTED = 'Restarting after unexpected exit, crash, or test timeout'
 RECORD = 'infra-retry.json'
 
 
@@ -80,17 +106,95 @@ def counts(summary):
     return values, failures
 
 
-def runner_error(suite, node):
-    """The runner launch failure as the tests tree records it."""
+def runner_error(suite, node, expected=lambda message: message.startswith(RUNNER_LAUNCH)):
+    """The runner failure as the tests tree records it: by default the launch failure."""
     messages = [child.get('name', '') for child in node.get('children', []) if child.get('nodeType') == 'Failure Message']
     return (node.get('nodeType') == 'Test Case' and suite == SYSTEM_FAILURES and RUNNER_ERROR.search(node.get('name', ''))
-            and messages and all(message.startswith(RUNNER_LAUNCH) for message in messages))
+            and messages and all(expected(message) for message in messages))
 
 
 def allowed_failed(suite, node):
     kind = node.get('nodeType')
     return (kind in CONTAINERS or (kind == 'Test Suite' and node.get('name') == SYSTEM_FAILURES)
             or runner_error(suite, node))
+
+
+def runner_stalled(log, values, failures, tree):
+    """The one failure of the shard is XCTest's own stalled wait before the first test, in the log and in the bundle."""
+    if (len(failures) != 1 or values != {'failedTests': 1, 'passedTests': 0, 'skippedTests': 0}
+            or failures[0]['failureText'] != RUNNER_STALLED or not STALLED_RUNNER.fullmatch(failures[0]['testName'])):
+        return False
+    name = failures[0]['testName']
+    errors = [line.strip() for line in log.splitlines() if 'encountered an error' in line or 'error: ' in line]
+    if errors != [f'{name} ({RUNNER_STALLED})'] or TEST_BEGAN.search(log) or RESTARTED in log:
+        return False
+    cases = [(suite, node) for suite, node in tree if node.get('nodeType') == 'Test Case']
+    if len(cases) != 1 or cases[0][1].get('name') != name or not runner_error(*cases[0], RUNNER_STALLED.__eq__):
+        return False
+    messages = sum(node.get('nodeType') == 'Failure Message' for _, node in tree)
+    return messages == 1 and cases[0][1].get('result') == 'Failed' and all(
+        node['result'] == 'Failed' and (node is cases[0][1] or allowed_failed(suite, node))
+        for suite, node in tree if node.get('result') is not None)
+
+
+def terminate_failures_in_log(log):
+    """{'Class/test()': pid} of the cases that failed only because the app could not be terminated at the test's
+    own terminate step; None if the log holds any other failure."""
+    if RESTARTED in log:
+        return None
+    case, step, errors, failed = None, None, {}, []
+    for line in log.splitlines():
+        event = CASE_LINE.match(line)
+        if event:
+            name = f'{event[1]}/{event[2]}()'
+            if event[3] == 'exceeded':
+                return None
+            if event[3] == 'failed':
+                failed.append(name)
+            case, step = (name if event[3] == 'started' else None), None
+            continue
+        if STEP.match(line):
+            step = STEP.match(line)
+            continue
+        if 'error: ' not in line:
+            continue
+        error = CASE_ERROR.match(line)
+        message = error and TERMINATE_FAILED.fullmatch(error[3])
+        if not (message and f'{error[1]}/{error[2]}()' == case and case not in errors
+                and step and step[1] == ' ' and step[2] == f'Terminate {APP}:{message[1]}'):
+            return None
+        errors[case] = message[1]
+    return errors if errors and sorted(failed) == sorted(errors) else None
+
+
+def terminate_failures(log, values, failures, tree):
+    """The same cases if the result bundle agrees with the log: those cases failed, each with that one message,
+    and nothing else did."""
+    found = terminate_failures_in_log(log)
+    if not found or values['failedTests'] != len(failures) or len(failures) != len(found):
+        return None
+
+    def expected(case, text):
+        message = TERMINATE_FAILED.fullmatch(text) if isinstance(text, str) else None
+        return bool(message) and found.get(case) == message[1]
+
+    if ({row.get('testIdentifierString') for row in failures} != set(found)
+            or not all(expected(row['testIdentifierString'], row['failureText']) for row in failures)):
+        return None
+    suites, cases = {case.split('/')[0] for case in found}, []
+    messages = sum(node.get('nodeType') == 'Failure Message' for _, node in tree)
+    for _, node in tree:
+        if node.get('result') in ('Passed', 'Skipped', None):
+            continue
+        kind, name = node.get('nodeType'), node.get('name')
+        if node['result'] == 'Failed' and (kind in CONTAINERS or (kind == 'Test Suite' and name in suites)):
+            continue
+        texts = [child.get('name') for child in node.get('children', []) if child.get('nodeType') == 'Failure Message']
+        if not (node['result'] == 'Failed' and kind == 'Test Case' and len(texts) == 1
+                and expected(node.get('nodeIdentifier'), texts[0])):
+            return None
+        cases.append(node['nodeIdentifier'])
+    return found if sorted(cases) == sorted(found) and messages == len(found) else None
 
 
 def with_bundle(log, summary, tests):
@@ -109,6 +213,12 @@ def with_bundle(log, summary, tests):
         cause = re.search(r'\((Mach error [^()]*(?:\([^()]*\)[^()]*)*)\)', failures[0]['failureText'])
         detail = f' ({cause[1].strip()})' if cause else ''
         return verdict(True, 'test-runner-launch', f'the test runner did not launch{detail}; no test ran')
+    if runner_stalled(log, values, failures, tree):
+        return verdict(True, 'test-runner-stalled', 'the test runner stalled while it prepared to run tests; no test ran')
+    terminated = terminate_failures(log, values, failures, tree)
+    if terminated:
+        return verdict(True, 'app-terminate', f'the simulator could not terminate the app when the test asked for it '
+                                              f'({", ".join(sorted(terminated))}); no other failure')
     if failures:
         first = failures[0]
         more = f' and {len(failures) - 1} more' if len(failures) > 1 else ''

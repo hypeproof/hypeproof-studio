@@ -1,4 +1,5 @@
 import { withoutTools } from './planFirst';
+import { classRateLimit, type TurnDelayState } from "./turnDelay.ts";
 import {DelegationStop, type DelegationStopState} from "./delegationStop";
 import { approvalModeFor, approvalPresetBlockServed, servedApprovalPreset } from "./approvalPreset";
 import { SdkProcesses } from "./runningProcesses";
@@ -23,6 +24,7 @@ import { sdkPromptWithImages } from "./visionInput.ts";
 import { requireTurnTools, toolsForTurn, turnToolMode, turnToolsAvailability, userTextForTurn, type TurnToolMode } from './turnTools';
 import { SdkWebCitations } from './sdkWebCitations';
 import { canonicalizeExistingPath } from "./workspaceRouting.ts";
+import { envWithoutToolsWindow } from "./missingAppleTools.ts";
 import { isWriteToolName, withResolvedWritePath, WRITE_SCOPE_CHANGED_MESSAGE, writeScopeCovered, writeScopeKeys } from "./writeApprovalPaths.ts";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import * as fs from "node:fs";
@@ -248,6 +250,10 @@ export interface SdkCoachArgs {
    * turn keeps its own timeline notice and does not read this.
    */
   onNotice?: (text: string) => void;
+  /** #5316 — the Service refuses this turn's requests (502, 503, 504, 529) or answers again. The 90 s end holds without it. */
+  onDelay?: (state: TurnDelayState) => void;
+  /** The class requires an allowance. With `fundingSource`, says whether a 429 can be a limit of this seat's own. */
+  allowanceRequired?: boolean;
   /**
    * #282 W4a — the hypeproofChat.sdkBinaryPath setting (highest-priority
    * binary override). Undefined/empty = unset; resolution then walks
@@ -803,7 +809,7 @@ export async function runSdkCoach(args: SdkCoachArgs): Promise<SdkTurnEnd> {
       storeRun: args.storeRun,
       token: args.token,
       cwd: args.cwd,
-      baseEnv: process.env,
+      baseEnv: envWithoutToolsWindow(process.env, sdkConfigDir),
       configDir: sdkConfigDir,
       // W4a — explicit binary path (setting/env/seeded). Undefined for the
       // node-modules source: the option is omitted and the SDK's own
@@ -1025,7 +1031,10 @@ export async function runSdkCoach(args: SdkCoachArgs): Promise<SdkTurnEnd> {
   // the notice as its timeline line. A native-trial seat (REQ-STUDIO-TRIAL-BUSY) gets the
   // same bound: its `429 trial_busy` lease refusal is otherwise retried by the CLI until
   // it prints its raw "API Error" line. sdkBusyPolicyFor answers undefined elsewhere.
-  const busy = orchestratorTurn
+  // Only a 429 is "busy" here; 502, 503, 504 and 529 are the `delay` below, in every seat. A class seat's 429 is the
+  // AI provider's own limit, so it belongs to the `delay` as well.
+  const rateLimit = !args.emailAutomationHost && classRateLimit({ activityKind: args.profile.activity_kind, allowance: !!args.fundingSource || args.allowanceRequired === true });
+  const busy = rateLimit ? undefined : orchestratorTurn
     ? sdkBusyPolicyFor(opts, (text) => orchestratorTurn.notice(text))
     : sdkBusyPolicyFor({ activityKind: args.profile.activity_kind }, (text) => args.onNotice?.(text));
 
@@ -1084,7 +1093,7 @@ export async function runSdkCoach(args: SdkCoachArgs): Promise<SdkTurnEnd> {
         `[coach] SDK stream stalled: no progress for ${stallMs}ms — aborting the turn (#403). ` +
           `Likely a gateway retry storm (429/529/5xx) or a first turn that never produced a token.`,
       );
-      return new CoachStallError(status===429?rateLimitStallText(profileAudience(args.profile)):status&&status>=500?sdkProviderErrorFriendly(status):stallNotice(args.coachName), status);
+      return new CoachStallError(status===429&&!rateLimit?rateLimitStallText(profileAudience(args.profile)):status&&status>=500?sdkProviderErrorFriendly(status):stallNotice(args.coachName), status);
     },
     // Silence that is NOT a stall: an open modal, or a tool the SDK is still
     // running (one budget of slack after the decision — a long subagent gets
@@ -1093,7 +1102,8 @@ export async function runSdkCoach(args: SdkCoachArgs): Promise<SdkTurnEnd> {
     // A4 — a running consult or site check is host work, not a stall.
     isTurnBlocked: () => awaitingUser > 0 || args.emailAutomationHost?.isAwaitingUser?.() === true || (orchestratorTurn?.isWorking() ?? false) || Date.now() - lastToolCallAt < stallMs,
     ...(busy ? { busy } : {}),
-    ...(args.emailAutomationHost ? { failFast: true } : {}),
+    // Nobody watches an unattended automation run, so it keeps the CLI's own retries.
+    ...(args.emailAutomationHost ? { failFast: true } : { delay: { rateLimit, onState: (state) => args.onDelay?.(state) } }),
   }).then(
     // A4 — the session keeps how the turn ended (F5 on the next turn); null when it threw.
     // The value and the error pass through as they are.

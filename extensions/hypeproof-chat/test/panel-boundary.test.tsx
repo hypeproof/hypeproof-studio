@@ -288,6 +288,7 @@ const PANELS: Row[] = [
   { panel: "missing-folder", key: "MissingFolderNotice.tsx:MissingFolderNotice", mode: "personal", blocking: true, readOnlyDraft: true, msgs: () => [{ type: "missingTaskFolder", notice: missingTaskFolderNotice("/gone") }] },
   { panel: "preview-recovery", key: "PreviewRecoveryNotice.tsx:PreviewRecoveryNotice", mode: "personal", msgs: () => [{ type: "previewRecovery", signals: { server: "stopped", status: null, path: "/", needsNetwork: false } }] },
   { panel: "page-ask", key: "PageAskNotice.tsx:PageAskNotice", mode: "personal", msgs: () => [{ type: "pageAsk", ask: { id: "a1", line: "한 줄", action: "쓰기", sentence: "고쳐 주세요." } }] },
+  { panel: "page-file", key: "PageFileNotice.tsx:PageFileNotice", mode: "personal", msgs: () => [{ type: "pageFileState", saving: false, view: { id: "f1", kind: "failed", text: "한 줄", actions: [] } }] },
   { panel: "long-step", key: "ChatPanel.tsx:LongStepHintLine", mode: "personal", msgs: () => [
     { type: "userSent", text: "빌드해 줘", id: "u9" }, { type: "streamStart", streamId: "s1", messageId: "a9" },
     { type: "toolLog", streamId: "s1", id: "toolu_B", icon: "🔧", label: "Bash(npm run build)", state: "running", step: "명령을 실행하는 중…", since: Date.now() - 25_000 }] },
@@ -317,6 +318,7 @@ const PANELS: Row[] = [
   // CGP-KNOW-R-002: the same list as the activity home's 자료 view in the task workspace rail.
   { panel: "activity-home-materials", key: "MaterialsPanel.tsx:MaterialsPanel", mode: "personal", config: { materials: true }, tab: "자료" },
   { panel: "help-request", key: "HelpRequest.tsx:HelpRequest", mode: "classroom" },
+  { panel: "help-light", key: "HelpLight.tsx:HelpLight", mode: "classroom", msgs: () => [{ type: "helpLight", view: { phase: "off", long: false, clearFailed: false, resting: false } }] },
   { panel: "evidence", key: "CompletionGate.tsx:CompletionGate", mode: "classroom", msgs: () => [{ type: "learningState", state: learningState({ task: "t", events: [] }) }] },
   { panel: "observation", key: "NativeObservationPanel.tsx:NativeObservationPanel", mode: "classroom", config: { profile: { ...(classroomApp as unknown as { profile: object }).profile, observation: { format: "hps-observation/1", scope: "s", assess: true, record: true } } } },
 ];

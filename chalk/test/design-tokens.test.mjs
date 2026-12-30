@@ -127,6 +127,15 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       'test/manage-network.browser.mjs',
       'test/authoring-errors.browser.mjs',
       'test/completion-checklist-bundle.test.mjs',
+      'test/class-link.browser.mjs',
+      'test/class-cost-forward.test.mjs',
+      'test/class-cost.browser.mjs',
+      'test/manage-materials-list.browser.mjs',
+      'test/forced-colors.browser.mjs',
+      'test/budgets-focus.browser.mjs',
+      'test/console-session-focus.browser.mjs',
+      'test/connect-panel.browser.mjs',
+      'test/safety-signal-locale.test.mjs',
     ];
     const laterSuffix = laterFiles.map(file => ' && node --experimental-strip-types ' + file).join('');
     function verifyRegistration(candidate) {

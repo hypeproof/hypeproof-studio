@@ -18,7 +18,14 @@ process.env.TZ = "UTC";
 // Re-recorded for CGP-SHELL-R-026: ChatPanel lost the blocked-link banner's two state hooks, so React's useId values
 // (:R…:) shift; with ids normalized the render is byte-identical to origin/main (the same check as orchestrator-panel's).
 // Re-recorded for REQ-STUDIO-CLASS-CHAT-VISIBLE: useId values shift again; with ids normalized the render is byte-identical.
-const EXPECTED = "ac02128a90adff7b4a19af86bcdb9f67c6f36743db6c3dc3e1d6c24aecfa54a9";
+// Re-recorded for SX-03 (#5216): the lesson header lost the button 나의 변화 기록, the only change against main 4d46a2092.
+// Re-recorded for the removed instructor view (#5155): useId values shift; with ids normalized the render is byte-identical.
+// Re-recorded for REQ-STUDIO-CLASS-CHAT-VISIBLE (2026-12-27): a step with a work block gets data-class-chat="work", the box around its
+// rail (hps-class-work) and the closed "대화 설정" row, the only changes against main 270b5415f (the same screen as ChatPanel/kids in orchestrator-panel).
+// Re-recorded for one press per step (#5335): the list of step names carries data-one-press and each of its items data-name. With exactly
+// those two attributes removed the render gives the digest from before (the same screen as ChatPanel/kids in orchestrator-panel).
+// Re-recorded for REQ-STUDIO-HELP-LIGHT: useId values shift; with ids normalized the render is byte-identical to main 1296bc029.
+const EXPECTED = "c1f70049f1414e7ef4a4cdfcb6a6b72e583d613a7ed5007bf0956787cdf53eed";
 
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const webviewDir = new URL("../webview-ui/", import.meta.url);

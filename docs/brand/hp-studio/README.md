@@ -28,4 +28,15 @@ rsvg-convert -w 1024 -h 1024 hp-studio-app-icon.svg -o hp-studio-app-icon-1024.p
 rsvg-convert -w 1024 -h 1024 hp-studio-app-icon-macos.svg -o hp-studio-app-icon-macos-1024.png
 ```
 
-These masters live outside `assets/brand/` on purpose. `assets/brand/` is part of the Mac base key (`scripts/mac-base-key.sh`), so any file added there forces a 1–2 h full desktop build. The desktop icon is built from `assets/brand/hypeproof_cnl.svg` and its two siblings, via `install-brand-assets.sh` and `build_icons.sh` (see `.claude/rules/branding-swap.md`). To move the desktop app to this mark, update those three SVGs from `hp-studio-app-icon-macos.svg` in one change.
+These masters live outside `assets/brand/` on purpose. `assets/brand/` is part of the Mac base key (`scripts/mac-base-key.sh`), so any file added there forces a 1–2 h full desktop build. The desktop icon is built from `assets/brand/hypeproof_cnl.svg` and its two siblings, via `install-brand-assets.sh` and `build_icons.sh` (see `.claude/rules/branding-swap.md`). To move the Windows and Linux icons to this mark, update those three SVGs from `hp-studio-app-icon-macos.svg` in one change.
+
+The Mac app icon is the exception: it is the finished file `assets/brand/hp-studio-app.icns`, made from `hp-studio-app-icon-macos-1024.png`. `install-brand-assets.sh` puts it into the build, and `scripts/check-icns.py` refuses a file that lacks a size or holds JPEG 2000. To make it again (macOS):
+
+```sh
+mkdir a.iconset
+for p in 16 32 128 256 512; do
+  sips -z $p $p hp-studio-app-icon-macos-1024.png --out a.iconset/icon_${p}x${p}.png
+  sips -z $((p*2)) $((p*2)) hp-studio-app-icon-macos-1024.png --out a.iconset/icon_${p}x${p}@2x.png
+done
+iconutil -c icns a.iconset -o ../../../assets/brand/hp-studio-app.icns
+```

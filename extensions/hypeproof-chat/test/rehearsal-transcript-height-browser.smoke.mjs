@@ -1,19 +1,20 @@
 // #4463 — in the rehearsal seat at 1440x900 the transcript keeps at least 300 CSS px, the rehearsal result sits outside the
 // transcript scroll, the newest lines stay clear of the composer area, and the non-rehearsal learner seat keeps its transcript height
-// (compared with the fixed LEARNER_BASELINE_H). The TC-1031 "before" value still drops the rehearsal rule from the built CSS.
+// (compared with the fixed LEARNER_BASELINE_H). The TC-1031 "before" value drops the rule for a tall window from the built CSS.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {findChromium,launch} from './lib/headless-chromium.mjs';
 import {assertRehearsalTranscriptHeight,assertLastLineAboveComposer,assertVisibleLineAboveComposer,assertLearnerTranscriptHeight} from './lib/rehearsal-transcript-guard.mjs';
-// The learner seat's transcript height recorded from the build before the change; it is a fixed number, never re-measured from this build.
-const LEARNER_BASELINE_H=24;
+// The learner seat's transcript height as a fixed number, never re-measured from the build under test. It was 24 until 2026-12-27: a strip
+// that could not be read. A lesson with a work block now keeps the floor of the rehearsal (REQ-STUDIO-CLASS-CHAT-VISIBLE).
+const LEARNER_BASELINE_H=304;
 const bin=findChromium();if(!bin){if(process.env.FOCUS_REQUIRE_BROWSER==='1')throw Error('Browser required');console.log('NOT RUN rehearsal transcript height');process.exit(0);}
 const built=await build({entryPoints:['webview-ui/src/main.tsx'],bundle:true,write:false,outdir:'out',format:'iife',platform:'browser',loader:{'.svg':'dataurl','.png':'dataurl'}});
 const css=built.outputFiles.find(f=>f.path.endsWith('.css')).text,js=built.outputFiles.find(f=>f.path.endsWith('.js')).text;
-// The CSS as it was before the change: the rehearsal transcript rule taken out.
-const ruleAt=css.indexOf('.hps-shell.hps-shell-rehearsal:has(');
-assert.ok(ruleAt>=0,'the rehearsal transcript rule is in the built CSS');
+// The CSS without the transcript rule for a tall window.
+const seatRule='.hps-shell[data-class-chat=work] > .hps-messages {',ruleAt=css.lastIndexOf(seatRule);
+assert.ok(ruleAt>css.indexOf(seatRule),'the transcript rule for a tall window is in the built CSS');
 const beforeCss=css.slice(0,ruleAt)+css.slice(css.indexOf('}',ruleAt)+1);
 const lesson={course_id:'globalbuddy',version:'m1',sha256:'f'.repeat(64),content:JSON.parse(readFileSync('test/fixtures/session-design/week-3.json','utf8'))};
 const stuck=n=>Array.from({length:n},(_,i)=>({id:`s${i+1}`,expected_stuck:`예상 막힘 ${i+1}: 학생이 이 단계에서 멈추는 이유를 한 줄로 적은 문장입니다.`}));
@@ -39,6 +40,7 @@ const visibility=async shellScroll=>{await browser.evaluate(`(()=>{const sh=docu
 const metrics=()=>browser.evaluate(`(()=>{const el=document.querySelector('.hps-messages'),m=el.getBoundingClientRect(),cs=getComputedStyle(el);return {h:m.height,shell:document.querySelector('.hps-shell').className,minH:cs.minHeight,flex:cs.flex};})()`);
 
 // TC-1031
+// TC-1457
 async function test_tc_1031_transcript_keeps_300px_with_band_route_and_two_checklist_rows(){
  await open(true,2,beforeCss);
  const before=await metrics();
@@ -75,6 +77,7 @@ async function test_tc_1034_learner_seat_keeps_its_transcript_height(){
  await shot('learner-control');
 }
 // TC-1280
+// TC-1456
 async function test_tc_1280_learner_transcript_height_equals_the_fixed_baseline_and_one_px_off_fails(){
  await open(false,0);
  const c=await metrics();

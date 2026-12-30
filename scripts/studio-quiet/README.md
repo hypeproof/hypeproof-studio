@@ -57,8 +57,11 @@ processes behind.
 
 The smoke helper allows a second cold start after a 30 second startup timeout.
 A stale, missing or linked build selects Node before launch. That path waits for
-browser exit on normal close and setup errors. It cannot supervise a caller
-that has been killed. The helper never retries a failed native launch in Node.
+browser exit on normal close and setup errors. For every other end of the caller
+(a thrown error, `process.exit`, a kill) a small shell process waits on a pipe the
+caller holds, ends that one browser and removes its profile. Windows has no such
+shell: there only the normal close cleans up. The helper never retries a failed
+native launch in Node.
 
 Run the Cargo checks above and then from the repository root run
 `node extensions/hypeproof-chat/test/headless-session.smoke.mjs`.

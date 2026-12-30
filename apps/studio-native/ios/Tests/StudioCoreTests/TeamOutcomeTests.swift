@@ -69,6 +69,72 @@ final class TeamOutcomeTests: XCTestCase {
         await c.open();c.edit(action:"reopened");fail=true;c.edit(result:"보존할 문제 설명")
         XCTAssertFalse(c.view.storageReady);XCTAssertTrue(try XCTUnwrap(c.view.draft).exportText.contains("보존할 문제 설명"));await c.submit();XCTAssertEqual(sends,0)
     }
+    // TC-0946
+    @MainActor func test_tc_0946_can_respond_false_shows_history_only_and_true_exposes_controls() async throws {
+        let delivery = try delivery(); var disk: TeamOutcomeDraft?, sends = 0
+        let row = try XCTUnwrap(delivery.current), proof = try XCTUnwrap(row.evidence)
+        var past = TeamOutcomeDraft(accountID: "A", requestID: request, revision: 0)
+        past.target = TeamOutcomeBuild(deliveryID: row.id, revision: row.revision, version: proof.package.version, build: proof.package.build); past.action = "resolved"
+        let seed = try receipt(past)
+        let history = try page([seed], allowed: false)
+        XCTAssertFalse(history.can_respond)
+        let readonly = TeamOutcomeController(requestID: request, identity: { self.account }, fetch: { _, _ in history }, deliveries: { _ in delivery }, send: { _, d in sends += 1; return try self.receipt(d) }, load: { _ in disk }, save: { disk = $0 }, changed: { _ in })
+        await readonly.open(); readonly.edit(action: "resolved"); await readonly.submit()
+        XCTAssertEqual(readonly.view.events.count, 1, "history stays visible")
+        XCTAssertNil(readonly.view.draft, "no respond controls without can_respond")
+        XCTAssertNil(disk); XCTAssertEqual(sends, 0)
+        let allowed = try page(allowed: true); XCTAssertTrue(allowed.can_respond)
+        let reporter = TeamOutcomeController(requestID: request, identity: { self.account }, fetch: { _, _ in allowed }, deliveries: { _ in delivery }, send: { _, d in sends += 1; return try self.receipt(d) }, load: { _ in disk }, save: { disk = $0 }, changed: { _ in })
+        await reporter.open(); reporter.edit(action: "resolved")
+        XCTAssertNotNil(reporter.view.draft); XCTAssertEqual(reporter.view.draft?.action, "resolved")
+    }
+    // TC-0947
+    @MainActor func test_tc_0947_build_validation_and_confirmation_payload() async throws {
+        let id = "tdl_" + String(repeating: "b", count: 32)
+        XCTAssertNoThrow(try TeamOutcomeBuild(deliveryID: id, revision: 3, version: "2.4.1", build: "87.1").validate())
+        XCTAssertThrowsError(try TeamOutcomeBuild(deliveryID: id, revision: 3, version: "2.4.1", build: "87").validate())
+        var draft = TeamOutcomeDraft(accountID: "A", requestID: request, revision: 2)
+        draft.target = TeamOutcomeBuild(deliveryID: id, revision: 3, version: "2.4.1", build: "87.1"); draft.action = "resolved"
+        let payload = try draft.payload()
+        XCTAssertEqual(payload["delivery_id"] as? String, id); XCTAssertEqual(payload["delivery_revision"] as? Int, 3)
+        XCTAssertEqual(payload["version"] as? String, "2.4.1"); XCTAssertEqual(payload["build"] as? String, "87.1"); XCTAssertEqual(payload["action"] as? String, "resolved")
+        draft.action = "reopened"; draft.result = "   "
+        XCTAssertThrowsError(try draft.payload())
+        draft.result = "여전히 크래시"
+        XCTAssertEqual(try draft.payload()["result"] as? String, "여전히 크래시")
+        draft.target = TeamOutcomeBuild(deliveryID: id, revision: 3, version: "2.4.1", build: "87")
+        XCTAssertThrowsError(try draft.payload())
+    }
+    // TC-0948
+    @MainActor func test_tc_0948_key_and_uncertain_phase_persist_before_post_and_recovery_sends_identical_payload_once() async throws {
+        let delivery = try delivery(), page = try page(); var disk: TeamOutcomeDraft?, posts: [TeamOutcomeDraft] = [], diskAtPost: [TeamOutcomeDraft?] = []
+        func make() -> TeamOutcomeController {
+            TeamOutcomeController(requestID: request, identity: { self.account }, fetch: { _, _ in page }, deliveries: { _ in delivery }, send: { _, d in
+                posts.append(d); diskAtPost.append(disk); if posts.count == 1 { throw URLError(.timedOut) }; return try self.receipt(d)
+            }, load: { _ in disk }, save: { disk = $0 }, changed: { _ in })
+        }
+        let first = make(); await first.open(); first.edit(action: "reopened", result: "여전히 크래시"); await first.submit()
+        XCTAssertEqual(posts.count, 1); XCTAssertEqual(diskAtPost[0]?.phase, .uncertain); XCTAssertEqual(diskAtPost[0]?.key, posts[0].key)
+        let k1 = posts[0].key, p1 = try posts[0].payload() as NSDictionary
+        let restarted = make(); await restarted.open()
+        XCTAssertEqual(posts.count, 1, "no automatic resend after restart"); XCTAssertEqual(restarted.view.draft?.phase, .uncertain)
+        await restarted.submit()
+        XCTAssertEqual(posts.count, 2); XCTAssertEqual(posts[1].key, k1); XCTAssertEqual(try posts[1].payload() as NSDictionary, p1)
+        XCTAssertEqual(disk?.phase, .received)
+    }
+    // TC-0949
+    @MainActor func test_tc_0949_storage_failure_keeps_edit_and_export_and_late_reply_is_discarded_after_account_change() async throws {
+        let delivery = try delivery(), page = try page(); var disk: TeamOutcomeDraft?, fail = false, sends = 0
+        let c = TeamOutcomeController(requestID: request, identity: { self.account }, fetch: { _, _ in page }, deliveries: { _ in delivery }, send: { _, d in sends += 1; return try self.receipt(d) }, load: { _ in disk }, save: { if fail { throw CocoaError(.fileWriteOutOfSpace) }; disk = $0 }, changed: { _ in })
+        await c.open(); c.edit(action: "reopened"); fail = true; c.edit(result: "보존할 설명")
+        XCTAssertFalse(c.view.storageReady); XCTAssertEqual(c.view.draft?.result, "보존할 설명")
+        XCTAssertTrue(try XCTUnwrap(c.view.draft).exportText.contains("보존할 설명")); await c.submit(); XCTAssertEqual(sends, 0)
+        var identity = account; var disk2: TeamOutcomeDraft?
+        let late = TeamOutcomeController(requestID: request, identity: { identity }, fetch: { _, _ in page }, deliveries: { _ in delivery }, send: { _, d in identity = MemberApprovalIdentity(accountID: "B", sessionID: "S2"); return try self.receipt(d) }, load: { _ in disk2 }, save: { disk2 = $0 }, changed: { _ in })
+        await late.open(); late.edit(action: "resolved"); await late.submit()
+        XCTAssertNil(late.view.page); XCTAssertNil(late.view.draft); XCTAssertTrue(late.view.message.isEmpty)
+        XCTAssertNotEqual(disk2?.phase, .received); XCTAssertNil(disk2?.receipt)
+    }
     @MainActor func testReadonlyAndConflictDoNotCreateUnauthorizedOrAutomaticWrites() async throws {
         let delivery=try delivery(),readonly=try page(allowed:false),allowed=try page();var disk:TeamOutcomeDraft?,sends=0
         let r=TeamOutcomeController(requestID:request,identity:{self.account},fetch:{_,_ in readonly},deliveries:{_ in delivery},send:{_,d in sends+=1;return try self.receipt(d)},load:{_ in disk},save:{disk=$0},changed:{_ in})

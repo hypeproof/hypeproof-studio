@@ -77,15 +77,6 @@ t("reset() clears state, re-fetches on next call", async () => {
 
 console.log("\n=== selectModel / revert — model choice lifecycle ===");
 
-t("non-instructor (null) ignores selectModelDirect — model unchanged", async () => {
-  // Guard in chatPanelProvider.ts: if (!this._instructorMode.isInstructor) return;
-  // This test exercises the manager directly: selectModel must not be guarded here,
-  // but the caller (chatPanelProvider) skips it when isInstructor is false/null.
-  // We verify isInstructor is null by default so the guard fires.
-  const mgr = new InstructorModeManager();
-  assert.strictEqual(mgr.isInstructor, null, "default must be null so provider guard fires");
-});
-
 t("first-turn error → revertModelOnTurnError restores prevChoice", async () => {
   const mgr = new InstructorModeManager();
   let stored = { scope: 'student', alias: 'claude-sonnet-5' };
@@ -150,7 +141,8 @@ t("ISSUER_TOKEN_KEY slot value with whoami 200 → isInstructor true", async () 
 console.log("\n=== HPS_DEV_ISSUER_TOKEN_FILE — release app name guard ===");
 
 t("app name guard: non-Dev app name must not read HPS_DEV_ISSUER_TOKEN_FILE", () => {
-  // The extension.ts backdoor uses localRuntimeConfig which requires appName === "HypeProof Studio Dev".
+  // The extension.ts seed gate (devIssuerSeedAllowed, #5347) requires appName === "HypeProof Studio Dev";
+  // test/dev-issuer-seed.smoke.mjs checks the gate itself.
   // We cannot call activate() here; verify the guard condition string is correct.
   const DEV_APP_NAME = "HypeProof Studio Dev";
   const releaseNames = ["HypeProof Studio", "VSCodium", "Visual Studio Code", ""];
@@ -161,20 +153,18 @@ t("app name guard: non-Dev app name must not read HPS_DEV_ISSUER_TOKEN_FILE", ()
   assert.strictEqual(DEV_APP_NAME, "HypeProof Studio Dev");
 });
 
-t("localRuntimeConfig: Dev app name but HPS_DEV_RUNTIME unset → returns null → backdoor skipped", async () => {
+t("localRuntimeConfig: Dev app name but HPS_DEV_RUNTIME unset → returns null (no local CLI runtime)", async () => {
   // localRuntimeConfig returns null when HPS_DEV_RUNTIME !== "1", even if appName matches.
-  // This tests the second negative: Dev name alone is not sufficient.
+  // Since #5347 the issuer seed no longer reads this; it opens for `--provider service` reviews too.
   const { localRuntimeConfig } = await import("../src/localRuntime/index.ts");
   // No HPS_DEV_RUNTIME in env → runtime off
   const result = localRuntimeConfig("HypeProof Studio Dev", "http://127.0.0.1:8787/v1", {});
   assert.strictEqual(result, null, "Dev app + runtime off → null → backdoor gate must not fire");
 });
 
-t("localRuntimeConfig: Dev + runtime on + remote proxyUrl → throws (extension.ts try-catch absorbs)", async () => {
-  // Verifies the scenario that required the try-catch fix: Dev app with HPS_DEV_RUNTIME=1
-  // but a remote (non-localhost) proxyUrl — localRuntimeConfig throws.
-  // The extension.ts wraps this call in try-catch and logs "dev issuer seed skipped" instead
-  // of propagating the exception to activate(), which would prevent the extension from loading.
+t("localRuntimeConfig: Dev + runtime on + remote proxyUrl → throws", async () => {
+  // Dev app with HPS_DEV_RUNTIME=1 but a remote (non-localhost) proxyUrl — localRuntimeConfig throws.
+  // The issuer seed gate (devIssuerSeedAllowed) returns false for a remote URL instead of throwing.
   const { localRuntimeConfig } = await import("../src/localRuntime/index.ts");
   const env = { HPS_DEV_RUNTIME: "1", HPS_DEV_PROVIDER: "claude", HPS_DEV_EXECUTABLE: "/usr/local/bin/claude", HPS_DEV_MODEL: "claude-sonnet-5" };
   assert.throws(
@@ -242,50 +232,6 @@ t("INSTRUCTOR_TOOL_PROFILE: sdk_tools.read and write are true, browser true, she
   assert.strictEqual(INSTRUCTOR_TOOL_PROFILE.sdk_tools?.write, true, "write must be true");
   assert.strictEqual(INSTRUCTOR_TOOL_PROFILE.sdk_tools?.shell, undefined, "shell must be off (undefined)");
   assert.strictEqual(INSTRUCTOR_TOOL_PROFILE.sdk_tools?.browser, true, "browser must be on (true) — instructor uses live_preview_start + browser_open (#1295)");
-});
-
-// --- webview render guard (ChatPanel.tsx:553-554) ---
-// Verifies the boolean condition without DOM/React.
-// #1298: config null (postConfig not yet received) → DisconnectedChat regardless of instructor role.
-// Once config arrives, instructor may render without profile or activity.
-console.log("=== ChatPanel.tsx:553 — DisconnectedChat render guard ===");
-
-// Mirrors the two-step guard at ChatPanel.tsx:553-554.
-function shouldShowDisconnected(config, instructor) {
-  if (!config) return true;
-  return !config.profile && !config.activity && !instructor;
-}
-
-t("config null + instructor:true → DisconnectedChat (postConfig not yet received)", () => {
-  assert.strictEqual(
-    shouldShowDisconnected(null, true),
-    true,
-    "null config must show DisconnectedChat even for instructor"
-  );
-});
-
-t("instructor prop:true (config present, no profile, no activity) → NOT DisconnectedChat", () => {
-  assert.strictEqual(
-    shouldShowDisconnected({ profile: null, activity: null }, true),
-    false,
-    "instructor must not show DisconnectedChat when config is present"
-  );
-});
-
-t("student (no profile, no activity, instructor:false) → DisconnectedChat", () => {
-  assert.strictEqual(
-    shouldShowDisconnected({ profile: null, activity: null }, false),
-    true,
-    "student without profile must show DisconnectedChat"
-  );
-});
-
-t("student config with activity → NOT DisconnectedChat", () => {
-  assert.strictEqual(
-    shouldShowDisconnected({ profile: null, activity: { kind: "classroom", name: "test" } }, false),
-    false,
-    "activity presence must suppress DisconnectedChat"
-  );
 });
 
 // --- handleAutoReadResult — startPage skip / delete-and-show logic ---

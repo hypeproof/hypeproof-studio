@@ -49,6 +49,8 @@ transportAndFiles().catch(e=>{console.error(e);process.exitCode=1;});
 
 import {classifyProfileFailure} from '../src/proxyClientHelpers';
 for (const [type,cause] of [['cohort_paused','paused'],['session_window','ended'],['session_inactive','not_started']] as const) assert.equal(activityFailure(classifyProfileFailure(403,JSON.stringify({error:{type}})),'classroom')?.cause,cause);
+// REQ-B6: a class with a lesson sends `session_window` before it begins too; only the code tells "not yet" from "over".
+for (const [code,cause] of [['opening_not_started','not_started'],['opening_expired','ended']] as const) assert.equal(activityFailure(classifyProfileFailure(403,JSON.stringify({error:{type:'session_window',code}})),'classroom')?.cause,cause);
 
 assert.doesNotMatch(renderToStaticMarkup(<ActivityStatus status={{cause:'exhausted',audience:'classroom'}} onOpen={()=>{}} onExport={()=>{}} onRecover={()=>{}} onSupport={()=>{}}><button>결제</button></ActivityStatus>),/결제/);
 

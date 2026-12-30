@@ -1192,6 +1192,8 @@ private struct SharedCacheFile: Codable {
         account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil; resetQuestions()
     }
     func refresh() { Task { await synchronize() } }
+    /// The person pressed a button that reads the conversation again.
+    func checkAgain() { contextFeedback.checkedByHand(); refresh() }
     private func synchronize(automatic: Bool = false) async {
         guard signedIn, cacheReadable, visible, !busy, !syncing, !stoppingReflection else { return }
         guard !automatic || !isReflection || !personalHistoryNeedsRetry else { return }
@@ -1325,9 +1327,9 @@ private struct SharedCacheFile: Codable {
         opening = value.opening; openingHint = value.hint; hasEarlierReflection = value.state.has_earlier
     }
     private func failure(_ error: Error) {
-        self.error = (error as? URLError)?.code == .timedOut
+        self.error = contextFeedback.afterFailedSynchronization((error as? URLError)?.code == .timedOut
             ? "대화를 확인하는 데 시간이 오래 걸려요. 작성한 글은 남아 있어요. 다시 확인해 주세요."
-            : error.localizedDescription
+            : error.localizedDescription)
         if case SyncFailure.http(let status, let code) = error, status == 401 || ["session_revoked", "account_inactive", "refresh_reuse"].contains(code) {
             clearAccount()
         }
@@ -1440,6 +1442,11 @@ private struct SharedCacheFile: Codable {
         }
     }
     func stopReflection() {
+        // A request the server never accepted (refused or failed before Q1) has nothing to cancel there:
+        // its words return to the draft, so stopping leaves no local request to block retry or a new send.
+        if canStopReflection, !busy, cache.request?.status == "local", let id = selected {
+            conversationModel(id).releaseLocalRequest(); return
+        }
         guard canStopReflection, let request = cache.request, let accountID = account?.accountID, let sessionID = account?.tokens.session_id else { return }
         let attempt = epoch, credentialTask = reflectionCredential
         let originalOperation = operation
@@ -1581,6 +1588,8 @@ private struct SharedCacheFile: Codable {
             }
         }
     }
+    /// The deletion also removes this device's file of the conversations, which the app otherwise keeps when it cannot read it.
+    var unreadOriginalWouldBeDeleted: Bool { signedIn && !cacheReadable }
     /// Permanently deletes the signed-in account on the Service, then removes its credentials and copies from this device.
     func deleteAccount() {
         guard canLogout, !syncing, let current = account else {
@@ -1589,10 +1598,11 @@ private struct SharedCacheFile: Codable {
         guard (editing[current.accountID] ?? [:]).isEmpty else {
             error = "저장하지 못한 수정이 있어요. 기록을 내보내고 저장 오류를 확인해 주세요."; return
         }
-        queuedSend = nil; busy = true; loggingOut = true; error = nil
+        queuedSend = nil; busy = true; loggingOut = true; contextFeedback.clear(); error = nil
         notice = "계정을 삭제하고 있어요."
         let intent = LogoutIntent(epoch: epoch, accountID: current.accountID, sessionID: current.tokens.session_id)
         operation = Task {
+            var requestSent = false
             do {
                 let access = try await token()
                 guard matches(intent) else { return }
@@ -1601,9 +1611,10 @@ private struct SharedCacheFile: Codable {
                     try? await service.accountPush(pref.installation, method: "DELETE", body: nil, token: access)
                 }
                 try questionErasure.prepare() // Write the intent before the irreversible step.
+                requestSent = true
                 try await service.deleteAccount(access)
             } catch {
-                if matches(intent) { try? FileManager.default.removeItem(at: questionDeletionMarker); busy = false; loggingOut = false; notice = ""; self.error = "계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요." }
+                if matches(intent) { try? FileManager.default.removeItem(at: questionDeletionMarker); busy = false; loggingOut = false; notice = ""; contextFeedback.deletionFailed(AccountDeletionFailure.message(requestSent: requestSent, error: error)); self.error = contextFeedback.error }
                 return
             }
             // The Service has erased the account; local cleanup must not undo that, so it ignores local failures.

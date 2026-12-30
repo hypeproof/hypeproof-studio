@@ -1494,6 +1494,21 @@ collection contract.
 
 <a id="adm-05-help-notice-run"></a>
 
+## 웹 공유 화면에서 옮긴 것 · 2026-12-27 (ADM-05/07 · #5294)
+
+요구: [웹 공유 화면에서 옮긴 것](../requirements/classroom-admin.md#native-help-web-parity-20261227). Service·Chalk 변경 없음. 아래 새 검사는 main(`58d5a2da`) 소스로 돌리면 전부 실패하고 이 변경으로 통과한다.
+
+| 시험 | 무엇을 | 대조군 |
+|---|---|---|
+| `extensions/hypeproof-chat/test/classroom-help.smoke.mjs` | 결정 제공 판정(`response` 키·답변/해결·피드백 글·같은 글 한 번), 보낼 본문(고른 결정·쓴 이유 그대로, 상속 키 거절, 2,000자), 거절 문구, 열람 기록 읽기(200만, 실패 ≠ 기록 없음) | 양성: 답변+피드백+제공 → 결정 가능, 빈 기록 → 빈 목록. 음성: 키 없음·검토 중·빈 피드백 → 불가 |
+| `extensions/hypeproof-chat/test/classroom-help-host.smoke.mjs` D1~D3 · A1~A2 | 실제 host로: 루프가 꺼진 서버에서 제공 안 함, POST 한 번과 정확한 본문, 거절 문구, 불완전한 입력은 보내지 않음, 학습자가 바뀐 뒤 돌아온 결정·열람 응답은 다음 학습자에게 안 보임, 열람 기록은 학습자 교체 때 지워짐 | 음성: 루프 꺼짐 → 제공 안 함. 양성: 빈 기록이 빈 것으로 그려짐 |
+| `extensions/hypeproof-chat/test/help-request-decision.test.tsx` W1·D1·D2·A1 | 실제 `HelpRequest`를 mini-dom에 올려: 철회는 카드 안 확인 뒤 한 번만, 결정 양식은 제공·답변 가능할 때만, 보내기 전 확인(받는 강사·바이트·제외 문구) 전에는 아무것도 안 보냄, 열람 기록은 그 카드에만 | 심은 결함 4개(첫 누름에 철회, 키 없이 결정 제공, 다른 학습자에게 열람 기록, 확인 없이 결정 전송)가 각각 W1·D1·A2·D2에서 실패 |
+| `extensions/hypeproof-chat/test/help-request-decision.test.tsx` C1 (2026-12-29) | 아동 수업 자리: 연결 안 됨·거절·확인 불가·연결됨 네 경우 모두 제목과 손을 들라는 두 문장뿐이고 코드·동의·입력칸·버튼이 없으며 열어도 요청 0건. 같은 상태의 성인 자리는 바뀌지 않음(대조: 연결 코드 안내 유지) |
+| `extensions/hypeproof-chat/test/help-child-seat.test.tsx` (2026-12-29) | 실제 `ChatPanel` 전체에 내려온 프로필과 ‘연결 안 됨’ 상태를 넣음: 14세 미만·13~15세(둘 다 `minor_cohort: true`) → 손을 들라는 문장만, 성인·값 없음 → 이전 카드 그대로. ‘공유가 허용된 미성년’ 자리는 Service에 없다 |
+| `extensions/hypeproof-chat/test/help-light.smoke.mjs` · `help-light-draw.test.tsx` · `help-light-layout.smoke.mjs` (2026-12-29) | 아동 수업 자리의 ‘선생님 조용히 부르기’ 단추(REQ-STUDIO-HELP-LIGHT): 저장된 뒤에만 ‘알렸어요’, 오프라인·거절은 ‘보내지 못했어요’와 노란 카드, 늦게 온 옛 상태가 불을 끄거나 켜지 않음, 다른 아이가 앉으면 꺼진 상태로 시작. 크기 네 가지·밝은/어두운 화면에서 단추가 온전하고, 접힌 줄에서는 대화 높이를 빼앗지 않음 | 음성: 404·403·성인 → 단추 없음 |
+
+**NOT RUN**(이 기록 시점): Dev 앱 실물 확인. 로컬 Service testkit에는 `shares/:id/response`·`shares/:id/audit` 경로가 있다.
+
 ## 새 도움 요청 알림과 주의 목록 행 · 2026-11-11 (ADM-05 · CGP-AGENT-R-024 · CGP-AGENT-D-011)
 
 요구: [새 도움 요청 알림과 주의 목록 행](../requirements/classroom-admin.md#adm-05-help-notice). Service 변경 없음.

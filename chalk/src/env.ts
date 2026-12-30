@@ -6,9 +6,6 @@ export interface ChalkEnv {
   HPS_SERVICE_ORIGIN?: string;
   /** Local integration tests only; production token reads and distribution use the fixed Lab origin. */
   HPS_LAB_ORIGIN?: string;
-  // Server-to-server credential for attesting an Access operator to Service.
-  // Never included in App/browser requests or instructor write forwarding.
-  HPS_CHALK_SERVICE_SECRET?: string;
   // Shared with the Lab (same value on both servers, at least 32 characters). It
   // authenticates the connect-code exchange and Chalk's two Lab workshop calls,
   // and keys the sealed session cookie. Never sent to a browser. Unset = the Lab

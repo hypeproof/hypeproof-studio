@@ -48,6 +48,18 @@ export const IMAGE_TOO_LARGE_FRIENDLY =
 export const TEXT_TOO_LONG_FRIENDLY =
   "한 번에 보낸 내용이 너무 길어요. 나눠서 보내거나 짧게 줄여서 다시 보내 주세요.";
 
+/** The seconds a Retry-After header names (a count or an HTTP date), or undefined when it names none. */
+export function namedRetrySeconds(retryAfter: string | null | undefined, now: number): number | undefined {
+  const value = retryAfter?.trim() ?? "";
+  let seconds = NaN;
+  if (/^\d+$/.test(value)) seconds = Number(value);
+  else if (/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)) {
+    const date = Date.parse(value);
+    if (Number.isFinite(date) && new Date(date).toUTCString() === value) seconds = Math.ceil((date - now) / 1000);
+  }
+  return Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 7 * 24 * 60 * 60 ? seconds : undefined;
+}
+
 /**
  * Map a non-auth upstream status to a specific, kid-friendly message, or null
  * when there's nothing better than the generic card. Kept pure for unit tests;
@@ -56,17 +68,9 @@ export const TEXT_TOO_LONG_FRIENDLY =
 export function friendlyTransportMessage(status: number, retryAfter?: string | null, now = Date.now(), withImage = true): string | null {
   if (status === 413) return withImage ? IMAGE_TOO_LARGE_FRIENDLY : TEXT_TOO_LONG_FRIENDLY;
   if (status === 429) {
-    const value = retryAfter?.trim() ?? "";
-    let seconds = NaN;
-    if (/^\d+$/.test(value)) seconds = Number(value);
-    else if (/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)) {
-      const date = Date.parse(value);
-      if (Number.isFinite(date) && new Date(date).toUTCString() === value) {
-        seconds = Math.ceil((date - now) / 1000);
-      }
-    }
     // Never echo upstream text or invent a delay for malformed/expired headers.
-    const wait = Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 7 * 24 * 60 * 60
+    const seconds = namedRetrySeconds(retryAfter, now);
+    const wait = seconds !== undefined
       ? `약 ${seconds < 60 ? `${seconds}초` : `${Math.ceil(seconds / 60)}분`} 후`
       : "잠시 후";
     return `요청이 잠시 제한되었습니다. ${wait} 다시 시도해 주세요.`;
@@ -101,6 +105,8 @@ export interface ProfileFailure {
   reason: ProfileFailureReason;
   /** Participant-facing sentence. Names the cause AND the next action. */
   friendly: string;
+  /** The sentence for the code field when it differs: a submitted code is emptied there, so "press again" is not enough. */
+  atCode?: string;
   /** HTTP status when there was a response at all. */
   status?: number;
   /** #49 — server request_id, when the response carried one. */
@@ -132,10 +138,47 @@ export const PAID_PASS_EXPIRED_FRIENDLY =
   "이용권 기간이 끝났어요. 만든 파일과 대화는 그대로 있어요.";
 export const PROFILE_UNKNOWN_COHORT_FRIENDLY =
   "참여 코드에 연결된 수업을 찾을 수 없습니다. 코드 발급 담당자에게 수업 정보를 확인해 주세요.";
+/** #5295 — GET /v1/profile 409 `lesson_unavailable`, in the web learner page's words (chalk/src/ui/learn.html). */
+export const PROFILE_LESSON_UNAVAILABLE_FRIENDLY = "지정한 강의 버전을 열 수 없습니다. 강사에게 확인하세요.";
 export const PROFILE_SERVER_FRIENDLY =
   "서버가 응답하지 않습니다. 잠시 후 다시 시도하고, 문제가 계속되면 운영 담당자에게 문의해 주세요.";
 export const PROFILE_NETWORK_FRIENDLY =
   "서버에 연결하지 못했어요. 인터넷 연결을 확인해주세요. 🌐";
+
+/**
+ * Why the Service turns a valid class code away right now, one plain sentence each: who enters early is not without rights.
+ * Keyed by the Service's `code`, then its `type`. A class with a lesson sends one type, `session_window`, for "not yet" and
+ * "over" (worker cohortRejectionError); only the code tells them apart, so the code is read first.
+ */
+const PROFILE_FORBIDDEN_FRIENDLY: Record<string, string | undefined> = {
+  session_inactive: "지금은 수업이 열려 있지 않아요. 강사가 수업을 열면 다시 눌러 주세요.",
+  session_window: "수업 시간이 끝났어요. 다음 시간에 다시 만나요.",
+  not_in_roster: "참가자 명단에 아직 없어요. 강사에게 알려 주세요.",
+};
+
+/** The same cause under the code field, which is empty again after every try. */
+const SESSION_INACTIVE_AT_CODE = "지금은 수업이 열려 있지 않아요. 강사가 수업을 열면 코드를 다시 넣어 주세요.";
+
+/** "오전 10시" on the day itself, "1월 24일 오전 10시" before it; Korean time, and it says so on a computer set to another zone. */
+export function classStartWords(startsAt: unknown, now = Date.now(), zone = Intl.DateTimeFormat().resolvedOptions().timeZone): string | null {
+  const at = typeof startsAt === "string" ? Date.parse(startsAt) : NaN;
+  if (!Number.isFinite(at)) return null;
+  const parts = (time: number, timeZone: string) => {
+    const p = new Intl.DateTimeFormat("ko-KR", { timeZone, month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hour12: true }).formatToParts(time);
+    const of = (type: string) => p.find((part) => part.type === type)?.value ?? "";
+    return { day: `${of("month")}월 ${of("day")}일`, hour: `${of("dayPeriod")} ${of("hour")}시${Number(of("minute")) ? ` ${Number(of("minute"))}분` : ""}` };
+  };
+  const korea = parts(at, "Asia/Seoul"), here = parts(at, zone);
+  const abroad = korea.day !== here.day || korea.hour !== here.hour;
+  return `${korea.day === parts(now, "Asia/Seoul").day ? "" : `${korea.day} `}${korea.hour}${abroad ? "(한국 시간)" : ""}`;
+}
+
+/** Too early for a class whose start the Service knows. The code field is emptied after every try, so it asks for the code. */
+function classNotStarted(startsAt: unknown, now?: number): Pick<ProfileFailure, "friendly" | "atCode"> {
+  const when = classStartWords(startsAt, now);
+  const lead = `아직 수업 시작 전이에요. ${when ? `${when}에 시작해요. 그때` : "수업이 시작되면"}`;
+  return { friendly: `${lead} 다시 눌러 주세요.`, atCode: `${lead} 코드를 다시 넣어 주세요.` };
+}
 
 /** fetch() threw — we never reached the server, so the token is not the suspect. */
 export function profileNetworkFailure(): ProfileFailure {
@@ -147,8 +190,8 @@ export function profileNetworkFailure(): ProfileFailure {
  * `bodyText` is the raw body; a non-JSON body is fine (older worker, HTML error
  * page from a proxy) and simply degrades to status-based classification.
  */
-export function classifyProfileFailure(status: number, bodyText: string): ProfileFailure {
-  type ErrorBody = { error?: { code?: string; type?: string; request_id?: string; message?: string; refills_at?: unknown } };
+export function classifyProfileFailure(status: number, bodyText: string, now?: number): ProfileFailure {
+  type ErrorBody = { error?: { code?: string; type?: string; request_id?: string; message?: string; refills_at?: unknown; starts_at?: unknown } };
   let parsed: ErrorBody | null = null;
   try {
     parsed = JSON.parse(bodyText) as ErrorBody;
@@ -184,11 +227,17 @@ export function classifyProfileFailure(status: number, bodyText: string): Profil
     // (no pass is sold and the app has no purchase view, 2026-11-13).
     // Free start (SPEC iteration 4 §1.3): a free grant's sentence gets the free copy, never 체험.
     if (code === "trial_expired") return { ...base, reason: "expired", friendly: serviceLine && /이용권/.test(serviceLine) ? serviceLine : serviceLine && FREE_EXPIRED_SERVICE.test(serviceLine) ? FREE_EXPIRED_FRIENDLY : TRIAL_EXPIRED_FRIENDLY };
+    if (code === "opening_not_started") return { ...base, reason: "forbidden", ...classNotStarted(parsed?.error?.starts_at, now) };
+    const known = [code, type].find((key) => key !== undefined && Object.hasOwn(PROFILE_FORBIDDEN_FRIENDLY, key));
+    if (known) return { ...base, reason: "forbidden", friendly: PROFILE_FORBIDDEN_FRIENDLY[known]!, ...(known === "session_inactive" ? { atCode: SESSION_INACTIVE_AT_CODE } : {}) };
     return { ...base, reason: "forbidden", friendly: "이 수업에 참여할 권한이나 진행 중인 세션이 없습니다. 강사에게 참여 등록과 수업 상태를 확인해주세요." };
   }
   if (status === 400) {
     return { ...base, reason: "unknown_cohort", friendly: PROFILE_UNKNOWN_COHORT_FRIENDLY };
   }
+  // #5295 — the code names a lesson version the Service cannot open. Retrying does not help and the server is up, so it
+  // says what the web learner page said. The reason stays `server`: the code is kept and the next read asks again.
+  if (status === 409 && code === "lesson_unavailable") return { ...base, reason: "server", friendly: PROFILE_LESSON_UNAVAILABLE_FRIENDLY };
   return { ...base, reason: "server", friendly: PROFILE_SERVER_FRIENDLY };
 }
 

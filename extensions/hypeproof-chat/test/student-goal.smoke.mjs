@@ -808,10 +808,4 @@ await test("screen: this view's answer — a refusal as an alert, '저장했어�
   assert.equal(savedLine(saved.replace("저장했어요.", "")), false);
 });
 
-await test("screen: an instructor's chat has no student goal block", async () => {
-  const html = await renderComponent("ChatPanel", withGoal(storedView, { instructor: true }));
-  assert.ok(!html.includes("hp-goal") && !html.includes("hp-mission-goal") && !html.includes(GOAL));
-  assert.ok(html.includes("hps-messages"), "the instructor render is not empty");
-});
-
 console.log(`PASS student-goal: ${passed} checks — rules, host save and config, rendered chat screen`);

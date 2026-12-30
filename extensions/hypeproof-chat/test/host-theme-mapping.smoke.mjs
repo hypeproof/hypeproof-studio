@@ -193,7 +193,7 @@ function pairs(files) {
   return list;
 }
 // Text whose surface is painted by an ancestor rule, not by its own rule: [text rule, file, ancestor rule].
-const ANCESTOR_SURFACES = [[".hps-instructor-connection", "styles.css", ".hps-instructor-band"], [".hps-instructor-model-label", "styles.css", ".hps-instructor-band"]];
+const ANCESTOR_SURFACES = [[".hps-instructor-seat", "styles.css", ".hps-instructor-band"]];
 function ancestorPairs(files) {
   const rule = (f, sel) => { let found = null; postcss.parse(files[f]).walkRules((r) => { if (r.selectors.map((x) => x.trim()).includes(sel)) found = r; }); return found; };
   const decl = (r, re) => r?.nodes.find((d) => d.type === "decl" && re.test(d.prop))?.value;
@@ -336,7 +336,7 @@ const NEGATIVE = [
   // CGP-CHAT-D-009: the classroom read-aloud control pressed is primary ink on the pressed state layer; a layer
   // at full strength is the ink on itself (1:1), so the pair must be measured, not skipped.
   ["3", "the pressed state layer at full strength (ink on itself)", mutate("tokens.css", "--hp-bg-control-pressed: color-mix(in srgb, var(--hp-text-primary-default) 12%, transparent); /* CGP-DS-D-003: light surface */", "--hp-bg-control-pressed: color-mix(in srgb, var(--hp-text-primary-default) 100%, transparent); /* CGP-DS-D-003: light surface */")],
-  ["3", "instructor band labels back on the muted role (4.0:1 on the Light+ band)", mutate("styles.css", ".hps-instructor-connection { color: var(--hp-text-primary-default); }", ".hps-instructor-connection { color: var(--hp-text-muted-default); }")],
+  ["3", "instructor band label back on the muted role (4.0:1 on the Light+ band)", mutate("styles.css", ".hps-instructor-seat { color: var(--hp-text-primary-default); }", ".hps-instructor-seat { color: var(--hp-text-muted-default); }")],
   ["4", "the ring from the panel border", mutate("tokens.css", "--hp-ring-focus-default: var(--vscode-focusBorder, #D5F279);", "--hp-ring-focus-default: var(--vscode-panel-border, #D5F279);")],
   ["5", "a start-screen colour read from the host", mutate("start.css", /(\.studio-account-pass > span \{[^}]*?color: )var\(--hp-text-muted-default\)/, "$1var(--vscode-descriptionForeground, #aaa)")],
   ["1", "the branded screens follow the host", mutate("tokens.css", /\.studio-start, \.studio-disconnected \{[^}]*\}/, "")],

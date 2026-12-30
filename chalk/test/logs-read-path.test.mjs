@@ -11,9 +11,10 @@
 //      uploadObjectKey, and the readable-filename list must equal the write
 //      path's upload allowlist. Both live in worker/src/routes/logs.ts.
 //   2. Controls (pure, no R2, milliseconds — .claude/rules/verification.md §2):
-//      POSITIVE — the real 2026-08-22 listing must name exactly
+//      POSITIVE — the 2026-08-22 listing must name exactly
 //      -01/-11/-12/-13/-14 as missing. That is labelled ground truth from
-//      docs/plan/vessel-and-modules.md §3, not a guess.
+//      docs/plan/vessel-and-modules.md §3, not a guess. Only the seat numbers
+//      are from there: every class code in this file is invented (DEMO…).
 //      NEGATIVE — a cohort with no uploads returns an empty list, not an error.
 //   3. Access control — an instructor issuer token lists but can NEVER
 //      retrieve; retrieval fails closed when no operator credential is
@@ -58,7 +59,7 @@ const SP = serviceProfiles(listProfiles);
 
 {
   const cohort = SP.kidsCohort;
-  const seat = "KW34-CM6YPX-07";
+  const seat = "KW34-DEMO01-07";
   const day = "2026-08-22";
   const sessionId = "0f9d1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
   for (const filename of ALLOWED_UPLOAD_FILENAMES) {
@@ -97,9 +98,11 @@ console.log("✓ logs-read-path: malformed keys are rejected, never folded into 
 // 2. Controls — pure over rows, no R2, no app
 // ---------------------------------------------------------------------------
 
-const COHORT = SP.kidsCohort;
+// The practice cohort of the test profiles: its flag allows uploads, and it is no real class. A class's own flag goes
+// off when the class is over (hypeproof-service#801), so no class can stand for "a cohort that opted in".
+const COHORT = "canary-internal";
 const DAY = "2026-08-22";
-const BATCH = "KW34-CM6YPX-";
+const BATCH = "KW34-DEMO01-";
 
 // Ground truth as docs/plan/vessel-and-modules.md §3 states it: -02 .. -10
 // uploaded, -01/-11/-12/-13/-14 did not.
@@ -177,7 +180,7 @@ function fixtureObjects(seats, { day = DAY, complete = true } = {}) {
   // A seat whose upload died before manifest.json must NOT read as complete —
   // otherwise partial arrival looks identical to full arrival, which is the
   // failure mode that hid the 2026-08-22 gap for twelve days.
-  const partial = summarizeArrival(fixtureObjects(["KW34-CM6YPX-05"], { complete: false }), ROSTER_0822);
+  const partial = summarizeArrival(fixtureObjects(["KW34-DEMO01-05"], { complete: false }), ROSTER_0822);
   assert.equal(partial.seats[0].sessions, 1);
   assert.equal(partial.seats[0].complete_sessions, 0, "no manifest => session is not complete");
   console.log("✓ logs-read-path: a manifest-less session reports as incomplete, not as absent");
@@ -202,7 +205,7 @@ function fixtureObjects(seats, { day = DAY, complete = true } = {}) {
   assert.equal(noRoster.roster_size, 0);
   assert.equal(noRoster.uploaded_seats, 9);
 
-  const sessions = summarizeSeatSessions(fixtureObjects(["KW34-CM6YPX-02"]));
+  const sessions = summarizeSeatSessions(fixtureObjects(["KW34-DEMO01-02"]));
   assert.deepEqual(Object.keys(sessions[0]).sort(), [
     "bytes", "complete", "day", "files", "first_upload", "last_upload", "session_id",
   ]);
@@ -218,9 +221,11 @@ function fixtureObjects(seats, { day = DAY, complete = true } = {}) {
   assert.equal(operatorVerdict({}, "short").status, 503, "a weak operator secret is treated as unconfigured");
   assert.equal(operatorVerdict({ secret: OPERATOR_SECRET }, OPERATOR_SECRET).ok, true);
   assert.equal(operatorVerdict({ secret: "wrong-" + "z".repeat(25) }, OPERATOR_SECRET).status, 401);
-  assert.equal(operatorVerdict({ access: "ops@hypeproof.ai" }, undefined).ok, true, "Cloudflare Access is the production path and needs no secret");
-  assert.equal(operatorVerdict({ access: "ops@hypeproof.ai" }, undefined).who, "ops@hypeproof.ai");
-  console.log("✓ logs-read-path: operator gate — Access, then dedicated secret, else 503");
+  // Service testkit 0.1.17 (dist/worker/src/routes/chalk-logs.ts `operatorVerdict`): the dedicated secret is the only
+  // operator credential; an Access identity no longer passes, matching the HTTP check below ("no longer enough").
+  assert.equal(operatorVerdict({ access: "ops@hypeproof.ai" }, undefined).status, 503, "an Access identity without a configured secret fails closed");
+  assert.equal(operatorVerdict({ access: "ops@hypeproof.ai" }, OPERATOR_SECRET).status, 401, "an Access identity alone is not an operator");
+  console.log("✓ logs-read-path: operator gate — dedicated secret only, else 401/503");
 }
 
 // ---------------------------------------------------------------------------
@@ -259,7 +264,6 @@ const bucket = {
 };
 
 const env = {
-  HPS_CHALK_SERVICE_SECRET: "chalk-transport-" + "z".repeat(32),
   HPS_SIGNING_SECRET: SECRET,
   ENVIRONMENT: "production",
   HPS_KV: kv,
@@ -293,7 +297,7 @@ const asOperator = { "x-hps-operator-secret": OPERATOR_SECRET };
   );
   assert.deepEqual(body.missing_seats, EXPECTED_MISSING, "HTTP path reproduces the 2026-08-22 answer");
   assert.deepEqual(body.roster_scope, { seat_prefix: null, cohort_roster_size: ROSTER_0822.length, scoped_roster_size: ROSTER_0822.length });
-  assert.equal(body.upload_opt_in, true, "the kids cohort carries analytics.upload_session_logs");
+  assert.equal(body.upload_opt_in, true, "the practice cohort carries analytics.upload_session_logs");
   for (const s of body.seats) {
     assert.deepEqual(
       Object.keys(s).sort(),
@@ -309,7 +313,7 @@ const asOperator = { "x-hps-operator-secret": OPERATOR_SECRET };
 }
 
 {
-  const res = await call(`/admin/cohorts/${COHORT}/logs/KW34-CM6YPX-02`, asInstructor);
+  const res = await call(`/admin/cohorts/${COHORT}/logs/KW34-DEMO01-02`, asInstructor);
   assert.equal(res.status, 200);
   const text = await res.text();
   const body = JSON.parse(text);
@@ -325,8 +329,8 @@ const asOperator = { "x-hps-operator-secret": OPERATOR_SECRET };
   // ever minted, plus probes. Unscoped, the diff drowns; `?seat_prefix=`
   // recovers the class, and `roster_scope` reports which was used.
   const OTHER_BATCHES = [
-    ...Array.from({ length: 20 }, (_, i) => `KW56-3SDBN4-${String(i + 1).padStart(2, "0")}`),
-    ...Array.from({ length: 10 }, (_, i) => `KW34-D8YAFE-${String(i + 1).padStart(2, "0")}`),
+    ...Array.from({ length: 20 }, (_, i) => `KW56-DEMO02-${String(i + 1).padStart(2, "0")}`),
+    ...Array.from({ length: 10 }, (_, i) => `KW34-DEMO03-${String(i + 1).padStart(2, "0")}`),
     "deploy-verify", "kids-sdk-verify", "pilot-01",
   ];
   await setRoster(kv, COHORT, [...OTHER_BATCHES, ...ROSTER_0822]);
@@ -380,17 +384,19 @@ const asOperator = { "x-hps-operator-secret": OPERATOR_SECRET };
 }
 
 // --- retrieval: the whole point of the access-control decision -------------
-const RETRIEVE = `/admin/cohorts/${COHORT}/logs/KW34-CM6YPX-02/${DAY}/sess-kw34-cm6ypx-02/events.jsonl`;
+const RETRIEVE = `/admin/cohorts/${COHORT}/logs/KW34-DEMO01-02/${DAY}/sess-kw34-demo01-02/events.jsonl`;
 
 {
   // Unconfigured deployment (no Cloudflare Access, no operator secret): fail
   // CLOSED for everyone, and say so distinctly from "denied". The gate runs
   // before any path or R2 work, so an instructor token gets the same 503.
-  for (const headers of [asOperator, asInstructor, {}]) {
+  for (const headers of [asOperator, asInstructor]) {
     const res = await call(RETRIEVE, headers);
     assert.equal(res.status, 503, "no operator credential configured => 503, fail closed");
     assert.equal((await res.json()).error.code, "retrieval_not_configured");
   }
+  // A bare request is refused by Chalk itself, before the Service.
+  assert.equal((await call(RETRIEVE, {})).status, 401);
   console.log("✓ logs-read-path: retrieval fails closed on an unconfigured deployment");
 }
 
@@ -419,9 +425,9 @@ const callOp = (path, headers = {}) =>
   assert.equal((await callOp(RETRIEVE)).status, 401);
   assert.equal((await callOp(RETRIEVE, { "x-hps-operator-secret": "nope-" + "q".repeat(30) })).status, 401);
   console.log("✓ logs-read-path: instructor token lists but CANNOT retrieve");
-  // And a Cloudflare Access identity works with no secret presented.
+  // A Cloudflare Access identity alone is no longer enough.
   const viaAccess = await callOp(RETRIEVE, { "cf-access-authenticated-user-email": "ops@hypeproof.ai" });
-  assert.equal(viaAccess.status, 200);
+  assert.equal(viaAccess.status, 401);
 }
 
 {
@@ -439,9 +445,9 @@ const callOp = (path, headers = {}) =>
 {
   // Path shape is validated before R2 is touched.
   for (const [path, status] of [
-    [`/admin/cohorts/${COHORT}/logs/KW34-CM6YPX-02/${DAY}/sess/secrets.txt`, 400],
-    [`/admin/cohorts/${COHORT}/logs/KW34-CM6YPX-02/2026-13-99/sess/events.jsonl`, 400],
-    [`/admin/cohorts/${COHORT}/logs/KW34-CM6YPX-99/${DAY}/nope/events.jsonl`, 404],
+    [`/admin/cohorts/${COHORT}/logs/KW34-DEMO01-02/${DAY}/sess/secrets.txt`, 400],
+    [`/admin/cohorts/${COHORT}/logs/KW34-DEMO01-02/2026-13-99/sess/events.jsonl`, 400],
+    [`/admin/cohorts/${COHORT}/logs/KW34-DEMO01-99/${DAY}/nope/events.jsonl`, 404],
   ]) {
     const res = await callOp(path, asOperator);
     assert.equal(res.status, status, `${path} => ${status}`);

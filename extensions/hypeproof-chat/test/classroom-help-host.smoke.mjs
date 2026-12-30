@@ -46,7 +46,7 @@ const STORE = "hypeproof.classroomHelp.v1";
 const tok = (u) => Buffer.from(JSON.stringify({ u, c: "cohort", p: "profile" })).toString("base64url") + ".sig";
 const learnerOf = (init) => JSON.parse(Buffer.from(init.headers.authorization.slice(7).split(".")[0], "base64url")).u;
 function service() {
-  const S = { shares: new Map(), posts: [], holds: [] };
+  const S = { shares: new Map(), posts: [], holds: [], loop: false, responses: new Map(), views: new Map(), decisions: [], audits: [] };
   S.hold = (pred) => { let release, entered; const e = new Promise((r) => (entered = r)); const gate = new Promise((r) => (release = r)); const h = { pred, entered: e, release: (v) => release(v), gate, hit: entered }; S.holds.push(h); return h; };
   const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   S.fetch = async (url, init = {}) => {
@@ -59,7 +59,21 @@ function service() {
       const id = u.searchParams.get("request_id"), d = Number(u.searchParams.get("duration_minutes"));
       return json(200, id ? { ...a, consent: { request_id: id, duration_minutes: d, expires_at: Math.floor(Date.now() / 1000) + d * 60, proof: "p".repeat(43) } } : a);
     }
-    if (rest.startsWith("shares") && method === "GET") return json(200, { shares: [...S.shares.values()].filter((s) => s.owner === who).map(({ owner, ...s }) => s) });
+    // #5294 — the feedback loop (#1013): the learner's decision and the view record. Off unless a check turns it on (S.loop),
+    // as on a Service without HPS_FEEDBACK_LOOP: then the list carries no `response` key and /response answers 404.
+    const sub = /^shares\/([^/]+)\/(response|audit)$/.exec(rest);
+    if (sub && sub[2] === "audit" && method === "GET") { const s = S.shares.get(sub[1]); S.audits.push({ who, id: sub[1] }); return s && s.owner === who ? json(200, { audit: S.views.get(sub[1]) ?? [] }) : json(404, { error: "share not found" }); }
+    if (sub && sub[2] === "response" && method === "POST") {
+      const b = JSON.parse(init.body); S.decisions.push({ who, id: sub[1], body: b });
+      if (!S.loop) return json(404, { error: "not found", reason: "feedback_loop_unavailable" });
+      const s = S.shares.get(sub[1]); if (!s || s.owner !== who) return json(404, { error: "share not found" });
+      if (!((s.status === "answered" || s.status === "resolved") && s.feedback.trim())) return json(409, { reason: "no_human_feedback" });
+      if (s.revision !== b.expected_revision) return json(409, { reason: "share_changed" });
+      if (S.responses.has(s.id)) return json(409, { reason: "already_answered", response: S.responses.get(s.id) });
+      const r = { decision: b.decision, reason: b.reason, created_at: 1, answers_current_feedback: true }; S.responses.set(s.id, r);
+      return json(201, { ...s, response: r });
+    }
+    if (rest.startsWith("shares") && method === "GET") return json(200, { shares: [...S.shares.values()].filter((s) => s.owner === who).map(({ owner, ...s }) => (S.loop ? { ...s, response: S.responses.get(s.id) ?? null } : s)) });
     if (rest === "shares" && method === "POST") {
       const b = JSON.parse(init.body); S.posts.push({ who, id: b.id });
       if (S.shares.has(b.id)) return json(200, S.shares.get(b.id));
@@ -384,6 +398,68 @@ await check("I1409-413", "oversize rejection explains size and preserves the lea
   assert.match(w.last().note, /너무 큽니다/);
   assert.equal((await shared.draft("a")).question, "KEEP-MY-DRAFT");
   assert.equal(await shared.envelope("a"), null);
+});
+
+// ── #5294: the web sharing page's decision, view record and withdrawal, in the Studio help panel ─────────────────────────
+const answered = (S, id, owner = "a", feedback = "PRIVATE-A-FEEDBACK") => S.shares.set(id, { id, owner, session_id: "run", status: "answered", revision: 3, recipient_id: "teacher-a", created_at: 1, expires_at: 4_000_000_000, content: { question: "PRIVATE-A-Q" }, feedback, next_action: "N" });
+
+await check("D1", "decision: offered only where the Service runs the feedback loop; one POST with exactly the picked decision, reason and revision; drawn on the card", async (S) => {
+  const shared = sharedStorage(), w = win(shared, S, "W1", () => "a"); answered(S, "s1");
+  await w.host.refresh(); const off = w.last().current[0];
+  assert.equal(off.decision_offered, false, "negative control: no feedback loop → no decision offered"); assert.equal(off.can_decide, false);
+  S.loop = true; await w.host.refresh(); const on = w.last().current[0];
+  assert.equal(on.decision_offered, true); assert.equal(on.can_decide, true, "answered with feedback → a decision may be written"); assert.equal(on.decision, null);
+  await w.host.decide(dk("a"), "s1", { revision: 3, decision: "revise", reason: "  버튼 색을 바꿀게요 " });
+  assert.equal(S.decisions.length, 1); assert.deepEqual(S.decisions[0].body, { expected_revision: 3, decision: "revise", reason: "  버튼 색을 바꿀게요 " }, "the body is what the learner wrote, nothing filled in");
+  assert.equal(w.last().note, "결정을 남겼습니다. 강사에게 보입니다.");
+  const after = w.last().current[0]; assert.equal(after.decision?.decision, "revise"); assert.equal(after.can_decide, false, "one answer per feedback text");
+});
+
+await check("D2", "decision: an incomplete form sends nothing; the Service's refusals use the web page's words and keep the input", async (S) => {
+  const shared = sharedStorage(), w = win(shared, S, "W1", () => "a"); S.loop = true; answered(S, "s1");
+  S.shares.set("s2", { ...S.shares.get("s1"), id: "s2", status: "reviewing", feedback: "" });
+  await w.host.refresh();
+  await w.host.decide(dk("a"), "s1", { revision: 3, decision: "", reason: "이유" }); await w.host.decide(dk("a"), "s1", { revision: 3, decision: "keep", reason: "   " });
+  await w.host.decide(dk("a"), "s1", { revision: 3, decision: "score", reason: "이유" });
+  assert.equal(S.decisions.length, 0, "no POST without a known decision and a reason"); assert.equal(w.last().note, "결정과 이유를 함께 적어 주세요.");
+  await w.host.decide(dk("a"), "s2", { revision: 3, decision: "keep", reason: "이유" });
+  assert.equal(w.last().note, "강사가 아직 답변을 마치지 않았습니다. 답변이 완료되면 결정을 남길 수 있습니다. 입력 내용은 유지됩니다.");
+  await w.host.decide(dk("a"), "s1", { revision: 2, decision: "keep", reason: "이유" });
+  assert.equal(w.last().note, "기록이 변경됐습니다. 새로고침 후 확인하세요. 입력 내용은 유지됩니다.", "a stale revision: " + w.last().note);
+  S.loop = false; await w.host.decide(dk("a"), "s1", { revision: 3, decision: "keep", reason: "이유" });
+  assert.equal(w.last().note, "이 서버에서는 아직 피드백에 대한 결정을 남길 수 없습니다. 입력 내용은 유지됩니다.");
+});
+
+await check("D3", "decision: an answer that returns after the learner changed is not noted to the next learner", async (S) => {
+  let who = "a"; const shared = sharedStorage(), w = win(shared, S, "W1", () => who); S.loop = true; answered(S, "s1");
+  await w.host.refresh();
+  const h = S.hold((rest, m) => rest === "shares/s1/response" && m === "POST"), d = w.host.decide(dk("a"), "s1", { revision: 3, decision: "hold", reason: "PRIVATE-A-REASON" }); await h.entered;
+  who = "b"; await w.host.refresh(); h.release({ status: 201, body: {} }); await d; await tick();
+  noLeakAfter(w, "b", ["PRIVATE-A", "결정을 남겼습니다", dk("a")]);
+});
+
+await check("A1", "view record: the Service's entries are drawn for that share; none is '열람 기록 없음', a failed read is a failure, never 'none'", async (S) => {
+  const shared = sharedStorage(), w = win(shared, S, "W1", () => "a"); answered(S, "s1"); answered(S, "s2");
+  S.views.set("s1", [{ actor_id: "teacher-a", action: "view", at: 1_900_000_000 }]);
+  await w.host.refresh(); assert.equal(w.last().audit, null, "nothing asked → nothing drawn");
+  await w.host.readAudit(dk("a"), "s1");
+  assert.deepEqual(w.last().audit, { id: "s1", entries: [{ actor_id: "teacher-a", action: "view", at: 1_900_000_000 }] });
+  await w.host.readAudit(dk("a"), "s2"); assert.deepEqual(w.last().audit, { id: "s2", entries: [] }, "positive control: an empty record is drawn as empty");
+  const h = S.hold((rest) => rest === "shares/s1/audit"), r = w.host.readAudit(dk("a"), "s1"); await h.entered; h.release({ status: 503 }); await r;
+  assert.equal(w.last().note, "요청에 실패했습니다. 잠시 후 다시 시도해 주세요."); assert.deepEqual(w.last().audit, { id: "s2", entries: [] }, "a failed read does not replace or clear the last record with 'none'");
+  await w.host.readAudit(dk("a"), "../x"); assert.ok(!S.audits.some((x) => x.id.includes("x")), "an id that is not a share id is not asked for");
+});
+
+await check("A2", "view record: an answer that returns after the swap is not drawn for B, and A's record is not carried to B", async (S) => {
+  let who = "a"; const shared = sharedStorage(), w = win(shared, S, "W1", () => who); answered(S, "s1");
+  S.views.set("s1", [{ actor_id: "PRIVATE-A-VIEWER", action: "view", at: 1 }]);
+  await w.host.refresh(); await w.host.readAudit(dk("a"), "s1"); assert.equal(w.last().audit?.id, "s1", "fixture: A sees the record");
+  who = "b"; await w.host.refresh(); assert.equal(w.last().audit, null, "A's record is not drawn for B");
+  who = "a"; await w.host.refresh(); assert.equal(w.last().audit, null, "a learner change drops the record; A asks again");
+  let who2 = "a"; const w2 = win(shared, S, "W2", () => who2); await w2.host.refresh();
+  const h = S.hold((rest) => rest === "shares/s1/audit"), r = w2.host.readAudit(dk("a"), "s1"); await h.entered;
+  who2 = "b"; await w2.host.refresh(); h.release(); await r; await tick();
+  noLeakAfter(w2, "b", ["PRIVATE-A", dk("a")]);
 });
 
 const failed = results.filter((r) => r.status === "FAIL");

@@ -2,15 +2,25 @@ import XCTest
 import Security
 @testable import StudioCore
 
+private final class IntakeProtocolStubLock:@unchecked Sendable {
+    private let l=NSLock()
+    func lock(){l.lock()}
+    func unlock(){l.unlock()}
+}
 private final class IntakeProtocol:URLProtocol,@unchecked Sendable {
-    static let lock=NSLock()
-    static var handler:((IntakeProtocol)->Void)?
-    static var started=0,stopped=0
+    /// IntakeProtocolStubLock guards handler, started and stopped; the URLSession thread writes them, the test thread reads them.
+    static let lock=IntakeProtocolStubLock()
+    private static var handler:((IntakeProtocol)->Void)?
+    private static var started=0,stopped=0
     override class func canInit(with request:URLRequest)->Bool{true}
     override class func canonicalRequest(for request:URLRequest)->URLRequest{request}
-    override func startLoading(){Self.lock.lock();Self.started+=1;let handler=Self.handler;Self.lock.unlock();handler?(self)}
-    override func stopLoading(){Self.lock.lock();Self.stopped+=1;Self.lock.unlock()}
-    static func setup(_ handler:@escaping (IntakeProtocol)->Void){lock.lock();self.handler=handler;started=0;stopped=0;lock.unlock()}
+    private static var startedList:[IntakeProtocol]=[],stoppedList:[IntakeProtocol]=[]
+    override func startLoading(){Self.lock.lock();Self.started+=1;Self.startedList.append(self);let handler=Self.handler;Self.lock.unlock();handler?(self)}
+    override func stopLoading(){Self.lock.lock();Self.stopped+=1;Self.stoppedList.append(self);Self.lock.unlock()}
+    static func setup(_ handler:@escaping (IntakeProtocol)->Void){lock.lock();self.handler=handler;started=0;stopped=0;startedList=[];lock.unlock()}
+    static func startedInstances()->[IntakeProtocol]{lock.lock();defer{lock.unlock()};return startedList}
+    static func stopCount(of p:IntakeProtocol?)->Int{lock.lock();defer{lock.unlock()};guard let p else{return 0};return stoppedList.filter{$0===p}.count}
+    static func counts()->(started:Int,stopped:Int){lock.lock();defer{lock.unlock()};return(started,stopped)}
     func response(_ status:Int=200,length:Int?=nil){var h=["Content-Type":"application/json"];if let length{h["Content-Length"]=String(length)};client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:status,httpVersion:"HTTP/1.1",headerFields:h)!,cacheStoragePolicy:.notAllowed)}
     func data(_ data:Data){client?.urlProtocol(self,didLoad:data)}
     func finish(){client?.urlProtocolDidFinishLoading(self)}
@@ -22,10 +32,14 @@ final class IntakeAdapterTests:XCTestCase {
         IntakeProtocol.setup{p in XCTAssertEqual(p.request.httpMethod,"POST");XCTAssertEqual(p.request.value(forHTTPHeaderField:"Authorization"),headers["Authorization"]);p.response();p.data(Data("{}".utf8));p.finish()}
         let good=try await t.send(url,headers:headers,body:Data("{}".utf8));XCTAssertEqual(good.body,Data("{}".utf8))
         for bad in ["https://attacker.example/mcp",origin+"/mcp?redirect=yes",origin+"/mcp-auth/device/approve"] {do{_ = try await t.send(URL(string:bad)!,headers:headers,body:Data());XCTFail()}catch{XCTAssertEqual(error as? IntakeFailure,.invalidInput)}}
-        XCTAssertEqual(IntakeProtocol.started,1)
+        XCTAssertEqual(IntakeProtocol.counts().started,1)
         IntakeProtocol.setup{p in p.response();p.data(Data(repeating:65,count:131072));p.data(Data(repeating:66,count:131073));p.finish()}
         do{_ = try await t.send(url,headers:headers,body:Data());XCTFail("Streaming overflow must reject") }catch{XCTAssertEqual(error as? IntakeFailure,.invalidResponse)}
     }
+    // TC-0967
+    // TC-0968
+    // TC-0988
+    // TC-0989
     @MainActor func testRedirectRefusalAndCallerCancellation()async throws {
         let t=try IntakeURLSessionTransport(origin:origin,protocolClasses:[IntakeProtocol.self]);let url=URL(string:origin+"/mcp")!,headers=["Content-Type":"application/json"]
         IntakeProtocol.setup{p in
@@ -33,11 +47,20 @@ final class IntakeAdapterTests:XCTestCase {
             p.client?.urlProtocol(p,wasRedirectedTo:URLRequest(url:URL(string:"https://attacker.example/mcp")!),redirectResponse:response)
         }
         do{_ = try await t.send(url,headers:headers,body:Data());XCTFail()}catch{XCTAssertEqual(error as? IntakeFailure,.invalidResponse)}
-        XCTAssertEqual(IntakeProtocol.started,1)
+        XCTAssertEqual(IntakeProtocol.counts().started,1)
+        // The refused request's stopLoading may arrive late; wait a bounded time and fail instead of resetting the counters.
+        let refused=IntakeProtocol.startedInstances().first
+        for _ in 0..<1000 where IntakeProtocol.stopCount(of:refused)==0{try await Task.sleep(nanoseconds:1_000_000)}
+        guard IntakeProtocol.stopCount(of:refused)>=1 else{XCTFail("The refused request's stopLoading was not counted within the bounded wait");return}
         IntakeProtocol.setup{_ in /* Deliberately waits until cancellation. */}
         let task=Task{try await t.send(url,headers:headers,body:Data())}
-        while IntakeProtocol.started==0{await Task.yield()};task.cancel()
+        while IntakeProtocol.counts().started==0{await Task.yield()};XCTAssertEqual(IntakeProtocol.counts().started,1);task.cancel()
         do{_ = try await task.value;XCTFail()}catch{XCTAssertTrue(error is CancellationError)}
+        // Counted per request: a late stopLoading of the refused request never lands in the cancelled request's count.
+        let cancelledRequest=IntakeProtocol.startedInstances().first
+        XCTAssertNotNil(cancelledRequest);XCTAssertFalse(cancelledRequest===refused)
+        for _ in 0..<1000 where IntakeProtocol.stopCount(of:cancelledRequest)==0{try await Task.sleep(nanoseconds:1_000_000)}
+        XCTAssertEqual(IntakeProtocol.stopCount(of:cancelledRequest),1)
         let cancelled=Task{try await t.send(url,headers:headers,body:Data())};cancelled.cancel()
         do{_ = try await cancelled.value;XCTFail()}catch{XCTAssertTrue(error is CancellationError)}
     }

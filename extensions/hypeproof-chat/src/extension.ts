@@ -22,8 +22,9 @@ import { ActivityConnectionError, ActivityConnections, activityConnections, cano
 import { fetchProfileResult } from './proxyClient';
 import { ClassroomHelpHost } from './classroomHelpHost';
 import { ClassroomOpsHost } from './classroomOpsHost';
+import { starterIndexHtml } from "./starterPage";
 import { prepareWorkspaceDirectory } from './workspacePreparation';
-import { createStudioFolder, discardStudioFolderAfterFailure, syncStudioFolderRecord, type StudioFolder } from './studioFolderTrust';
+import { applyStudioFolderTrustSwitch, createStudioFolder, discardStudioFolderAfterFailure, syncStudioFolderRecord, TRUST_SETTING, TRUST_STUDIO_FOLDERS_BY_DEFAULT, type StudioFolder } from './studioFolderTrust';
 import { recordSecurityQuestion } from './downloadQuestion';
 import * as vscode from "vscode";
 import * as fs from "fs";
@@ -38,8 +39,6 @@ import { accountLock } from "./accountLock";
 import { ChatPanelProvider } from "./chatPanelProvider";
 import {
   labelsForProfile,
-  appToneOf,
-  TONE_LABELS,
   extractCohortIdUnverified,
   coachKeyForCohort,
   coachRitualDoneKeyForCohort,
@@ -55,7 +54,7 @@ import { noteAppProblem } from "./problemReportHost";
 import { PerfTraceController } from "./perfTraceHost";
 import { runMintStudentToken, ISSUER_TOKEN_KEY } from "./mintStudentToken";
 import { OPEN_DONE_SENTENCE, clearAccountIssuerRecord, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
-import { readSeatChoice, writeSeatChoice, reconcileSeatAccount, returnToLearnerSteps, seatAccountStatus, seatOpenLogLine, seatReturnLogLine, type InstructorOpenVerdict, type ReturnToLearnerResult, type SeatAccountStatus } from "./instructorSeatChoice";
+import { readSeatChoice, writeSeatChoice, reconcileSeatAccount, showAccountOffNotice, returnToLearnerSteps, seatAccountStatus, seatOpenLogLine, seatReturnLogLine, type InstructorOpenVerdict, type ReturnToLearnerResult, type SeatAccountStatus } from "./instructorSeatChoice";
 import {
   RESUME_CONTINUE, RESUME_QUESTION, RESUME_RETURN, RETURN_FAILED,
   enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, returnHeld, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
@@ -64,7 +63,7 @@ import {
 } from "./rehearsalSeat";
 import { getRehearsalSeatHost, setRehearsalSeatHost } from "./rehearsalSeatHost";
 import { looksLikeIssuerTokenUnverified, testStateCandidates } from "./chatPanelHelpers";
-import { localRuntimeConfig } from "./localRuntime";
+import { devIssuerSeedAllowed } from "./devIssuerSeed";
 import {
   scheduleUpdateChecks,
   checkForUpdates,
@@ -74,6 +73,7 @@ import {
   installStagedUpdate,
   autoUpdateEnabled,
   announceAutoUpdate,
+  startInsteadOfUpdate,
   scheduleIdleApply,
   windowPresence,
   dismissVersion,
@@ -94,7 +94,10 @@ import { isMinorProfile } from "./sdkCoachHelpers";
 import { LiveServer } from "./liveServer";
 import { canonicalizeExistingPath, decideWorkspaceSwitch, isSameLocation } from "./workspaceRouting";
 import { SessionSpool, resolveSpoolSessionsRoot, spoolIdentityFromToken } from "./sessionSpool";
-import { uploadAllPending, scanUploadableSessions } from "./spoolUploader";
+import { uploadAllPending, scanUploadableSessions, UPLOADED_MARKER } from "./spoolUploader";
+import { ACCOUNT_SEEN_KEY } from "./clearComputer";
+import { readClassSession } from "./proxyClient";
+import { CLEAR_COMPUTER_COMMAND, clearComputer, clearResultAtStart } from "./clearComputerHost";
 import type { ResolvedProfile } from "./protocol";
 import { changeFolderConsent } from "./folderConsentHost";
 import { FOLDER_CONSENT_COMMAND } from "./folderConsent.ts";
@@ -165,7 +168,8 @@ function rehearsalSeatHostFor(context: vscode.ExtensionContext, connections: Act
     },
     makeFolder: () => undefined,
     openFolder: async (folder) => {
-      await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(folder), { forceReuseWindow: true });
+      if (folder) await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(folder), { forceReuseWindow: true });
+      else await vscode.commands.executeCommand("workbench.action.closeFolder");
     },
     bindStudentToken: async (token) => {
       // Through the activity wrap: this stores the token as the rehearsal folder's activity.
@@ -193,6 +197,11 @@ export async function activate(context: vscode.ExtensionContext) {
   configureDistribution(readDistribution(vscode.env?.appRoot, file => fs.readFileSync(file, "utf8")));
   if (masDistribution()) void vscode.commands.executeCommand("setContext", MAS_CONTEXT_KEY, true);
   registerAiConsent(context);
+  // REQ-STUDIO-TRUST-OWN-FOLDERS — before anything opens a folder: the core reads the setting when the next window starts.
+  await applyStudioFolderTrustSwitch(TRUST_STUDIO_FOLDERS_BY_DEFAULT, {
+    own: () => vscode.workspace.getConfiguration('hypeproofChat').inspect<boolean>(TRUST_SETTING)?.globalValue,
+    write: value => vscode.workspace.getConfiguration('hypeproofChat').update(TRUST_SETTING, value, vscode.ConfigurationTarget.Global),
+  }, context.globalState);
   // CGP-SHELL-R-035: first, while globalState still tells a fresh install from an updated profile.
   try { await recordWhatsNewBaseline(context.globalState, learnerNotes(LEARNER_RELEASE_NOTES)); }
   catch { console.warn('HypeProof: could not record the what\'s-new baseline.'); }
@@ -401,7 +410,11 @@ export async function activate(context: vscode.ExtensionContext) {
     createReturnUri: async state => (await vscode.env.asExternalUri(vscode.Uri.parse(`${vscode.env.uriScheme}://hypeproof.hypeproof-chat/account-return?state=${state}`))).toString(true),
     returned: async () => { await startPage.show(); },
     signedIn: async () => { await startPage.finishAccountSignIn(); },
-    changed: () => { startPage.accountChanged(); void onAccountChanged(); },
+    changed: () => {
+      // REQ-STUDIO-CLEAR-CLASS-COMPUTER: a computer where an account was signed in is never cleared by the class button.
+      if (accounts?.view().status === 'signedIn' && !context.globalState.get(ACCOUNT_SEEN_KEY)) void context.globalState.update(ACCOUNT_SEEN_KEY, true);
+      startPage.accountChanged(); void onAccountChanged();
+    },
     lock: accountLock(context.globalStorageUri.fsPath),
     freeCredential: (): Promise<string | undefined> => startPage.freeSignInCredential(),
     invalidated: async sessionId => {
@@ -541,7 +554,14 @@ export async function activate(context: vscode.ExtensionContext) {
   };
   const openInstructorMode = async (): Promise<void> => {
     const deps = instructorIssuerDeps();
-    if (!deps) { void vscode.window.showWarningMessage("계정 로그인이 꺼져 있어요."); return; }
+    // chalk#193 — not a dead end: the notice offers the token entry this build still has.
+    if (!deps) {
+      void showAccountOffNotice({
+        warn: (message, action) => vscode.window.showWarningMessage(message, action),
+        run: (command) => vscode.commands.executeCommand(command),
+      });
+      return;
+    }
     const accountId = accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined;
     const previousChoice = readSeatChoice(context.globalState, accountId);
     const outcome = await requestInstructorIssuer(deps);
@@ -604,6 +624,16 @@ export async function activate(context: vscode.ExtensionContext) {
   }
   let initialSurfaceReady: Promise<void> = Promise.resolve();
   context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.start", () => startPage.show()));
+  // REQ-STUDIO-CLEAR-CLASS-COMPUTER: internal (the settings sheet's button); it is not in the palette.
+  context.subscriptions.push(vscode.commands.registerCommand(CLEAR_COMPUTER_COMMAND, () => clearComputer(context, {
+    secrets: connections.heldSecrets(),
+    session: readClassSession,
+    activity: () => provider.quitGuardActivity(),
+    save: folder => provider.exportClassFolder(folder),
+    handoff: start => startInsteadOfUpdate(context, start),
+    sentMark: UPLOADED_MARKER,
+  })));
+  if (!isTestRun) void clearResultAtStart(context);
   // "프로젝트 변경": open the picked project's folder as this activity's workspace, the same way
   // the start page enters a folder (activity commit, then ensureWorkspace switches and reloads).
   provider.setProjectOpener(async (folder) => {
@@ -1195,6 +1225,8 @@ export async function activate(context: vscode.ExtensionContext) {
     showStart: options => startPage.show(options),
     ensureProfile: () => provider.ensureProfile(true),
     openChat: () => startPage.openChat(),
+    // chalk#193 — a stored issuer skips the start page; decide the seat now so an instructor sees the Chalk panel.
+    decideInstructorSeat: () => provider.decideInstructorSeatWithoutView(),
   }).then(async () => {
     const intent = reflectionResume; reflectionResume = undefined;
     if (intent) await startPage.resumePersonalReflection(intent);
@@ -1282,45 +1314,6 @@ async function clearWorkspaceSwitchAttempt(context?: vscode.ExtensionContext): P
  * we would switch away from the folder we are already in, forever.
  */
 const canonicalizeFsPath = canonicalizeExistingPath;
-
-// Per-tone background for the throwaway starter index.html. The title/subtitle
-// come from the single source of truth (TONE_LABELS.aboutTitle/aboutSubtitle),
-// so game / search-webapp / website each get copy matching their chat panel.
-const STARTER_BG: Record<string, string> = {
-  game: "#1b1b2a",
-  search: "#0b1f2a",
-  site: "#0f172a",
-};
-
-/**
- * The placeholder index.html seeded into a fresh workspace. Uses the cohort's
- * tone (appToneOf) so a website cohort never sees a "🎮 게임" starter (#422).
- * It's a throwaway — the coach overwrites it on the first build.
- */
-function starterIndexHtml(profile?: ResolvedProfile | null): string {
-  const tone = appToneOf(profile ?? undefined);
-  const { aboutTitle, aboutSubtitle } = TONE_LABELS[tone];
-  const bg = STARTER_BG[tone] ?? STARTER_BG.game;
-  return `<!doctype html>
-<html lang="ko">
-<head>
-  <meta charset="utf-8" />
-  <title>${aboutTitle}</title>
-  <style>
-    body { margin:0; height:100vh; display:flex; align-items:center;
-           justify-content:center; background:${bg}; color:#fff;
-           font-family:-apple-system,sans-serif; text-align:center; }
-  </style>
-</head>
-<body>
-  <div>
-    <h1>${aboutTitle}</h1>
-    <p>${aboutSubtitle}</p>
-  </div>
-</body>
-</html>
-`;
-}
 
 /**
  * Resolve a profile's `workspace_root` to an absolute path. Expands a leading
@@ -1607,16 +1600,11 @@ async function applyTestBackdoors(
   if (issuerToken && issuerToken.length > 0) {
     await context.secrets.store(ISSUER_TOKEN_KEY, issuerToken);
   }
-  // Dev-only issuer token auto-seed: only when localRuntimeConfig returns non-null (Dev app + dev
-  // setting on) and HPS_TEST_E2E is unset. Release builds and Dev app with runtime off both skip.
-  // localRuntimeConfig throws when Dev app has a remote proxyUrl or missing env — catch and skip.
-  // Token value is never logged.
+  // Dev-only issuer token auto-seed (#5347): Dev app, loopback http proxyUrl, not MAS, HPS_TEST_E2E
+  // unset. It does not depend on the coach runtime, so `--provider service` reviews seed too.
+  // Release builds and a remote proxyUrl skip. Token value is never logged.
   const _devProxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
-  let _devRuntimeActive = false;
-  try {
-    _devRuntimeActive = localRuntimeConfig(vscode.env.appName, _devProxyUrl) !== null;
-  } catch { console.log("[hypeproof-chat] dev issuer seed skipped"); }
-  if (_devRuntimeActive && !process.env.HPS_TEST_E2E) {
+  if (devIssuerSeedAllowed(vscode.env.appName, _devProxyUrl)) {
     const devIssuerTokenFile = process.env.HPS_DEV_ISSUER_TOKEN_FILE;
     if (devIssuerTokenFile) {
       try {

@@ -164,11 +164,6 @@ t("a minor seat behaves the same: the chips come from the served starters, with 
   eq(/<div class="hps-lesson-starters"[\s\S]*?<\/ul><\/div>/.exec(minor)?.[0], /<div class="hps-lesson-starters"[\s\S]*?<\/ul><\/div>/.exec(adult)?.[0], "group differs by seat");
 });
 
-t("an instructor console draws no chips", () => {
-  const out = renderToStaticMarkup(<ChatPanel {...(PROPS as never)} config={config({ starters: STARTERS })} instructor />);
-  ok(!out.includes("hps-lesson-starter"), "instructor saw learner chips");
-});
-
 t("servedLessonStarters keeps at most four safe, distinct single lines", () => {
   eq(servedLessonStarters({ starters: ["가", " 가 ", "A", "ａ", "나", "다", "라", "마"] }), ["가", "A", "나", "다"], "dedupe NFKC/case, cap 4");
   eq(servedLessonStarters({ starters: ["x".repeat(81), "‮evil", "ok"] }), ["ok"], "length and bidi");

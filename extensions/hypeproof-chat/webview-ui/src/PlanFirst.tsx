@@ -10,10 +10,9 @@ export interface PlanFirstView { on: boolean; plan: { id: string; text: string }
 export const PLAN_WAITING_LABEL = '계획 승인 기다리는 중';
 
 /** The host's view for the open task; asked again whenever the task changes. */
-export function usePlanFirst(scope: string, instructor: boolean): PlanFirstView {
+export function usePlanFirst(scope: string): PlanFirstView {
   const [view, setView] = useState<PlanFirstView>({ on: false, plan: null });
   useEffect(() => {
-    if (instructor) return;
     setView({ on: false, plan: null });
     const off = onHostMessage(message => {
       if (message.type === 'planFirstState') {
@@ -22,8 +21,8 @@ export function usePlanFirst(scope: string, instructor: boolean): PlanFirstView 
     });
     postToHost({ type: 'planFirstRequest' });
     return off;
-  }, [scope, instructor]);
-  return instructor ? { on: false, plan: null } : view;
+  }, [scope]);
+  return view;
 }
 
 export const PLAN_SWITCHED_OFF_NOTICE = '이 수업에서는 계획 먼저 보기를 쓰지 않아요. 켜 두었던 것을 껐어요.';

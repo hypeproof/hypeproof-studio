@@ -224,9 +224,9 @@ CREATE TABLE chalk_knowledge_docs (
 CREATE TABLE chalk_plan_files (
   cohort_id   TEXT NOT NULL,
   course_id   TEXT NOT NULL,
-  ref_kind    TEXT NOT NULL,        -- 'draft' | 'version'
-  ref         TEXT NOT NULL,        -- draft 면 revision(문자열), version 이면 'm2026.09.24-1'
-  file        TEXT NOT NULL,        -- 'lesson' | 'ops' | 'runbook' | 'handout'
+  ref_kind    TEXT NOT NULL,        -- 지금은 'draft' 만 쓴다
+  ref         TEXT NOT NULL,        -- 초안 revision(문자열)
+  file        TEXT NOT NULL,        -- 지금은 'lesson' | 'ops' 만 받는다
   html        TEXT NOT NULL,
   sha256      TEXT NOT NULL,
   knowledge_version INTEGER NOT NULL,
@@ -242,12 +242,16 @@ plan_ref?: {
   knowledge_version: number;          // GEN-05
   files: { lesson: string; ops?: string };   // 각 파일의 sha256
   methods: string[];                  // 고른 모형 ID
+  steps_from?: string;                // 단계를 만든 계획서의 sha256 (변환했을 때만)
+  steps_hash?: string;                // 그때 만든 단계의 지문. 다음 저장 때 단계를 다시 만들지 정한다
 };
 ```
 
 - **초안 저장**: 도구가 계획서 파일을 `chalk_plan_files`(`ref_kind='draft'`, `ref=<새 revision>`)에 쓰고, 같은 요청에서 `authoring_drafts` 를 `SAVE-01` CAS 로 올린다. 새 경로(`PUT /admin/chalk/cohorts/:cohort/courses/:course/plan`)가 두 쓰기를 한 트랜잭션(D1 batch)으로 묶는다. revision 이 어긋나면 둘 다 쓰지 않는다
 - **요청 크기 한도**: `PUT /admin/chalk/cohorts/:cohort/courses/:course/plan` 은 기존 authoring 라우트(`bodyLimit` 128KB, `authoring.ts:47`)와 별개 파일이므로 자기 한도를 따로 둔다. 요청 하나에 파일 하나(lesson 또는 ops), 파일당 **256KB**. 초과하면 413과 함께 `"계획서가 너무 큽니다"` 로 거부한다. E2-6 구현이 이 값을 지킨다
-- **확정**: 확정 시점에 그 revision 의 계획서 행을 `ref_kind='version'` 으로 복사한다. `content.plan_ref.files` 의 sha256 이 확정본 바이트에 들어가므로 계획서가 바뀌면 확정본 해시와 어긋나 드러난다(VER-01 과 같은 효과). 확정 경로(`authoring.ts`)는 고치지 않으므로, 복사는 E5 확정 도구가 확정 직후 한다(스택 머지 뒤에는 스택 확정 서명 경로에 맞춘다)
+- **고정(리허설 후보)과 확정**: 초안을 고정하면 불변 버전과 sha256 이 생긴다. 고정은 확정이 아니다. 계획서 행은 어느 때도 복사하지 않는다. 고정본의 `content.plan_ref.files` 가 계획서의 sha256 을 갖고 있고 계획서 행은 고치지 않으므로, 고정본의 계획서는 **sha256 으로** 찾는다(리허설 점검표가 이렇게 읽는다: Service `lib/rehearsal-checklist.ts` `stuckListOfLesson`)
+- **계획서가 바뀌면**: `plan_ref` 가 고정본 바이트에 들어가므로 새로 고정한 버전의 sha256 이 달라진다. 그러나 두 버전의 **영향 확인**(`lessonImpact`)에는 `plan_ref` 와 `coach_instructions`, §4 의 새 칸이 나오지 않는다. 영향 확인은 단계의 제목·안내·힌트·완료 기준, 선행 조건, 승인 프리셋처럼 학생이 받는 것의 차이를 보여 준다
+- ⚠️ **버전을 다시 쓸 때**(2026-12-29 기준): 고정본을 새 초안으로 가져오면 `plan_ref` 가 옛 계획서를 가리킨 채 따라온다. 그런데 계획서 읽기(`GET …/plan`)는 `plan_ref` 가 아니라 가장 최근에 저장한 초안 행을 돌려준다. 그래서 가져온 수업과 화면에 보이는 계획서가 다를 수 있다. 이것을 맞추는 규칙은 아직 없다
 - **읽기**: 계획서 원문은 issuer 전용 경로로만 나간다. 학생 경로·코치 프롬프트에는 `plan_ref` 만 간다
 - 🔴 **시험(필수 부정 대조)**: 계획서가 있는 강의로 학생 토큰 대화를 열었을 때 코치 system prompt 와 `/v1/profile` 응답에 계획서 문장(교사 칸 문장 하나를 표본으로)이 **없다**
 - 행 수가 revision 마다 늘어난다. 초안 revision 행 정리(최근 N 개만 남기기)는 E2-7(수정 이력) 설계에서 정한다

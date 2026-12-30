@@ -9,8 +9,8 @@
 //   first session  SX-T01 (e2e half): the mission and 1–3 actions are on screen within 5 s of the
 //                  work screen's first render, and the screen's text carries no score or grade.
 //                  SX-T11: actions 1–3, no "지난번 이어서" (no earlier session), no number card.
-//                  SX-T12: the growth link is a small link below the actions, not a Primary, and
-//                  nothing opens it. SX-T13: one Primary on the work screen at 1280, while the
+//                  SX-T12: the header has no entry to the growth record (nothing in the chat opens
+//                  it). SX-T13: one Primary on the work screen at 1280, while the
 //                  coach is answering (the Primary busy, no second one), at the narrowest window,
 //                  after a switch to another editor and back, and with a preview open beside it.
 //                  SX-T10: the header's four parts (week, mission, every completion condition, steps
@@ -40,8 +40,8 @@
 //                  turn that answers brings the owed state, and the Primary stands on "test".
 //
 // Every instrument here is also run on a planted DOM (a second Primary, a Lime Send button, a Lime
-// chat bubble, a header pushed off the screen, a mission line wider than the window, a growth link
-// above the actions or drawn as a Primary, a score in the header text, an unbounded header on the
+// chat bubble, a header pushed off the screen, a mission line wider than the window, an entry to
+// the growth record, a score in the header text, an unbounded header on the
 // short window, the short window's header stacked as on a tall one, completion conditions 2 and 3
 // below the header's edge) and must report it: a check that passes a planted defect counts nothing
 // (verification.md rule 2). The entry itself has its controls in builds: a host that never sends it
@@ -51,8 +51,7 @@
 // a host that never owes the state it could not build fails after the turn that should bring it.
 //
 // Not covered: SX-T13's other screens (the reflection does not exist yet — sx-p2; the growth
-// record is a separate panel), SX-T01's human half and SX-T60 (people), SX-T12's screenshot
-// comparison (sizes and positions are measured here instead).
+// record is a separate panel), SX-T01's human half and SX-T60 (people).
 //
 // Needs an unlocked screen: when it is locked the run is skipped as NOT RUN.
 import { test, expect, type ElectronApplication, type FrameLocator, type Page } from "@playwright/test";
@@ -261,26 +260,11 @@ const primaryProblem = (p: PrimaryProbe): string | null =>
     ? null
     : `Primary by class ${p.byClass}, Lime buttons ${p.byColour}, Lime on other elements ${p.limeOther.length}: ${[...p.lime, ...p.limeOther].join(" | ")}`;
 
-type GrowthProbe = { present: boolean; primary: boolean; belowActions: boolean; fontPx: number; missionFontPx: number; text: string };
-async function probeGrowth(chat: FrameLocator): Promise<GrowthProbe> {
-  return chat.locator("header.hp-mission").evaluate((el) => {
-    const link = el.querySelector(".hp-mission-growth");
-    const actions = el.querySelector(".hp-mission-actions");
-    const mission = el.querySelector(".hp-mission-sentence");
-    if (!link || !actions || !mission) return { present: false, primary: false, belowActions: false, fontPx: 0, missionFontPx: 0, text: "" };
-    return {
-      present: true,
-      primary: link.classList.contains("hp-cta-primary") || getComputedStyle(link).backgroundColor === "rgb(213, 242, 121)",
-      belowActions: link.getBoundingClientRect().top >= actions.getBoundingClientRect().bottom - 1,
-      fontPx: parseFloat(getComputedStyle(link).fontSize),
-      missionFontPx: parseFloat(getComputedStyle(mission).fontSize),
-      text: (link as HTMLElement).innerText,
-    };
-  });
-}
-/** SX-T12's verdict: a link-size entry below the actions, smaller than the mission, no Primary style, no count. */
-const growthProblem = (g: GrowthProbe): string | null =>
-  !g.present ? "no growth link" : g.primary ? "the growth link is drawn as a Primary" : !g.belowActions ? "the growth link is above the actions" : !(g.fontPx < g.missionFontPx) ? `growth link ${g.fontPx}px is not smaller than the mission ${g.missionFontPx}px` : /\d/.test(g.text) ? `a count on the growth link: ${g.text}` : null;
+/** SX-T12's verdict: no entry to the growth record in the mission header. The start page keeps the one that opens it. */
+const growthProblem = async (chat: FrameLocator): Promise<string | null> => {
+  const text = await chat.locator("header.hp-mission").innerText();
+  return !text.includes("남은 단계") ? `the header's foot is missing: ${text}` : text.includes("변화 기록") ? "an entry to the growth record, which nothing here opens" : null;
+};
 
 type RegionBProbe = {
   viewport: number;
@@ -414,21 +398,19 @@ test("SX home: region A on the work screen, and 지난번 이어서 after a reop
   await expect(chat.locator(".hp-stat")).toHaveCount(0);
   record.first_session = { actions: actionCount, resume: 0 };
 
-  // ── SX-T12: the growth link ──
-  const growth = await probeGrowth(chat);
-  expect(growthProblem(growth), JSON.stringify(growth)).toBeNull();
+  // ── SX-T12: no entry to the growth record ──
+  expect(await growthProblem(chat)).toBeNull();
   await expect(ctx.win.locator(".tabs-container .tab", { hasText: "나의 변화 기록" })).toHaveCount(0);
-  const growthControls = [
-    await plantedMust(chat, "header.hp-mission .hp-mission-growth", "el.classList.add('hp-cta-primary');", "el.classList.remove('hp-cta-primary');", async () => growthProblem(await probeGrowth(chat)), "growth link as a Primary"),
-    await plantedMust(chat, "header.hp-mission", "el.style.display = 'flex'; el.style.flexDirection = 'column'; el.querySelector('.hp-mission-foot').style.order = '-1';", "el.style.display = ''; el.style.flexDirection = ''; el.querySelector('.hp-mission-foot').style.order = '';", async () => growthProblem(await probeGrowth(chat)), "growth link above the actions"),
-  ];
-  record.growth = { ...growth, controls: growthControls };
+  record.growth = {
+    present: false,
+    controls: [await plantedMust(chat, "header.hp-mission .hp-mission-remaining", "el.append(Object.assign(document.createElement('i'), { textContent: ' 나의 변화 기록 ›' }));", "el.lastElementChild.remove();", () => growthProblem(chat), "an entry to the growth record")],
+  };
 
   // ── SX-T13 at 1280: one Primary ──
   const primaryWide = await probePrimary(chat);
   expect(primaryProblem(primaryWide)).toBeNull();
   const primaryControl = [
-    await plantedMust(chat, "header.hp-mission .hp-mission-growth", "el.classList.add('hp-cta-primary');", "el.classList.remove('hp-cta-primary');", async () => primaryProblem(await probePrimary(chat)), "a second Primary"),
+    await plantedMust(chat, "header.hp-mission .hp-mission-remaining", "el.classList.add('hp-cta-primary');", "el.classList.remove('hp-cta-primary');", async () => primaryProblem(await probePrimary(chat)), "a second Primary"),
     // The theme's way in: a button with no Primary class, painted Lime.
     await plantedMust(chat, ".hps-input .hps-btn-send", `el.style.background = '${LIME}';`, "el.style.background = '';", async () => primaryProblem(await probePrimary(chat)), "a Lime Send button"),
   ];
@@ -602,15 +584,15 @@ test("SX home: region A on the work screen, and 지난번 이어서 after a reop
   await expect(resume).toHaveAttribute("data-resume-step", "build");
   await expect(resume).not.toHaveClass(/hp-cta-primary/);
   // Where it sits (SX-02, PROJECT_RULES order): below the actions and the completion conditions,
-  // above the growth link — measured on the screen, not read from the markup.
+  // above the steps remaining — measured on the screen, not read from the markup.
   const placement = await chat.locator("header.hp-mission").evaluate((el) => {
     const box = (s: string) => el.querySelector(s)?.getBoundingClientRect() ?? null;
-    const resumeBox = box(".hp-mission-resume"), actionsBox = box(".hp-mission-actions"), completionBox = box(".hp-mission-completion"), growthBox = box(".hp-mission-growth");
-    return resumeBox && actionsBox && completionBox && growthBox
-      ? { belowActions: resumeBox.top >= actionsBox.bottom - 1, belowCompletion: resumeBox.top >= completionBox.bottom - 1, aboveGrowth: resumeBox.bottom <= growthBox.top + 1 }
+    const resumeBox = box(".hp-mission-resume"), actionsBox = box(".hp-mission-actions"), completionBox = box(".hp-mission-completion"), footBox = box(".hp-mission-foot");
+    return resumeBox && actionsBox && completionBox && footBox
+      ? { belowActions: resumeBox.top >= actionsBox.bottom - 1, belowCompletion: resumeBox.top >= completionBox.bottom - 1, aboveFoot: resumeBox.bottom <= footBox.top + 1 }
       : null;
   });
-  expect(placement, "the entry is not between the completion conditions and the growth link").toEqual({ belowActions: true, belowCompletion: true, aboveGrowth: true });
+  expect(placement, "the entry is not between the completion conditions and the steps remaining").toEqual({ belowActions: true, belowCompletion: true, aboveFoot: true });
   // SX-01/SX-02: the view starts at the step the record holds. Its action is the one Primary, no
   // earlier step is offered as an action, and the steps remaining count from it. Started at the
   // first step, the Primary was "기대 조건", and pressing it moved the record back to that step

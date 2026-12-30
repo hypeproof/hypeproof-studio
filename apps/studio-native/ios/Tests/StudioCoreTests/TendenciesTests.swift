@@ -359,6 +359,53 @@ final class TendenciesTests: XCTestCase {
         XCTAssertEqual(controller.view.error, refusal); XCTAssertEqual(deletes, 0)
     }
 
+    // TC-0806
+    @MainActor func test_tc_0806_held_correction_that_succeeds_clears_the_earlier_failed_learning_error() async throws {
+        var bodies: [[String: String]] = [], hold = false
+        var held: CheckedContinuation<Void, Never>?
+        var profile = TendencyProfile(response: learned)
+        profile.items[0] = TendencyProfile.item("length", code: "medium")!
+        let controller = TendenciesController(load: {
+            if hold { hold = false; await withCheckedContinuation { held = $0 } }
+            return profile
+        }, update: { patch in
+            bodies.append(patch.body)
+            if patch.learning != nil { throw SyncFailure.http(500, "x") }
+        }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        await controller.setLearning(false)
+        XCTAssertEqual(controller.view.error, "배우기 멈춤이 저장됐는지 확인하지 못했어요. 지금 상태를 확인하고 다시 시도해 주세요.")
+        hold = true
+        let reload = Task { await controller.refresh() }
+        while held == nil { await Task.yield() }
+        await controller.correct("length", to: "short")
+        held?.resume(); await reload.value
+        XCTAssertEqual(bodies, [["learning": "off"], ["length": "short"]])
+        XCTAssertEqual(controller.view.status, "답 길이를 고쳤어요: 짧게")
+        XCTAssertEqual(controller.view.error, "")
+    }
+
+    // TC-0807
+    @MainActor func test_tc_0807_delete_refusal_shown_while_a_correction_waited_stays_after_it_succeeds() async throws {
+        var bodies: [[String: String]] = [], deletes = 0, hold = false
+        var held: CheckedContinuation<Void, Never>?
+        var profile = TendencyProfile(response: learned)
+        profile.items[0] = TendencyProfile.item("length", code: "medium")!
+        let controller = TendenciesController(load: {
+            if hold { hold = false; await withCheckedContinuation { held = $0 } }
+            return profile
+        }, update: { patch in bodies.append(patch.body) }, erase: { deletes += 1 }, changed: { _ in })
+        await controller.refresh()
+        hold = true
+        let reload = Task { await controller.refresh() }
+        while held == nil { await Task.yield() }
+        await controller.correct("length", to: "short")
+        await controller.deleteAll()
+        held?.resume(); await reload.value
+        XCTAssertEqual(bodies, [["length": "short"]]); XCTAssertEqual(deletes, 0)
+        XCTAssertTrue(controller.view.error.contains("아직 이전 작업 중이라 지우지 않았어요"))
+    }
+
     // TC-0768
     @MainActor func test_tc_0768_failed_learning_and_correction_say_they_could_not_confirm_and_keep_values() async throws {
         var profile = TendencyProfile(response: learned)

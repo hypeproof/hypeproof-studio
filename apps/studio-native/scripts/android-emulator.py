@@ -199,7 +199,7 @@ class Bootstrap:
                                        start_new_session=True)
             try:
                 try:
-                    code = process.wait(timeout=self.args.test_timeout)
+                    code = process.wait(timeout=min(self.args.test_timeout, BUILD_TIMEOUT))
                 except subprocess.TimeoutExpired:
                     raise Stopped("android_build_timeout", 124)
             finally:
@@ -366,7 +366,7 @@ class Bootstrap:
         self.loss_check = {"next": 0.0, "size": -1, "screen": None}
         log = (self.evidence / "verification.log").open("wb")
         stream = (self.evidence / "logcat-stream.txt").open("wb")
-        logcat = None
+        logcat = started = None
         try:
             # Keep every logcat line from before instrumentation to the end of the run.
             # In runs 44994131331 and 45814588860 the on-device ring buffer had already
@@ -377,7 +377,8 @@ class Bootstrap:
             self.verifier = subprocess.Popen(["bash", str(NATIVE / "scripts/android-verify.sh"), "device"],
                                              env=self.env, stdout=log, stderr=subprocess.STDOUT,
                                              start_new_session=True)
-            deadline = time.monotonic() + self.args.test_timeout
+            started = time.monotonic()
+            deadline = started + self.args.test_timeout
             loss = None
             while self.verifier.poll() is None:
                 self.alive()
@@ -406,6 +407,8 @@ class Bootstrap:
             self.alive()
             return code
         finally:
+            if started is not None:
+                self.receipt["verification_seconds"] = round(time.monotonic() - started, 1)
             if logcat is not None:
                 self.stop_logcat(logcat, stream)
             log.close()
@@ -513,6 +516,18 @@ class Bootstrap:
         stream.flush()
         record["bytes"] = (self.evidence / "logcat-stream.txt").stat().st_size
 
+    def report_suite_time(self):
+        """Say in the job log when the tests come close to their time limit.
+
+        The suite grows with every feature. At the old limit nothing said so until run 52518038111
+        was stopped with 96 of 102 tests finished and none failed. Reporting only.
+        """
+        seconds, limit = self.receipt.get("verification_seconds"), self.args.test_timeout
+        if seconds is not None and seconds >= SUITE_WARNING * limit:
+            print("::warning title=android suite time::The Android tests took " + str(round(seconds)) + " of "
+                  + str(round(limit)) + " seconds. Split the suite or make it faster before it reaches the limit.",
+                  flush=True)
+
     def report_tap_retries(self):
         """Print each test tap retry (TapRetry.java, logcat tag StudioTapRetry) as a job-log warning.
 
@@ -576,6 +591,11 @@ class Bootstrap:
                 break
 
 
+TEST_TIMEOUT = 900  # seconds for one attempt; 102 tests took 529 s in run 52490007272, longer on a slower runner
+SUITE_WARNING = 0.75  # the part of TEST_TIMEOUT from which the job log warns
+BUILD_TIMEOUT = 600
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk-root", type=Path, required=True)
@@ -583,13 +603,13 @@ def main():
     parser.add_argument("--port", type=int, default=5554)
     parser.add_argument("--adb-port", type=int, default=5047)
     parser.add_argument("--boot-timeout", type=float, default=180)
-    parser.add_argument("--test-timeout", type=float, default=600)
+    parser.add_argument("--test-timeout", type=float, default=TEST_TIMEOUT)
     parser.add_argument("--poll-interval", type=float, default=1)
     args = parser.parse_args()
     if not (1024 <= args.port <= 5682 and args.port % 2 == 0
             and 1024 <= args.adb_port <= 65535 and args.adb_port not in (5037, args.port, args.port + 1)
             and 0 < args.boot_timeout <= 600
-            and 0 < args.test_timeout <= 900 and 0 < args.poll_interval <= 5):
+            and 0 < args.test_timeout <= TEST_TIMEOUT and 0 < args.poll_interval <= 5):
         parser.error("invalid bounded emulator settings")
     bootstrap = Bootstrap(args)
     def interrupted(signum, _frame):
@@ -662,6 +682,10 @@ def main():
                 bootstrap.receipt["state"] = "passed"
             bootstrap.receipt["exit_code"] = code
             report(bootstrap.receipt, code, bootstrap.evidence)
+            try:
+                bootstrap.report_suite_time()
+            except OSError:
+                pass  # a closed log cannot change the result
     return code
 
 

@@ -137,6 +137,11 @@ export const coachDegradedNotice = (
   );
 };
 
+/** The degraded notice in the transcript: a plain line of its own. The turn went on without the tool, so it is no step and no failure. */
+const DEGRADED_LINE_PREFIX = "coach-degraded-";
+export const degradedLineId = (streamId: string): string => `${DEGRADED_LINE_PREFIX}${streamId}`;
+export const isDegradedLine = (m: { id: string; role: string }): boolean => m.role === "tool" && m.id.startsWith(DEGRADED_LINE_PREFIX);
+
 /**
  * #308 page-attach inline notice. CGP-VOICE-R-010: it names only what was attached; when no page
  * text goes (`textNote` non-empty, from pageContext PAGE_TEXT_NOTE) it says so and why.

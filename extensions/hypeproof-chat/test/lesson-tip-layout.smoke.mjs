@@ -45,7 +45,9 @@ try{
  await send({type:'streamEnd',streamId:'s1',messageId:'m1'});assert.equal((await tips()).length,1,'back after the turn');
  // Region A only moves forward (actionsFrom), so the walk is: dismiss the first step's tip, then
  // a hintless step (no tip at all), then a later hinted step (its own tip, not hidden by the first dismissal).
- const pick=async(id)=>{await browser.evaluate(`document.querySelector('button[data-step-id="${id}"]').click()`);await new Promise(r=>setTimeout(r,80));};
+ // Three names are drawn, and they move on when the learner's message goes out (SX-02): the host's history then holds one more.
+ const pick=async(id)=>{if(!await browser.evaluate(`!!document.querySelector('button[data-step-id="${id}"]')`))await send({type:'history',messages:[{id:'sent-before-'+id,role:'user',content:'다음 단계로 갈게요',createdAt:1}]});
+  await browser.evaluate(`document.querySelector('button[data-step-id="${id}"]').click()`);await new Promise(r=>setTimeout(r,80));};
  await browser.evaluate(`document.querySelector('.hps-lesson-tip-dismiss').click()`);await new Promise(r=>setTimeout(r,80));
  assert.equal((await tips()).length,0,'dismissed');
  assert.ok(await browser.evaluate(`document.activeElement===document.querySelector('.hps-input textarea')`),'focus returns to the composer');
@@ -71,15 +73,12 @@ try{
  assert.equal(await browser.evaluate(`document.querySelector('.hps-input textarea').value`),'내 글\n'+first.hint.trim(),'draft kept, tip appended');
  // Personal seat: no lesson, no tip.
  await open(theme0,800,'personal',null);assert.equal((await tips()).length,0,'personal seat has no tip');
- // Seat and lock paths (verify 2026-10-25): the instructor console never shows a tip; a seat that
+ // Seat and lock paths (verify 2026-10-25): a seat that
  // cannot type (unavailable) keeps the row but its action is inert; a rehearsal shows the
  // tip exactly as a learner seat does.
  const openWith=async(cfg)=>{await browser.send('Page.navigate',{url:'about:blank'});await browser.load(page(theme0,null),{width:800,height:900,dark:true,appReady:true});await send({type:'config',config:cfg});};
  const useState=()=>browser.evaluate(`(()=>{const b=document.querySelector('.hps-lesson-tip-use'),d=document.querySelector('.hps-lesson-tip-dismiss');return {use:b?b.disabled:null,dismiss:d?d.disabled:null};})()`);
  const pressUse=async()=>{await browser.evaluate(`document.querySelector('.hps-lesson-tip-use').click()`);await new Promise(r=>setTimeout(r,80));return browser.evaluate(`document.querySelector('.hps-input textarea')?.value??''`);};
- await openWith({...configFor('classroom',lesson),isInstructor:true});
- assert.ok(await browser.evaluate(`!!document.querySelector('.hps-instructor-band')`),'instructor console rendered');
- assert.equal((await tips()).length,0,'instructor console has no tip');
  const unverified=configFor('classroom',lesson);unverified.activity={...unverified.activity,verified:false};
  await openWith(unverified);
  assert.equal((await tips()).length,1,'unavailable seat keeps the row');

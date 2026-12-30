@@ -95,6 +95,22 @@ async function main(){
     await send({type:'streamStart',streamId:'s4',messageId:'d'});
     await send({type:'streamEnd',streamId:'s4'});
     expect('the next turn finished','ready','준비됨');
+    // #2442: a used-up or expired access is named only outside a class; a class seat has no pass.
+    const ends:[string,any,string,string][]=[
+      ['solo exhausted',{cause:'exhausted',audience:'solo'},'access','이용권 확인 필요'],
+      ['solo expired',{cause:'expired',audience:'solo'},'access','이용권 확인 필요'],
+      ['free day used up',{cause:'exhausted',audience:'solo',reopens:'midnight'},'access_today','오늘 이용 끝남'],
+      ['class exhausted',{cause:'exhausted',audience:'classroom'},'error','문제가 생겼어요'],
+      ['class expired',{cause:'expired',audience:'classroom'},'error','문제가 생겼어요'],
+    ];
+    for(const [where,activityUnavailable,key,text] of ends){
+      await send({type:'streamStart',streamId:where,messageId:where});
+      await send({type:'streamError',streamId:where,error:'안내 문장',activityUnavailable,retry:false});
+      expect(where,key,text);
+    }
+    await send({type:'streamStart',streamId:'s5',messageId:'e'});
+    await send({type:'streamEnd',streamId:'s5'});
+    expect('a finished turn after them','ready','준비됨');
     // Offline is never 준비됨; coming back online is.
     const setOnline=(v:boolean)=>Object.defineProperty(globalThis.navigator,'onLine',{value:v,configurable:true});
     setOnline(false);await act(async()=>{(globalThis.window as any).dispatchEvent({type:'offline',bubbles:false})});
@@ -106,7 +122,7 @@ async function main(){
     expect('verify run','thinking','생각 중');
     await send({type:'verifyState',view:{running:false,criteria:[],results:[]}});
     expect('verify finished','ready','준비됨');
-    console.log('PASS coach run state (real App): ready, thinking, searching, creating, approval from approvalWait and 5 dialogs, paused, error, offline, verify run; one state at a time');
+    console.log('PASS coach run state (real App): ready, thinking, searching, creating, approval from approvalWait and 5 dialogs, paused, error, access endings outside and inside a class, offline, verify run; one state at a time');
   }finally{await act(async()=>root.unmount());}
 }
 void main().then(()=>process.exit(0),e=>{console.error(e);process.exit(1)});

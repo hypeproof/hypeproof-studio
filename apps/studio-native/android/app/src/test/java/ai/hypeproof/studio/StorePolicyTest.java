@@ -25,10 +25,10 @@ public class StorePolicyTest {
             var worker=new ReflectionModelTest.Queue();Deque<Runnable> ui=new ArrayDeque<>();int[] deleted={0};
             var model=new ReflectionModel(store,new NativeDeviceSignIn(target,wire,NativeDeviceSignIn.MONOTONIC),wire,worker,ui::add,()->{});
             model.restore();
-            // ok:false is not a deletion: the account, its credentials and its records stay.
+            // ok:false confirms no deletion: the credentials and the records stay, and the app claims nothing about the account.
             model.deleteAccount(()->deleted[0]++);worker.one();while(!ui.isEmpty())ui.remove().run();
             assertNotNull(model.credentials);assertNotNull(store.loadCredentials());assertTrue(store.records.containsKey("A"));assertEquals(0,deleted[0]);
-            assertEquals("계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요.",model.error);assertFalse(model.busy);
+            assertEquals("계정이 삭제됐는지 확인하지 못했어요. 인터넷을 확인하고, 아직 로그인되어 있으면 다시 눌러 주세요.",model.error);assertFalse(model.busy);
             // A refused deletion keeps everything too.
             status[0]=401;reply[0]="{\"error\":\"authentication_required\"}";
             model.deleteAccount(()->deleted[0]++);worker.one();while(!ui.isEmpty())ui.remove().run();

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
-import { launchApp, closeApp, startFrame, chatFrame } from '../fixtures/app';
+import { launchApp, closeApp, chatFrame } from '../fixtures/app';
+import { allowTrialFolder, withModelList } from '../fixtures/chat-actions';
 import { mkdirSync, readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -49,16 +50,16 @@ for (const scenario of cases) test(scenario.id, async () => {
   mkdirSync(out, { recursive: true });
   const record: any = { synthetic: true, semantic_review: 'PENDING', transport: 'RUNNING', turns: [] };
   try {
-    await (await startFrame(ctx.win)).getByRole('button', { name: /^(?:이어서 하기|수업 시작하기)$/ }).click();
     const chat = await chatFrame(ctx.win);
     record.model = process.env.HPS_GUIDANCE_MODEL || 'claude-opus-5';
-    await chat.getByRole('combobox', { name: '대화 모델' }).selectOption(record.model);
+    await withModelList(chat, select => select.selectOption(record.model));
     const input = chat.getByRole('textbox', { name: /보낼 메시지/ });
     record.files_before = filesAt(ctx.wsDir);
     for (const prompt of scenario.turns) {
       const before = await chat.locator('.hps-tool-label').count();
       await input.fill(prompt);
       await input.press('Enter');
+      if (!record.turns.length) await allowTrialFolder(chat);
       await expect(chat.locator('.hps-btn-stop')).toBeVisible();
       await expect(chat.locator('.hps-btn-stop')).toHaveCount(0, { timeout: 120000 });
       await expect(chat.locator('.hps-error-banner')).toHaveCount(0);

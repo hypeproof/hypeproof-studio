@@ -290,15 +290,27 @@ const OLD_SCREENS = {
 // Re-recorded for CGP-SHELL-R-026 (TZ=UTC): ChatPanel lost the blocked-link banner's state hooks, so React's useId
 // counters (:R…:) shift by two. With the ids normalized every ChatPanel render is byte-identical to main's; the
 // EffortControl digests are unchanged.
+// Re-recorded for SX-03 (#5216, TZ=UTC): the lesson header lost button.hp-mission-growth, which opened nothing. Diffed against main
+// 4d46a2092 with HPS_A5_DUMP_DIR: that one button is the only change on each of the six ChatPanel screens; the five EffortControl
+// digests are unchanged.
+// Re-recorded for the removed instructor view (#5155, TZ=UTC): ChatPanel lost its instructor hooks, so React's useId counters (:R…:)
+// shift. With the ids normalized each of the six ChatPanel screens is byte-identical to the one before; the EffortControl digests are
+// unchanged.
+// Re-recorded for one press per step (#5335, TZ=UTC): the list of step names carries data-one-press and each of its items data-name,
+// so that every name keeps the room it needs as the current step. With exactly those two attributes removed, each of the six
+// ChatPanel screens gives its digest from before; the five EffortControl digests are unchanged.
+// Re-recorded for REQ-STUDIO-HELP-LIGHT (TZ=UTC): ChatPanel gained the help light's slot, which draws nothing without a light and shifts
+// React's useId counters (:R…:). With the ids normalized each of the six ChatPanel screens is byte-identical to main 1296bc029
+// (HPS_A5_DUMP_DIR); the five EffortControl digests are unchanged.
 const BASE = {
   // Re-recorded for CGP-CHAT-R-004 (TZ=UTC): a non-personal ChatPanel draws the 계획 먼저 chip in the composer's button row;
   // that button is the only markup change, so the composer height is unchanged (the personal seat uses the tools menu).
-  "ChatPanel/adult-plain": "0f6ca7f5e6b7645d56b9603a0bf881b3deaae01d2fda14337eabd0856b94bb94",
-  "ChatPanel/adult-effort-observed": "0694d1e2fd0988f134f5b3af239e0aa9157842b288d9c37a267d20b4eceb92a2",
+  "ChatPanel/adult-plain": "7ee4edf2c4db012ba08a0098a63c2aea5c5c5ac9545bb09d990f49885e180861",
+  "ChatPanel/adult-effort-observed": "9a5d6639f2d43618d7294180f71f1b6882ea93f0081fb1748f918bfad59079de",
   // UX W12 groups steps belonging to a user turn. TOOL_LINES has no question, so these legacy
   // records retain their standalone presentation and the original main digest.
-  "ChatPanel/adult-timeline": "82b6ddc627720d12d9d32681b4b827b10d78118bf89a136dc72fc1a5abf02c1c",
-  "ChatPanel/kids": "ac02128a90adff7b4a19af86bcdb9f67c6f36743db6c3dc3e1d6c24aecfa54a9",
+  "ChatPanel/adult-timeline": "39fba91131e3a792697d6cc6a7896d58c7aa25e451d51fca28042bffb57d7de5",
+  "ChatPanel/kids": "c1f70049f1414e7ef4a4cdfcb6a6b72e583d613a7ed5007bf0956787cdf53eed",
   "EffortControl/policy-observed": "0a4702c02aad246ce9e4111da47883d0ce562ad70b752c373defb87000f03895",
   "EffortControl/policy-loading": "b25cf34b92c35339417db49ebb142b5ef6dbce91b05afd563aa4c8ed6a6074d6",
   "EffortControl/unknown": "609bf49f1ec2494fba2b6e00acb2a52c15fee9d01269a0e0f68af80525d20dce",
@@ -321,8 +333,11 @@ const BASE = {
   // Re-recorded for CGP-SHELL-R-019 (#4086, TZ=UTC): the six ChatPanel screens' lesson tip row now also draws the
   // 팁 그만 보기 button. Diffed against origin/main 7e8e1fafb with HPS_A5_DUMP_DIR: that one added element is the
   // only change on each screen; the five EffortControl digests are unchanged.
-  "ChatPanel/classroom-class-funded": "4327e1f93ef27fd36b00ccf38b7311e1c456133e5ca8d80f0ad1ec43718c601f",
-  "ChatPanel/classroom-access-unknown": "73ed10065ebba38603728d985bde9e48bdf19a72a22f51e169ed0042a23a68b7",
+  // Re-recorded for REQ-STUDIO-CLASS-CHAT-VISIBLE (2026-12-27, TZ=UTC): the six ChatPanel screens serve a step with a work block.
+  // Diffed against main 270b5415f with HPS_A5_DUMP_DIR, the only changes are the shell's data-class-chat="work", the box around
+  // the rail (hps-class-work) and the closed "대화 설정 · 이용권" row with the usage panel inside; the five EffortControl digests are unchanged.
+  "ChatPanel/classroom-class-funded": "f9d225626f108937d291ef1ba45d422f45f25fa0d9b644ae49e4e10ba2e3f537",
+  "ChatPanel/classroom-access-unknown": "365207ff588a36c40fa6211fb56ecb688bff445ee8c82f3ab9f87f70c8e20dd1",
 };
 
 async function test_tc_1174_unowned_legacy_steps_stay_standalone_before_a_question() {

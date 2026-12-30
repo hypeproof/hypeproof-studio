@@ -32,7 +32,12 @@ final class ConversationScroll extends ScrollView {
         return new Position(following,getScrollY(),anchors);
     }
     void beforeContentChange(){if(pending==null)pending=position();requestLayout();}
-    void showLatest(){following=true;pending=new Position(true,0,List.of());requestLayout();}
+    /**
+     * A glide that still runs would carry the conversation away again, so it ends first. ScrollView has no
+     * call for that: the first smoothScrollBy replaces the glide by a scroll of nothing, the second one,
+     * right behind it, ends that scroll where it stands. fling(0) would jump back to the start of the glide.
+     */
+    void showLatest(){smoothScrollBy(0,0);smoothScrollBy(0,0);following=true;pending=new Position(true,0,List.of());requestLayout();}
     @Override protected void onScrollChanged(int x,int y,int oldX,int oldY){
         super.onScrollChanged(x,y,oldX,oldY);
         if(!layingOut){
@@ -47,13 +52,24 @@ final class ConversationScroll extends ScrollView {
             if(changed!=null)changed.run();
         }
     }
+    /**
+     * When the height changes, ScrollView moves a focused message into view by itself. That is no reading of the
+     * person: the place is kept here and restored by the layout that follows.
+     */
+    @Override protected void onSizeChanged(int width,int height,int oldWidth,int oldHeight){
+        if(pending==null)pending=position();
+        boolean nested=layingOut;layingOut=true;
+        try{super.onSizeChanged(width,height,oldWidth,oldHeight);}finally{layingOut=nested;}
+    }
     @Override protected void onLayout(boolean changedBounds,int left,int top,int right,int bottom){
         Position keep=pending==null?position():pending;
         layingOut=true;
         try{
             super.onLayout(changedBounds,left,top,right,bottom);
             int target=keep.y();
-            if(keep.latest())target=getChildCount()==0?0:getChildAt(0).getBottom();
+            // A conversation without messages starts at its question, also when the page is longer than the screen.
+            if(keep.latest()&&rows.getChildCount()==0)target=keep.y();
+            else if(keep.latest())target=getChildCount()==0?0:getChildAt(0).getBottom();
             else if(!keep.anchors().isEmpty()){
                 target=0;
                 boolean found=false;

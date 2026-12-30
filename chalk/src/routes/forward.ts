@@ -16,8 +16,7 @@
 // (src/lib/connect.ts), never a header the request brought: a request carrying
 // its own Authorization is refused, so a pasted issuer has no way in. Student
 // share/profile routes keep forwarding the student's own Bearer. Basic is never
-// forwarded (Chalk is never a path to the admin password), and neither is
-// `cf-access-authenticated-user-email`, which the Service's admin middleware trusts.
+// forwarded (Chalk is never a path to the admin password).
 
 import type { Context } from "hono";
 import { resolveChalkVersion, resolveLabOrigin, resolveServiceOrigin, type ChalkEnv } from "../env.ts";
@@ -59,10 +58,13 @@ export async function forwardInstructorWrite(c: Ctx): Promise<Response> {
   // source after 0.1.5 (the pinned 0.1.5 tarball does not); until Chalk's pin includes it, it is named here. Same issuer-from-connection path as every write;
   // the Service re-checks the issuer and can_start_session on the cohort.
   const updateFreeze = (method === 'PUT' || method === 'DELETE') && /^\/admin\/cohorts\/[^/]+\/update-freeze$/.test(url.pathname);
+  // What a class has cost so far (/budgets, read only). The Service admits it in its service-contracts source after
+  // hypeproof-service#727; until Chalk's pin includes it, it is named here. The Service re-checks the issuer and the cohort.
+  const classCost = method === 'GET' && /^\/admin\/cohorts\/[^/]+\/class-cost$/.test(url.pathname);
   // A curriculum project's team (/manage): read the director's projects, replace one team. Not /admin paths, so they are
   // named here rather than in the shared predicate. The Service re-checks the issuer, cohort + profile scope and roster.
   const curriculumTeam = ((method === 'GET' || method === 'POST') && url.pathname === '/v1/curriculum/director/projects') || (method === 'PUT' && /^\/v1\/curriculum\/projects\/[^/]+\/members$/.test(url.pathname));
-  if (!isIssuerAllowedEndpoint(url.pathname, method) && !studentShare && !studentProfile && !distribution && !sectionRevision && !updateFreeze && !curriculumTeam) {
+  if (!isIssuerAllowedEndpoint(url.pathname, method) && !studentShare && !studentProfile && !distribution && !sectionRevision && !updateFreeze && !classCost && !curriculumTeam) {
     return c.json(
       { error: { type: "not_found", message: "not an instructor endpoint", request_id: rid, path: url.pathname } },
       404,

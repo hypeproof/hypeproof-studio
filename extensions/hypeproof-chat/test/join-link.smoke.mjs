@@ -289,6 +289,15 @@ function fakeHost({ activeTurn = false, currentClass, answer = false } = {}) {
   await refused("another class", { type: "connectCourse", token: code("other-class"), joinClass: "dental-0729" });
   respond = () => new Response(JSON.stringify({ error: "invalid_token" }), { status: 401 });
   await refused("Service refusal", { type: "connectCourse", token: code("dental-0729"), joinClass: "dental-0729" });
+  // REQ-B6 — the class is not open yet: the field was emptied, so the sentence asks for the code, not for another press.
+  respond = () => new Response(JSON.stringify({ error: { type: "session_inactive", message: "x" } }), { status: 403 });
+  await refused("class not open", { type: "connectCourse", token: code("dental-0729"), joinClass: "dental-0729" });
+  assert.equal(last().error, "지금은 수업이 열려 있지 않아요. 강사가 수업을 열면 코드를 다시 넣어 주세요.");
+  // The Service's own answer ten minutes before a class with a lesson: "over" would send a child home.
+  const door = JSON.parse(fs.readFileSync(new URL("./fixtures/class-door-answers.json", import.meta.url), "utf8"));
+  respond = () => new Response(JSON.stringify(door.lesson_early), { status: 403 });
+  await refused("class not begun", { type: "connectCourse", token: code("dental-0729"), joinClass: "dental-0729" });
+  assert.match(last().error, /^아직 수업 시작 전이에요\. .*에 시작해요\. 그때 코드를 다시 넣어 주세요\.$/);
   respond = () => { throw new TypeError("network down"); };
   await refused("network failure", { type: "connectCourse", token: code("dental-0729"), joinClass: "dental-0729" });
   respond = () => new Response(JSON.stringify({ profile_id: "x" }), { status: 200 });
@@ -307,7 +316,7 @@ function fakeHost({ activeTurn = false, currentClass, answer = false } = {}) {
   assert.equal(last().error, "다른 오류"); assert.equal(last().errorAt, undefined);
   page.error = undefined; await page.handle({ type: "joinLinkDismiss" });
   assert.equal(last().errorAt, undefined);
-  assert.equal(refusals.length, 8);
+  assert.equal(refusals.length, 10);
   ok("StartPage: every code refusal is marked for the code field and is never a toast; other errors are not");
 
   stored = code("stored-class");

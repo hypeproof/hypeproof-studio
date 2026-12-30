@@ -6,8 +6,10 @@
 # Wraps studio-dev.py; never touches production values.
 # --vault <path>   explicit path to the curriculum_wiki vault for Chalk knowledge import.
 #                  Falls back to CHALK_VAULT_PATH env var, then auto-detects sibling repo paths.
-# --profile <id>   override the default review profile (default: the grades 3-4 kids track,
-#                  read from the Service registry by scripts/service-profile.mjs).
+# --profile <id>   override the default review profile (default: the Service's neutral adult website
+#                  template, chosen by scripts/review-pr-profiles.mjs; no customer ID).
+#                  A role name selects a neutral template instead of an ID: `adult` (the default) or
+#                  `kids` (minor rules; instructor surfaces only, no learner seats; #5395).
 # --cohort <id>    override the default review cohort (default: derived from --profile's file).
 #                  If --profile is given without --cohort the cohort is read from that profile file.
 # --no-app         stop before launching the Dev app (step 5); keep the local server running.
@@ -16,6 +18,9 @@
 # --chalk-pr <N>   the same, from pull request N of hypeproof-chalk.
 # --no-chalk       do not install Chalk into the Dev app. --with-chalk: a missing checkout fails.
 #                  Use for automated pre-flight checks (set_inputs → save_plan flow) without a GUI.
+# --ops            (needs --student-session) review instructor ops surfaces: the instructor token carries
+#                  classroom operations scopes, the local D1 gets the classroom migrations, and a class run
+#                  with two synthetic seats is configured on the review session (#5355). Local only.
 set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -34,6 +39,7 @@ CHALK_FLAG=""
 CHALK_WT=""
 DEV_APP_PID=""
 STUDENT_SESSION=0
+OPS=0
 
 if [[ -z "$INPUT" ]]; then
   echo "Usage: bash scripts/review-pr.sh <PR-number-or-branch> [--provider claude|codex|service] [--vault <path>] [--profile <id>] [--cohort <id>] [--no-app] [--student-session] [--chalk-ref <branch> | --chalk-pr <N>] [--with-chalk | --no-chalk]" >&2
@@ -49,6 +55,7 @@ while [[ $# -gt 0 ]]; do
     --no-app) NO_APP=1; shift ;;
     --after) AFTER_SCRIPT="$2"; shift 2 ;;
     --student-session) STUDENT_SESSION=1; shift ;;
+    --ops) OPS=1; shift ;;
     --chalk-ref) CHALK_REF_ARG="$2"; shift 2 ;;
     --chalk-pr)
       [[ "$2" =~ ^[0-9]+$ ]] || { echo "--chalk-pr needs a PR number: $2" >&2; exit 1; }
@@ -58,6 +65,11 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
+
+if [[ "$OPS" -eq 1 ]] && [[ "$STUDENT_SESSION" -ne 1 ]]; then
+  echo "ERROR: --ops needs --student-session: the class run is configured on the review session." >&2
+  exit 1
+fi
 
 # ── Pre-flight checks (before any network calls) ──────────────────────────────
 if lsof -iTCP:"$WRANGLER_PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
@@ -125,19 +137,20 @@ cleanup() {
   # Studio dev creates the state folder after step 1.5; resolve it now so the wait and removal see it.
   refresh_state_dir_real
   service_stop
-  # Close Dev app: request quit by bundle ID (graceful), then wait up to 15 s.
-  # The launcher PID (start_new_session=True) may already be gone; rely on bundle ID.
+  # Close Dev app: ask the copy in this review's state folder to quit, then wait up to 15 s.
+  # The launcher PID (start_new_session=True) may already be gone; rely on the copy's path.
   if [[ -n "${STATE_HASH:-}" ]]; then
-    DEV_BUNDLE_ID="ai.hypeproof.studio.dev.$STATE_HASH"
-    echo "Requesting quit: $DEV_BUNDLE_ID"
-    osascript -e "quit app id \"$DEV_BUNDLE_ID\"" 2>/dev/null || true
+    if [[ -n "$STATE_DIR_REAL" ]]; then
+      echo "Requesting quit: $STATE_DIR_REAL/HypeProof Studio Dev.app"
+      request_dev_app_quit "$STATE_DIR_REAL/HypeProof Studio Dev.app"
+    fi
     # Also send SIGTERM to the launcher PID as a secondary signal (harmless if gone).
     [[ -n "${DEV_APP_PID:-}" ]] && kill "${DEV_APP_PID}" 2>/dev/null || true
     _QUIT_WAITED=0
     while [[ $_QUIT_WAITED -lt 15 ]]; do
       sleep 1
       _QUIT_WAITED=$(( _QUIT_WAITED + 1 ))
-      # App is gone when no process with that bundle ID remains.
+      # App is gone when no process of this state folder remains.
       if [[ -z "$(dev_app_pids "$STATE_DIR_REAL")" ]]; then
         break
       fi
@@ -294,6 +307,12 @@ ENVIRONMENT="dev"
 LLM_PROVIDER="anthropic"
 EOF
 echo "Created $DEV_VARS with local random signing secret."
+if [[ "$OPS" -eq 1 ]]; then
+  echo 'HPS_CLASSROOM_OPS="enabled"' >> "$DEV_VARS"
+  # Lesson settings are refused (503 lesson_bindings_not_enforced) unless the Service enforces bindings (#5380).
+  echo 'HPS_LESSON_BINDINGS="enforce"' >> "$DEV_VARS"
+  echo "--ops: classroom operations and lesson bindings enabled in the local .dev.vars."
+fi
 
 # Worker deps
 
@@ -301,6 +320,38 @@ echo "Created $DEV_VARS with local random signing secret."
 # Init D1 (idempotent: schema uses CREATE TABLE IF NOT EXISTS)
 echo "Initialising local D1..."
 (cd "$WORKER_DIR" && npx wrangler d1 execute hypeproof-studio --local --file schema.sql 2>&1 | grep -v "^$\|Reading\|Executing" || true)
+if [[ "$OPS" -eq 1 ]]; then
+  # The classroom migrations newer than schema.sql, as the Service test harness lists them. The local D1 keeps a
+  # record of the ones applied here, and only unrecorded ones are applied, so a re-run on the same D1 succeeds even
+  # for a migration that cannot be applied twice (ALTER TABLE ... ADD COLUMN; #5402).
+  _MIG_NODE=(node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings "$REPO/scripts/review-pr-ops.mjs")
+  _mig_d1() { (cd "$WORKER_DIR" && npx wrangler d1 execute hypeproof-studio --local "$@"); }
+  if ! _mig_d1 --command "$("${_MIG_NODE[@]}" ledger-sql create)" >/dev/null 2>&1; then
+    echo "ERROR: --ops: could not create the migration record in the local D1" >&2
+    exit 1
+  fi
+  _MIG_APPLIED_JSON="$(mktemp "$WORKTREE_DIR/.mig-record-XXXXXX")"
+  if ! _mig_d1 --json --command "$("${_MIG_NODE[@]}" ledger-sql select)" >"$_MIG_APPLIED_JSON" 2>/dev/null; then
+    echo "ERROR: --ops: could not read the migration record from the local D1" >&2
+    exit 1
+  fi
+  OPS_MIGRATIONS="$("${_MIG_NODE[@]}" pending "$WORKER_DIR" "$_MIG_APPLIED_JSON")"
+  rm -f "$_MIG_APPLIED_JSON"
+  [[ -n "$OPS_MIGRATIONS" ]] || echo "--ops: classroom migrations already applied to this local D1"
+  while IFS= read -r _MIGRATION; do
+    [[ -n "$_MIGRATION" ]] || continue
+    _NAME="$(basename "$_MIGRATION" .sql)"
+    if ! _mig_d1 --file "$_MIGRATION" >/dev/null 2>&1; then
+      echo "ERROR: --ops: classroom migration failed: ${_NAME}.sql (not recorded)" >&2
+      exit 1
+    fi
+    if ! _mig_d1 --command "$("${_MIG_NODE[@]}" ledger-sql record "$_NAME")" >/dev/null 2>&1; then
+      echo "ERROR: --ops: classroom migration ${_NAME}.sql applied but could not be recorded" >&2
+      exit 1
+    fi
+    echo "--ops: applied ${_NAME}.sql"
+  done <<< "$OPS_MIGRATIONS"
+fi
 
 # Migrations are NOT applied here: schema.sql is the cumulative snapshot and
 # AT-33 asserts schema.sql == applying all migrations in order (same DDL).
@@ -397,9 +448,22 @@ echo "=== [4/6] Instructor token ==="
 # Default review profile and cohort. Override with --profile / --cohort.
 # Reading all *.ts files with grep -m1 emits one line per file; instead we
 # read only the specific profile file so the value is always exactly one line.
-service_profile() { (cd "$WORKTREE_DIR" && node --import @hypeproof/service-testkit/test/harness/loader.mjs --experimental-strip-types --no-warnings scripts/service-profile.mjs "$1"); }
-DEFAULT_PROFILE="$(service_profile kids-lower)"
-DEFAULT_COHORT="$(service_profile kids-cohort)"
+# The default is a neutral execution template, not a customer profile: the cohort and profile appear on screen
+# and in every capture (#5394). The selector comes from this checkout ($REPO), like the other review helpers.
+review_profile() { node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings "$REPO/scripts/review-pr-profiles.mjs" "$WORKER_DIR" "$1" "$2"; }
+# Default role `adult` (testkit 0.1.17): a children's template no longer seats a learner in its own cohort, so the
+# kids role cannot run the student side of a review; it stays available as `--profile kids`.
+DEFAULT_PROFILE="$(review_profile adult profile)"
+DEFAULT_COHORT="$(review_profile adult cohort)"
+# --profile kids|adult (#5395): a review role name instead of a profile ID. The role gives the profile and, unless
+# --cohort is given, its cohort; both are neutral execution templates.
+REVIEW_ROLE_NAMES="$(node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings "$REPO/scripts/review-pr-profiles.mjs" "$WORKER_DIR" roles)"
+if [[ -n "$REVIEW_PROFILE_ARG" ]] && grep -qxF -- "$REVIEW_PROFILE_ARG" <<<"$REVIEW_ROLE_NAMES"; then
+  REVIEW_ROLE="$REVIEW_PROFILE_ARG"
+  REVIEW_PROFILE_ARG="$(review_profile "$REVIEW_ROLE" profile)"
+  [[ -n "$REVIEW_COHORT_ARG" ]] || REVIEW_COHORT_ARG="$(review_profile "$REVIEW_ROLE" cohort)"
+  echo "Review role: $REVIEW_ROLE"
+fi
 
 if [[ -n "$REVIEW_PROFILE_ARG" ]]; then
   PROFILE_ID="$REVIEW_PROFILE_ARG"
@@ -440,12 +504,15 @@ _ISSUE_ARGS=()
 if [[ "${STUDENT_SESSION:-0}" -eq 1 ]]; then
   _ISSUE_ARGS+=(--can-start-session --max-session-hours 3)
 fi
+if [[ "$OPS" -eq 1 ]]; then
+  _ISSUE_ARGS+=(--review-ops)
+fi
 TOKEN_JSON_TMP="$(umask 077; mktemp "$WORKTREE_DIR/.issuer-token-XXXXXX")"
 TOKEN_ERR_TMP="$(umask 077; mktemp "$WORKTREE_DIR/.issuer-token-err-XXXXXX")"
 # The helper comes from this checkout ($REPO), not the PR worktree: older PR branches lack it.
 if ! HPS_SIGNING_SECRET="$LOCAL_SECRET" bash "$REPO/scripts/review-pr-issue-token.sh" \
   "$WORKER_DIR" "$TOKEN_JSON_TMP" "$TOKEN_ERR_TMP" \
-  --instructor "jy-review-$$" \
+  --instructor "review-instructor-$$" \
   --cohorts "$COHORT_ID" \
   --profiles "$PROFILE_ID" \
   --max-hours 4 --days 1 \
@@ -499,6 +566,23 @@ if ! [[ "$DRAFT_HTTP_STATUS" =~ ^2 ]]; then
 fi
 rm -f "$DRAFT_RESP_FILE"
 echo "Draft created: cohort=${COHORT_ID} course=${DRAFT_COURSE}"
+
+# ── Step 4.6: class run for ops surfaces (--ops only) ─────────────────────────
+# Opens the review session here instead of after the Dev app launch, because the run is configured on it.
+if [[ "$OPS" -eq 1 ]]; then
+  echo ""
+  echo "=== [4.6/6] Class run (--ops) ==="
+  if [[ -z "${ISSUER_TOKEN_FILE:-}" ]]; then
+    echo "ERROR: --ops: no instructor token file; the class run cannot be configured." >&2
+    exit 1
+  fi
+  node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings \
+    "$REPO/scripts/review-pr-ops.mjs" setup "$WORKER_DIR" "http://127.0.0.1:${WRANGLER_PORT}" \
+    "$ISSUER_TOKEN_FILE" "$COHORT_ID" "$PROFILE_ID" "${WORKTREE_DIR}/student-token.txt"
+  if [[ -s "${WORKTREE_DIR}/student-token.txt" ]]; then
+    echo "[+] Student token written to ${WORKTREE_DIR}/student-token.txt"
+  fi
+fi
 
 # ── Step 5: Dev app (skipped when --no-app) ───────────────────────────────────
 if [[ "$NO_APP" -eq 1 ]]; then
@@ -609,7 +693,7 @@ print(hashlib.sha256(str(Path(sys.argv[1]).resolve()).encode()).hexdigest()[:12]
   echo "When done reviewing, press Ctrl+C to clean up."
 
   # ── Student session (--student-session only) ─────────────────────────────────
-  if [[ "$STUDENT_SESSION" -eq 1 ]] && [[ -n "${ISSUER_TOKEN_FILE:-}" ]]; then
+  if [[ "$STUDENT_SESSION" -eq 1 ]] && [[ "$OPS" -eq 0 ]] && [[ -n "${ISSUER_TOKEN_FILE:-}" ]]; then
     echo ""
     echo "[+] Opening student session..."
     _STUDENT_RESP_TMP="$(mktemp "$WORKTREE_DIR/.student-resp-XXXXXX.json")"

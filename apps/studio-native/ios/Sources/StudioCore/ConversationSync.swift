@@ -52,10 +52,21 @@ public struct SharedRequest: Codable, Identifiable, Equatable, Sendable {
         let now = Date().timeIntervalSince1970 * 1000
         return SharedRequest(id: UUID().uuidString.lowercased(), text: checked, status: "local", created_at: now, updated_at: now)
     }
-    public static func checkedText(_ text: String) throws -> String {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw StudioError.message("4,000자 이내로 적어 주세요. 이모지는 길이에 따라 여러 글자로 셀 수 있어요.") }
+    private static func normalized(_ text: String) -> String {
         var value = text.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
         while value.contains("  ") { value = value.replacingOccurrences(of: "  ", with: " ") }
+        return value
+    }
+    /// Why Send is blocked for a draft that is too long, or nil. Counts as checkedText does.
+    public static func lengthNotice(for text: String) -> String? {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let count = normalized(text).utf16.count
+        guard count > 4000 else { return nil }
+        return "4,000자 이내로 적어 주세요. 지금 \(count / 1000),\(String(format: "%03d", count % 1000))자예요."
+    }
+    public static func checkedText(_ text: String) throws -> String {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw StudioError.message("4,000자 이내로 적어 주세요. 이모지는 길이에 따라 여러 글자로 셀 수 있어요.") }
+        let value = normalized(text)
         guard !value.isEmpty, value.utf16.count <= 4000, !value.contains("\0") else { throw StudioError.message("4,000자 이내로 적어 주세요. 이모지는 길이에 따라 여러 글자로 셀 수 있어요.") }
         return value
     }
@@ -185,6 +196,19 @@ public struct AccountTokens: Codable, Sendable {
     public let refresh_token: String
     public let expires_in: Double
     public let session_id: String
+}
+/// What the person hears when an account deletion did not end with the Service's confirmation.
+public enum AccountDeletionFailure {
+    /// Only a clear refusal proves that the account is still there. A lost answer, a server or gateway error, and a
+    /// sign-in the Service no longer knows can all come after the deletion.
+    public static func message(requestSent: Bool, error: Error) -> String {
+        if !requestSent || refused(error) { return "계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요." }
+        return "계정이 삭제됐는지 확인하지 못했어요. 인터넷을 확인하고, 아직 로그인되어 있으면 다시 눌러 주세요."
+    }
+    private static func refused(_ error: Error) -> Bool {
+        guard case SyncFailure.http(let status, _) = error else { return false }
+        return (400..<500).contains(status) && status != 401 && status != 408
+    }
 }
 public enum SyncFailure: Error, LocalizedError {
     case http(Int, String), invalidResponse

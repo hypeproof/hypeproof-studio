@@ -24,3 +24,21 @@ choice='대화 지우기';const beforeFailure=writes.length;await clear.call(hos
 fail=false;await clear.call(host);assert.deepEqual(cleared,['a'],'explicit retry clears original task');
 choice='wait';const scoped=clear.call(host);activeTask='b';release('대화 지우기');await scoped;assert.deepEqual(cleared,['a'],'confirmation never retargets another task');
 console.log('PASS clear history failure feedback, retry and task-scope guards');
+
+// REQ-STUDIO-CLEAR-CHAT-WORDS: the button empties the chat window only, so the dialog says what stays on this computer.
+const stays='지운 대화는 되돌릴 수 없어요. 주고받은 글은 이 컴퓨터에 기록으로 남아요. 만든 파일도 그대로예요.';
+const noRecord='지운 대화는 되돌릴 수 없어요. 이 대화는 이 컴퓨터에 기록으로 남지 않아요. 만든 파일은 그대로예요.';
+let asked;const show=vscode.window.showWarningMessage;
+vscode.window.showWarningMessage=async(question,options,...buttons)=>{asked={question,modal:options.modal,detail:options.detail,buttons};return undefined;};
+const temporary=module.exports.ChatPanelProvider.prototype.inTemporaryTask;
+for(const [name,taskStore,detail] of [
+  ['a class seat (no task workspace)',undefined,stays],
+  ['a personal task',{getView:()=>({activeTaskId:'a'}),isTemporary:()=>false},stays],
+  ['a personal task while another one is temporary',{getView:()=>({activeTaskId:'a'}),isTemporary:id=>id==='b'},stays],
+  ['a "기록 없이 묻기" task',{getView:()=>({activeTaskId:'a'}),isTemporary:id=>id==='a'},noRecord],
+]){
+  asked=undefined;await clear.call({...host,currentTaskStore:()=>taskStore,inTemporaryTask:temporary});
+  assert.deepEqual({...asked,buttons:[...asked.buttons]},{question:'이 대화를 대화창에서 지울까요?',modal:true,detail,buttons:['대화 지우기']},name);
+}
+vscode.window.showWarningMessage=show;
+console.log('PASS clear history words: the record on this computer stays, except for a "기록 없이 묻기" task');

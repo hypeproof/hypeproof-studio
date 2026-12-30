@@ -10829,6 +10829,9 @@
         },
         {
           "path": "chalk/src/ui/learn.html"
+        },
+        {
+          "path": "chalk/src/lib/forced-colors.css"
         }
       ]
     },
@@ -10846,6 +10849,9 @@
         },
         {
           "path": "chalk/test/control-boundary.test.mjs"
+        },
+        {
+          "path": "chalk/test/forced-colors.browser.mjs"
         }
       ]
     },

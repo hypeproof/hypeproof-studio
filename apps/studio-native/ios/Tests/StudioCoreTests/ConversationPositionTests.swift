@@ -41,4 +41,68 @@ final class ConversationPositionTests: XCTestCase {
         XCTAssertEqual(ConversationPosition.decide(previous: before, next: peer, reading: false, ownSend: false), .showLatest,
                        "Someone already at the bottom keeps following the tail.")
     }
+
+    /// Replays layout reports (top of the content, its height) in a 450.7 pt viewport, as the view does.
+    private struct Replay {
+        var state = ConversationPosition.Following(following: true, programmatic: false, scrollPending: false)
+        var y = 0.0, height = 325.0, scrolls = 0
+        mutating func report(y newY: Double, height newHeight: Double) {
+            let result = ConversationPosition.afterLayout(
+                state, moved: abs(newY - y) > 0.5, contentChanged: abs(newHeight - height) > 0.5, atLatest: newY + newHeight - 450.7 <= 48)
+            y = newY; height = newHeight; state = result.state
+            if result.showLatest { state.following = true; state.scrollPending = true }
+        }
+        /// The queued scroll's turn: it runs only while the reader still follows.
+        mutating func turn() {
+            guard state.scrollPending else { return }
+            state.scrollPending = false
+            if state.following { state.programmatic = true; scrolls += 1 }
+        }
+    }
+
+    func test_new_card_is_shown_when_a_short_list_snaps_back_before_the_queued_scroll() {
+        // Nightly run 52035688534: the list stood low after the first answer (188.7 pt), the second card
+        // arrived, and the list went back to its top before the scroll to the card ran.
+        var list = Replay(y: 188.7, height: 282)
+        list.report(y: 188.7, height: 555)
+        XCTAssertTrue(list.state.scrollPending)
+        list.report(y: 0, height: 555)
+        XCTAssertTrue(list.state.following, "Nobody scrolled: the person is still at the latest message.")
+        list.turn()
+        XCTAssertEqual(list.scrolls, 1, "The queued scroll to the card must run.")
+        list.report(y: -104.3, height: 555)
+        XCTAssertEqual(list.state, .init(following: true, programmatic: false, scrollPending: false))
+    }
+
+    func test_reader_movement_without_a_queued_scroll_still_ends_following() {
+        // A scroll without a drag (VoiceOver, the status bar) reports movement at a stable size.
+        var list = Replay(y: -400, height: 850)
+        list.report(y: -100, height: 850)
+        XCTAssertFalse(list.state.following)
+        list.report(y: -100, height: 1000)
+        XCTAssertFalse(list.state.scrollPending, "New content must not pull a reader away.")
+        list.report(y: -549.3, height: 1000)
+        XCTAssertTrue(list.state.following, "Back at the latest message, following starts again.")
+    }
+
+    func test_a_drag_during_the_queued_turn_cancels_the_scroll() {
+        var list = Replay(y: 0, height: 325)
+        list.report(y: 0, height: 555)
+        list.state.following = false // the drag handler
+        list.report(y: 40, height: 555)
+        list.turn()
+        XCTAssertEqual(list.scrolls, 0)
+        XCTAssertFalse(list.state.following)
+    }
+
+    func test_the_apps_own_scroll_is_repeated_when_content_grows_under_it() {
+        var list = Replay(y: 0, height: 325)
+        list.report(y: 0, height: 555); list.turn()
+        XCTAssertTrue(list.state.programmatic)
+        list.report(y: 0, height: 700)
+        XCTAssertTrue(list.state.scrollPending)
+        list.turn(); list.report(y: -249.3, height: 700)
+        XCTAssertEqual(list.scrolls, 2)
+        XCTAssertFalse(list.state.programmatic)
+    }
 }

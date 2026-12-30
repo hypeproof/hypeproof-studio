@@ -88,14 +88,14 @@ function walkInFolder(root: string, rel: string, opts: WalkOptions = {}): PageRe
 /** A page larger than this is not opened: the read blocks Studio, and no page a learner makes here comes near it. */
 export const PAGE_MAX_BYTES = 20 * 1024 * 1024;
 /** The whole file, or null over the limit. The bytes are counted as they come: a file may grow after its size was asked. */
-function readCapped(fd: number): string | null {
+function readCapped(fd: number): Buffer | null {
   if (fs.fstatSync(fd).size > PAGE_MAX_BYTES) return null;
   const parts: Buffer[] = [];
   let total = 0;
   for (;;) {
     const part = Buffer.allocUnsafe(1024 * 1024);
     const n = fs.readSync(fd, part, 0, part.length, null);
-    if (n === 0) return Buffer.concat(parts).toString("utf8");
+    if (n === 0) return Buffer.concat(parts);
     if ((total += n) > PAGE_MAX_BYTES) return null;
     parts.push(part.subarray(0, n));
   }
@@ -107,7 +107,14 @@ function readCapped(fd: number): string | null {
  * directory on the path swapped for a link lands on another inode).
  */
 export function readPageInFolder(root: string, rel: string, opts: WalkOptions = {}): { ok: true; abs: string; text: string } | { ok: false; cause: PageRefusal } {
-  const checked = resolvePageInFolder(root, rel, opts);
+  const read = readChecked(resolvePageInFolder(root, rel, opts));
+  return read.ok ? { ok: true, abs: read.abs, text: read.bytes.toString("utf8") } : read;
+}
+/** The same read for any file of the folder, as bytes (a picture that goes into the learner's saved page). */
+export function readFileInFolder(root: string, rel: string, opts: WalkOptions = {}): { ok: true; abs: string; bytes: Buffer } | { ok: false; cause: PageRefusal } {
+  return readChecked(resolveFileInFolder(root, rel, opts));
+}
+function readChecked(checked: PageResolve): { ok: true; abs: string; bytes: Buffer } | { ok: false; cause: PageRefusal } {
   if (!checked.ok) return checked;
   pageCardSeam.afterCheck?.(checked.abs);
   let fd: number | undefined;
@@ -115,8 +122,8 @@ export function readPageInFolder(root: string, rel: string, opts: WalkOptions = 
     fd = fs.openSync(checked.abs, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.dev !== checked.dev || st.ino !== checked.ino) return { ok: false, cause: "changed" };
-    const text = readCapped(fd);
-    return text === null ? { ok: false, cause: "too-large" } : { ok: true, abs: checked.abs, text };
+    const bytes = readCapped(fd);
+    return bytes === null ? { ok: false, cause: "too-large" } : { ok: true, abs: checked.abs, bytes };
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     return { ok: false, cause: code === "ELOOP" ? "link" : code === "ENOENT" ? "missing" : "changed" };
@@ -220,6 +227,15 @@ export class PageCardRegistry {
     const e = this.entry(taskKey, turnId);
     if (e) e.view = { ...e.view, notice };
   }
+}
+
+/** The bytes of a card's page for a press that takes the page along: the same row, folder and inode rules as 열기. */
+export function cardPage(registry: PageCardRegistry, taskKey: string, turnId: string, rel: string, currentRoot: string | undefined): { root: string; rel: string; html: string } | null {
+  const entry = registry.entry(taskKey, turnId);
+  if (!entry?.view.pages.some((p) => p.path === rel) || !currentRoot) return null;
+  try { if (recordedRoot(currentRoot) !== entry.root) return null; } catch { return null; }
+  const read = readPageInFolder(entry.root, rel, { exactRoot: true });
+  return read.ok ? { root: entry.root, rel, html: read.text } : null;
 }
 
 export type PageCardMessage = { type: "pageCardOpen" | "pageCardReveal"; turnId: string; path: string };

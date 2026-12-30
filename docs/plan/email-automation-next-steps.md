@@ -308,8 +308,8 @@ publish the inert recipe inside Studio and another learner reuses it with their
 own identity and data. Instructors see stage, last activity and blockers without
 recipient rows or credentials. The business objective is class and cohort
 conversion, plus Foundry and the skill store as the paid paths. Studio itself is
-free and invite-only (Lab decisions 2026-11-11 pass sales stop and 2026-11-12
-invite-only); there is no Studio subscription price to benchmark against.
+free for anybody aged 14 or over (Lab decisions 2026-11-11 pass sales stop and
+2026-12-29 free start); there is no Studio subscription price to benchmark against.
 
 For this existing email baseline, default execution is the managed immutable Google
 runner. Learners receive no company IAM or script editing access. Personal script

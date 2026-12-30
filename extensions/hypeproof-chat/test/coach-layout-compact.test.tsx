@@ -42,7 +42,8 @@ const golden = (name: string) => readFileSync(`test/fixtures/coach-layout-head-$
 const norm = (html: string) => html.replace(/:R[0-9a-z]+:/g, ":R:");
 // The host messages a mounted, non-compact panel sent at HEAD 7ea4479f (two of them materialsRequest: the rail card and its composer line).
 // CGP-AGENT-R-031 adds serviceStatusRequest after lowDiskRequest: the busy banner's mount ask (not part of the coach layout).
-const HEAD_POSTED = "materialsRequest,materialsRequest,perfTraceStateRequest,memoryNoticeRequest,accuracyEducationRequest,whatsNewRequest,planFirstRequest,questIntakeRequest,queueState,inboxRequest,turnReviewRequest,pageCardsRequest,missingTaskFolderRequest,lowDiskRequest,serviceStatusRequest,previewRecoveryRequest,helpRequest";
+// REQ-STUDIO-HELP-LIGHT adds helpLightRequest at the end: a remounted panel asks the host for the light it already knows (no network call).
+const HEAD_POSTED = "materialsRequest,materialsRequest,perfTraceStateRequest,memoryNoticeRequest,accuracyEducationRequest,whatsNewRequest,planFirstRequest,questIntakeRequest,queueState,inboxRequest,turnReviewRequest,pageCardsRequest,missingTaskFolderRequest,lowDiskRequest,serviceStatusRequest,previewRecoveryRequest,helpRequest,helpLightRequest";
 
 const item = (over: Partial<MaterialsView["items"][number]>) => ({ kind: "file", detail: "", selected: false, removable: true, origin: "learner", originLabel: "나", ...over }) as MaterialsView["items"][number];
 const VIEW: MaterialsView = {
@@ -284,7 +285,7 @@ t("compact: a malformed block stays prose and the static chips stay", async () =
 t("flag absent: the footer keeps the visible managed-model reason and the 이용권 · 사용량 panel", () => {
   const footer = footerOf(renderToStaticMarkup(<ChatPanel {...(PROPS as never)} messages={CONVERSATION as never} config={managed()} instructor={false} />));
   ok(footer.includes('<small id=') && footer.includes('class="hps-managed-reason"') && !footer.includes("hps-managed-reason hps-sr-only"), "reason drawn as before");
-  ok(footer.includes('<details class="hps-access"'), "usage panel in the footer");
+  ok(footer.includes('<details class="hps-conversation-settings">') && footer.includes('<section class="hps-access hps-access-embedded"'), "usage panel in the footer, in the closed settings row of a class seat");
 });
 // A class seat whose ledger is confirmed: the header chip (AccessHeader) is drawn and says what is left.
 const CONFIRMED = { status: "ready", selected: "f1", view: { configured: true, required: false, as_of: "2026-11-12T00:00:00Z", choices: [
@@ -319,7 +320,7 @@ t("flag absent: the automation seat keeps the panel and the \"대화 설정 · �
 t("compact: a usage panel the learner must act on (이용권 not chosen yet) stays in the footer", () => {
   const required = { status: "ready", selected: null, view: { configured: true, required: true, choices: [], as_of: "2026-11-12T00:00:00Z" } };
   const footer = footerOf(renderToStaticMarkup(<ChatPanel {...(PROPS as never)} messages={CONVERSATION as never} config={managed("compact", required)} instructor={false} />));
-  ok(footer.includes('<details class="hps-access"'), "still drawn, as the funding choice blocks sending");
+  ok(footer.includes('<details class="hps-conversation-settings" open="">') && footer.includes('<section class="hps-access hps-access-embedded"'), "still drawn, and the settings row is open, as the funding choice blocks sending");
 });
 t("compact: a stopped turn makes no chips and keeps its (possibly cut-off) last line in the bubble", async () => {
   const cut = `설명\n${H}\n→ 제목을 더 크`;
@@ -401,10 +402,6 @@ t("compact: a running-process card with a folder and no address still names the 
   const css = readFileSync("webview-ui/src/chatDetails.css", "utf8");
   ok(/\.hps-running-processes\[data-coach-layout="compact"\] \.hps-shell-purpose \{[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/.test(css), "the purpose ellipsizes");
   ok(/\.hps-running-processes\[data-coach-layout="compact"\] \.hps-process-title \{[^}]*min-width: 0;/.test(css), "the title can shrink");
-});
-t("compact: the instructor console never takes the layout", () => {
-  const html = renderToStaticMarkup(<ChatPanel {...(PROPS as never)} messages={CONVERSATION as never} config={config("compact")} instructor={true} />);
-  ok(!html.includes("data-coach-layout"), "no layout attribute");
 });
 t("compact: a running-process card is one row; the heading and state stay for screen readers", () => {
   const entries = [{ id: "live:1", purpose: "미리보기 서버", kind: "preview", folder: "site", address: "127.0.0.1:1", state: "running" }] as never;
