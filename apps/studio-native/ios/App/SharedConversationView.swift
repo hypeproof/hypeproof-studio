@@ -653,12 +653,12 @@ struct SharedConversationView: View {
                                 HStack {
                                     Spacer()
                                     Button {
-                                        voice.stop(); model.startEdit(message.id); focused = true
+                                        voice.stop(); model.press(.startEdit(message.id)); focused = true
                                     } label: {
                                         Label("메시지 수정", systemImage: "pencil")
                                     }
                                     .buttonStyle(.studio(.quiet)).padding(.trailing, -10)
-                                    .disabled(!model.canEditMessage(message.id))
+                                    .disabled(!model.canEditMessage(message.id) || model.afterRead == .startEdit(message.id))
                                     .accessibilityIdentifier("editMessage")
                                 }
                             }
@@ -750,18 +750,18 @@ struct SharedConversationView: View {
                             if model.isReflection && request.outstanding {
                                 Button {
                                     voice.stop(); voiceRequestID = nil; voiceCompletionWaitStarted = nil
-                                    model.stopReflection()
+                                    model.press(.stop(request.id))
                                 } label: {
                                     // Nothing runs after a failed send: this press only puts the words back into the message box.
                                     if offersResend && !model.stoppingReflection { Text("입력란에 가져오기") }
-                                    else { Label(model.stoppingReflection ? "중지 확인 중" : "답변 중지", systemImage: "stop.fill") }
+                                    else { Label(model.stoppingReflection || model.afterRead == .stop(request.id) ? "중지 확인 중" : "답변 중지", systemImage: "stop.fill") }
                                 }
-                                .buttonStyle(.studio(offersResend ? .quiet : .secondary)).padding(.leading, offersResend ? -10 : 0).disabled(!model.canStopReflection)
+                                .buttonStyle(.studio(offersResend ? .quiet : .secondary)).padding(.leading, offersResend ? -10 : 0).disabled(!model.canStopReflection || model.afterRead == .stop(request.id))
                                 .accessibilityIdentifier("sharedResponseStop")
                             }
-                            if !model.isReflection && request.status == "pending" { Button("대기 중인 요청 취소") { model.cancelPending() }.buttonStyle(.studio(.secondary)).disabled(model.busy || model.syncing) }
+                            if !model.isReflection && request.status == "pending" { Button(model.afterRead == .cancelRequest(request.id) ? "취소하는 중" : "대기 중인 요청 취소") { model.press(.cancelRequest(request.id)) }.buttonStyle(.studio(.secondary)).disabled(model.busy || model.afterRead == .cancelRequest(request.id)) }
                         if model.isReflection && request.status == "running" && Date().timeIntervalSince1970 * 1000 - request.updated_at > 120000 {
-                                Button("완료되지 않은 요청 정리") { model.recoverReflection() }.buttonStyle(.studio(.secondary)).disabled(model.busy || model.syncing)
+                                Button(model.afterRead == .recover(request.id) ? "정리하는 중" : "완료되지 않은 요청 정리") { model.press(.recover(request.id)) }.buttonStyle(.studio(.secondary)).disabled(model.busy || model.afterRead == .recover(request.id))
                             }
                         }.padding(.vertical, 8)
                     }
@@ -931,8 +931,8 @@ struct SharedConversationView: View {
                 HStack {
                     Text("보낸 메시지 수정 중").font(.subheadline).foregroundStyle(StudioToken.secondaryText)
                     Spacer()
-                    Button("수정 취소") { voice.stop(); model.cancelEdit(); focused = true }.buttonStyle(.studio(.quiet))
-                        .disabled(model.busy || model.syncing).accessibilityIdentifier("cancelMessageEdit")
+                    Button("수정 취소") { voice.stop(); model.press(.cancelEdit); focused = true }.buttonStyle(.studio(.quiet))
+                        .disabled(model.busy || model.afterRead == .cancelEdit).accessibilityIdentifier("cancelMessageEdit")
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -1096,7 +1096,7 @@ struct SharedConversationView: View {
         Button { voice.stop(); model.checkAgain() } label: {
             Label("대화 다시 확인", systemImage: "arrow.clockwise")
         }
-        .buttonStyle(.studio(offersResend ? .quiet : .secondary)).padding(.leading, offersResend ? -10 : 0).disabled(model.busy || model.syncing)
+        .buttonStyle(.studio(offersResend ? .quiet : .secondary)).padding(.leading, offersResend ? -10 : 0).disabled(model.busy)
         .accessibilityIdentifier("retryConversationSync")
     }
     @ViewBuilder private var status: some View {
@@ -1108,8 +1108,8 @@ struct SharedConversationView: View {
         }
         #endif
         if model.loggingOut { ProgressView("계정 확인을 마치고 로그아웃하는 중이에요.").font(.subheadline).accessibilityIdentifier("sharedLoggingOut") }
-        // A quiet periodic read (no sync progress) keeps this button in place and only
-        // disables it. Removing it moved every row above it by its height each poll, so a
+        // A quiet periodic read (no sync progress) keeps this button in place and on: a press
+        // during the read shows progress and is done after it. Removing it moved every row above it by its height each poll, so a
         // tap meant for "다시 보내기" could land on "답변 중지" (#4432, run 45011755448).
         if model.signedIn && model.error != nil && !model.showsSyncProgress && !model.loggingOut {
             if offersResend { checkAgain } else { problem { checkAgain } }
