@@ -23,6 +23,7 @@ const bundle = await build({
     "export { ChalkContractHost } from './src/chalkContract';",
     "export { restoreInitialSurface } from './src/initialSurface';",
     "export * as Seat from './src/instructorSeatChoice';",
+    "export { REHEARSAL_RETURN_KEY } from './src/rehearsalSeat';",
   ].join('\n'), resolveDir: ext, loader: 'ts' },
   bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false, logLevel: 'error',
 });
@@ -48,8 +49,8 @@ const unref = fn => (...a) => { const t = fn(...a); t?.unref?.(); return t; };
 const mod = { exports: {} };
 vm.runInNewContext(bundle.outputFiles[0].text, { module: mod, exports: mod.exports, require: id => (id === 'vscode' ? vscode : require(id)), console, Buffer, process, crypto: globalThis.crypto, Response, URL, AbortController, AbortSignal, setTimeout: unref(setTimeout), clearTimeout, setInterval: unref(setInterval), clearInterval,
   __filename: path.join(ext, 'src/extension.ts'), __dirname: ext, TextEncoder, TextDecoder, structuredClone, queueMicrotask, performance, URLSearchParams, Headers, Request, fetch: async () => new Response('{}', { status: 200 }) });
-const { ChatPanelProvider, ISSUER_TOKEN_KEY, TOKEN_KEY, ChalkContractHost, restoreInitialSurface, Seat } = mod.exports;
-assert.ok(ChatPanelProvider && ISSUER_TOKEN_KEY && TOKEN_KEY && ChalkContractHost && restoreInitialSurface && Seat, 'bundle exports');
+const { ChatPanelProvider, ISSUER_TOKEN_KEY, TOKEN_KEY, ChalkContractHost, restoreInitialSurface, Seat, REHEARSAL_RETURN_KEY } = mod.exports;
+assert.ok(ChatPanelProvider && ISSUER_TOKEN_KEY && TOKEN_KEY && ChalkContractHost && restoreInitialSurface && Seat && REHEARSAL_RETURN_KEY, 'bundle exports');
 
 const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
 const LIVE = `${b64({ u: 'learner-1', c: 'cohort-1', p: 'profile-1', exp: Math.floor(Date.now() / 1000) + 3600 })}.sig`;
@@ -72,10 +73,12 @@ function instructorMode(verdict) {
 }
 
 /** A provider with the real prototype and a real ChalkContractHost on a recording bus. `reads`/`writes` log secret access. */
-function seat({ secrets, profile = personal, verdict = true, run = 'chalk-extension' }) {
+function seat({ secrets, profile = personal, verdict = true, run = 'chalk-extension', choice }) {
   const store = new Map(Object.entries(secrets));
   const reads = [];
   const global = new Map();
+  // #5424 — a seat choice saved before this start (no account signed in: accountId null).
+  if (choice) global.set(Seat.SEAT_CHOICE_KEY, { choice, accountId: null });
   const posts = [];
   const context = {
     subscriptions: [], extensionUri: toUri('/ext'), extensionPath: '/ext', extension: { packageJSON: {} },
@@ -210,6 +213,41 @@ async function start({ decision = 'absent', storedIssuer, bound = false, decide 
   commands.length = 0;
   await s.h.refreshAfterReturn();
   check('N3', 'refreshAfterReturn still activates a returned instructor once', activations() === 1, `activations=${activations()}`);
+}
+
+// R1–R3 — #5424: an instructor seat saved before the start. Inside a rehearsal the start gives the learner role; with
+// no rehearsal it gives the instructor panel (#5409 stays). The start runs through restoreInitialSurface, then the
+// panel's first config shows which screen the window draws.
+const lastConfig = s => [...s.posts].reverse().find(m => m.type === 'config')?.config;
+const screenOf = c => (!c ? 'none' : c.chalkInstructorTab ? 'chalk-notice' : !c.profile && !c.activity ? 'learner-start' : 'learner-chat');
+async function savedSeatStart({ rehearsal, learner }) {
+  const secrets = { [ISSUER_TOKEN_KEY]: ISSUER };
+  if (rehearsal) secrets[REHEARSAL_RETURN_KEY] = 'synthetic-held-return';
+  if (learner) secrets[TOKEN_KEY] = LIVE;
+  const s = seat({ secrets, choice: 'instructor' });
+  commands.length = 0; s.posts.length = 0;
+  const events = await start({ storedIssuer: ISSUER, decide: () => s.h.decideInstructorSeatWithoutView() });
+  const atStart = activations();
+  await s.h.postConfig();
+  return { s, events, atStart, screen: screenOf(lastConfig(s)), stored: s.h.context.globalState.get(Seat.SEAT_CHOICE_KEY) };
+}
+{
+  // R1 — inside a rehearsal (a held return and the rehearsal learner token): the learner role, not the saved instructor seat.
+  const r = await savedSeatStart({ rehearsal: true, learner: true });
+  check('R1a', 'saved instructor seat + rehearsal: the start activates no Chalk panel', r.atStart === 0 && activations() === 0, `at start=${r.atStart} after config=${activations()}`);
+  check('R1b', 'saved instructor seat + rehearsal: the first screen is the learner chat', r.screen === 'learner-chat', `screen=${r.screen}`);
+  check('R1c', 'the rehearsal start keeps the saved choice for after the rehearsal', r.stored?.choice === 'instructor', `stored=${JSON.stringify(r.stored)}`);
+}
+{
+  // R2 — no rehearsal, same saved seat and credentials: the instructor panel at start (#5409).
+  const r = await savedSeatStart({ rehearsal: false, learner: true });
+  check('R2a', 'saved instructor seat, no rehearsal: the start activates the Chalk panel once', r.atStart === 1, `at start=${r.atStart}`);
+  check('R2b', 'saved instructor seat, no rehearsal: the first screen is the Chalk tab notice', r.screen === 'chalk-notice', `screen=${r.screen}`);
+}
+{
+  // R3 — no rehearsal and no learner token: still the instructor panel at start.
+  const r = await savedSeatStart({ rehearsal: false, learner: false });
+  check('R3', 'saved instructor seat, no rehearsal, no learner token: the instructor panel at start', r.atStart === 1 && r.screen === 'chalk-notice', `at start=${r.atStart} screen=${r.screen}`);
 }
 
 // A1–A3 — 강사 모드 열기 with account sign-in off: the sentence, its one button, and the token entry it opens.
