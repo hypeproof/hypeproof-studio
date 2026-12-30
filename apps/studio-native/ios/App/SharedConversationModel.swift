@@ -85,7 +85,7 @@ private struct SharedCacheFile: Codable {
     @Published private var guestDraft = GuestDraft()
     private var guestDraftReadable = true
     private var guestDraftFailure: String?
-    @Published private(set) var signedIn = false
+    @Published private(set) var signedIn = false { didSet { if !signedIn { afterRead = nil } } }
     @Published private(set) var approvalEntryVisible = false
     @Published private(set) var conversations: [SharedConversation] = []
     @Published private(set) var entries: [String: ConversationCache] = [:]
@@ -96,6 +96,11 @@ private struct SharedCacheFile: Codable {
     @Published private(set) var displayName: String?
     @Published private(set) var loggingOut = false
     @Published private(set) var stoppingReflection = false
+    /// What the person pressed while the conversation was being read.
+    /// Stop, cancel and recover name the request they were pressed for.
+    enum Press: Equatable { case check, stop(String), cancelRequest(String), recover(String), startEdit(String), cancelEdit }
+    /// Kept until that read has ended, then done once. The screen shows meanwhile that it is on its way.
+    @Published private(set) var afterRead: Press?
     private var reflectionCredential: Task<String, Error>?
     private var responseGeneration = UUID()
     private var stoppedResponse: (generation: UUID, requestID: String, accountID: String, sessionID: String, failure: String?)?
@@ -892,7 +897,7 @@ private struct SharedCacheFile: Codable {
     var title: String { conversations.first { $0.id == selected }?.title ?? "대화 이어가기" }
     var canStopReflection: Bool {
         signedIn && accountStorageReady && cacheReadable && isReflection && !stoppingReflection
-            && !syncing && (reflectionCredential != nil || !busy) && cache.request?.outstanding == true
+            && (reflectionCredential != nil || !busy) && cache.request?.outstanding == true
     }
     var canSend: Bool { !stoppingReflection && signedIn && cacheReadable && conversations.contains(where: { $0.id == selected }) && cache.request?.outstanding != true && !busy }
     var sendingCurrentRequest: Bool {
@@ -1064,7 +1069,7 @@ private struct SharedCacheFile: Codable {
         catch { self.error = error.localizedDescription; return false }
     }
     func choose(_ id: String?) {
-        selected = id; contextFeedback.clear(); error = nil
+        selected = id; afterRead = nil; contextFeedback.clear(); error = nil
         if let id { conversationModel(id).choose() }
         refresh()
     }
@@ -1193,7 +1198,26 @@ private struct SharedCacheFile: Codable {
     }
     func refresh() { Task { await synchronize() } }
     /// The person pressed a button that reads the conversation again.
-    func checkAgain() { contextFeedback.checkedByHand(); refresh() }
+    func checkAgain() { contextFeedback.checkedByHand(); press(.check) }
+    /// A read never takes a press away: it is done right after the read, never beside it. A newer press replaces it.
+    func press(_ press: Press) {
+        guard syncing else { afterRead = nil; perform(press); return }
+        afterRead = press
+        if press == .check { showsSyncProgress = true }
+        // Words that still wait behind this read were not sent yet, so stopping keeps them here.
+        if case .stop = press, queuedSend != nil { queuedSend = nil; notice = "" }
+    }
+    /// The read may have brought another request, for example one sent from the person's other device. A press never reaches that one.
+    private func perform(_ press: Press) {
+        switch press {
+        case .check: refresh()
+        case .stop(let id): if cache.request?.id == id { stopReflection() }
+        case .cancelRequest(let id): if cache.request?.id == id { cancelPending() }
+        case .recover(let id): if cache.request?.id == id { recoverReflection() }
+        case .startEdit(let id): startEdit(id)
+        case .cancelEdit: cancelEdit()
+        }
+    }
     private func synchronize(automatic: Bool = false) async {
         guard signedIn, cacheReadable, visible, !busy, !syncing, !stoppingReflection else { return }
         guard !automatic || !isReflection || !personalHistoryNeedsRetry else { return }
@@ -1225,13 +1249,20 @@ private struct SharedCacheFile: Codable {
                 if epoch == attempt, visible, selected == queued.id,
                    entries[queued.id]?.request?.id == queued.requestID { retry() }
             }
+            if let press = afterRead {
+                var staysWhileAway: Bool { switch press { case .stop, .cancelRequest: true; default: false } }
+                if epoch != attempt || loggingOut { afterRead = nil }
+                else if visible { afterRead = nil; perform(press) }
+                // The app left the screen meanwhile. The read on coming back does these, if their request is still the same.
+                else if !staysWhileAway { afterRead = nil }
+            }
         }
         do {
             let credential = try await token()
 #if DEBUG
             // Isolated logout/progress journeys hold HTTP for deliberate UI
             // actions. Release and every other scenario retain the 25s limit.
-            let personal = try await service.reflection(credential, timeout: (NativeJourneyFixture.logoutSync || NativeJourneyFixture.pendingAnswer) ? 90 : 25)
+            let personal = try await service.reflection(credential, timeout: (NativeJourneyFixture.logoutSync || NativeJourneyFixture.pendingAnswer || NativeJourneyFixture.retryHistory) ? 90 : 25)
 #else
             let personal = try await service.reflection(credential)
 #endif
@@ -1350,14 +1381,14 @@ private struct SharedCacheFile: Codable {
         })
     }
     func canEditMessage(_ id: String) -> Bool {
-        canSend && !syncing && !loggingOut && cache.messageEdit == nil
+        canSend && !loggingOut && cache.messageEdit == nil
             && cache.messages.last(where: { $0.role == "user" })?.id == id
     }
-    func startEdit(_ id: String) {
-        guard canEditMessage(id), let selected else { return }
+    private func startEdit(_ id: String) {
+        guard !syncing, canEditMessage(id), let selected else { return }
         conversationModel(selected).startEdit(id)
     }
-    func cancelEdit() {
+    private func cancelEdit() {
         guard !busy, !syncing, !loggingOut, let selected else { return }
         conversationModel(selected).cancelEdit()
     }
@@ -1365,6 +1396,7 @@ private struct SharedCacheFile: Codable {
         guard canSend, let id = selected else { return }
         guard conversationModel(id).send(reflection: id == Self.personalID) != nil else { return }
         if syncing, let request = entries[id]?.request {
+            afterRead = nil
             queuedSend = (id, request.id); notice = "보낸 말을 저장했어요. 대화 확인이 끝나면 전송해요."
         } else { retry() }
     }
@@ -1377,6 +1409,7 @@ private struct SharedCacheFile: Codable {
     func retryFromUser() {
         guard canRetryLocalRequest, let id = selected, let request = entries[id]?.request else { return }
         if syncing {
+            afterRead = nil
             queuedSend = (id, request.id)
             notice = "보낸 말을 저장했어요. 대화 확인이 끝나면 전송해요."
         } else { retry() }
@@ -1441,7 +1474,7 @@ private struct SharedCacheFile: Codable {
             if epoch == attempt, responseGeneration == generation { reflectionCredential = nil; busy = false; await synchronize() }
         }
     }
-    func stopReflection() {
+    private func stopReflection() {
         // A request the server never accepted (refused or failed before Q1) has nothing to cancel there:
         // its words return to the draft, so stopping leaves no local request to block retry or a new send.
         if canStopReflection, !busy, cache.request?.status == "local", let id = selected {
@@ -1508,7 +1541,7 @@ private struct SharedCacheFile: Codable {
             } catch { if epoch == attempt { failure(error) } }
         }
     }
-    func recoverReflection() {
+    private func recoverReflection() {
         guard isReflection, !busy, !syncing, !stoppingReflection, let request = cache.request, request.status == "running" else { return }
         busy = true; let attempt = epoch
         operation = Task {
@@ -1520,7 +1553,7 @@ private struct SharedCacheFile: Codable {
             if epoch == attempt { busy = false }
         }
     }
-    func cancelPending() {
+    private func cancelPending() {
         guard !busy, !syncing, !stoppingReflection, let id = selected, let request = cache.request else { return }
         guard request.status == "pending" else { return }
         busy = true; let attempt = epoch
@@ -1544,7 +1577,7 @@ private struct SharedCacheFile: Codable {
         let intent = LogoutIntent(epoch: epoch, accountID: account.accountID, sessionID: account.tokens.session_id)
         // Consume only the in-memory scheduling intent, never durable words or
         // request identity. Reopening must not replay an uncertain request.
-        queuedSend = nil; busy = true; loggingOut = true; error = nil
+        queuedSend = nil; afterRead = nil; busy = true; loggingOut = true; error = nil
         notice = "진행 중인 계정 확인을 마친 뒤 로그아웃할게요."
         if syncing { queuedLogout = intent }
         else { finishLogout(intent) }

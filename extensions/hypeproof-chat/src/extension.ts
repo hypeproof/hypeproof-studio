@@ -73,6 +73,7 @@ import {
   installStagedUpdate,
   autoUpdateEnabled,
   announceAutoUpdate,
+  sweepOrphanUpdateDownloads,
   startInsteadOfUpdate,
   scheduleIdleApply,
   windowPresence,
@@ -1178,6 +1179,8 @@ export async function activate(context: vscode.ExtensionContext) {
   // REQ-STUDIO-MAS-DISTRIBUTION — the App Store updates a Mac App Store build: no announce, staging, idle restart or checks.
   if (!masDistribution()) {
     void announceAutoUpdate(context, currentBundleVersion()).catch(() => {});
+    // #5430: remove update downloads (about 0.6 GB each) that nothing will install.
+    try { sweepOrphanUpdateDownloads(context); } catch { /* best effort */ }
     context.subscriptions.push(
       scheduleIdleApply({
         context,
