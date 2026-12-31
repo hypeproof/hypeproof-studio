@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { AskAdult, useReportInstead } from './reportInstead';
 import { CLASS_CLOSED_CAUSES, CLASS_REOPENS_COPY, ACTIVITY_CAUSE_COPY, ACTIVITY_CAUSE_HEADLINE, TAKEAWAY_CAUSES, reopensCopy, REOPEN_GRACE_MS, type ActivityUnavailable } from '../../src/activityAvailability';
 /**
  * REQ-KNOW-68 / CGP-KNOW-D-036: the activity status screen. ChatPanel draws it in the composer area
@@ -12,6 +13,7 @@ export function ActivityStatus({ status, onOpen, onExport, onRecover, onSupport,
   request?: ReactNode; children?: ReactNode;
 }) {
   const headingId = useId();
+  const reportInstead = useReportInstead();
   const reopens = reopensCopy(status);
   const headline = reopens?.headline ?? ACTIVITY_CAUSE_HEADLINE[status.cause] ?? ACTIVITY_CAUSE_HEADLINE.unknown;
   // #3302: once the new amount is there, the message box comes back without a press. A short interval, because a
@@ -65,7 +67,7 @@ export function ActivityStatus({ status, onOpen, onExport, onRecover, onSupport,
     {wayOn && <p className="hps-activity-status-way-on">{wayOn}</p>}
     <div className="hps-activity-status-actions">
       <button type="button" onClick={onRecover}>상태 다시 확인</button>
-      {!over && <button type="button" onClick={onSupport}>HypeProof 지원 문의</button>}
+      {!over && (reportInstead ? <AskAdult text={reportInstead} /> : <button type="button" onClick={onSupport}>HypeProof 지원 문의</button>)}
     </div>
     {status.audience === 'solo' && children}
   </section>;

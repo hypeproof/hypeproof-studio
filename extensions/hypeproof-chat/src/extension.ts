@@ -981,6 +981,7 @@ export async function activate(context: vscode.ExtensionContext) {
         getProfileId: () => provider.getProfileId(),
         getRecentTurns: () => provider.getHistorySnapshot(),
         getAudience: () => provider.getSeatAudience(),
+        refused: () => provider.refuseReport(),
       });
     }),
 

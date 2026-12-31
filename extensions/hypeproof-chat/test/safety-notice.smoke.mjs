@@ -206,8 +206,10 @@ function sitting(profile) {
   const P = M.ChatPanelProvider.prototype;
   const doctor = { runs: 0, noteFailure() { this.runs++; } };
   const self = { context: { secrets: { get: async () => 't', delete: async () => {} }, globalState: { get: (_key, fallback) => fallback } }, post: async (m) => { posts.push(m); }, coachLine() {},
-    lastRequestId: null, cachedProfile: null, problemTracker: new M.ProblemTracker(), doctor, noteSendFailure: P.noteSendFailure, noteProblem: P.noteProblem };
-  const fail = (err) => P.handleSendError.call(self, err, 'stream-9', { profile, proxyUrl: 'http://127.0.0.1:9/v1', token: 't' });
+    lastRequestId: null, cachedProfile: null, problemTracker: new M.ProblemTracker(), doctor, noteSendFailure: P.noteSendFailure, noteProblem: P.noteProblem,
+    offerProblemReport: P.offerProblemReport, reportInstead: P.reportInstead };
+  // The offer is posted after the seat was read, so every count below waits for it.
+  const fail = async (err) => { await P.handleSendError.call(self, err, 'stream-9', { profile, proxyUrl: 'http://127.0.0.1:9/v1', token: 't' }); await new Promise((r) => setTimeout(r, 5)); };
   return { posts, self, doctor, fail, offers: () => posts.filter((m) => m.type === 'problemReportOffer').length, notices: () => posts.filter((m) => m.safetyNotice) };
 }
 const solo = { activity_kind: 'personal', safety_help_lines: true };
