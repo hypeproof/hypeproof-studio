@@ -463,6 +463,7 @@ import { sitePublishAllowed, type AccessCheck } from "./publish/publishContract"
 import { nextFreeFolder } from "./publish/githubContinue";
 import type { GithubContinueSource } from "./startPage";
 import { isMinorProfile } from "./sdkCoachHelpers";
+import { LAST_SEAT_CHILD_KEY, reportInsteadFor } from "./childSeatReport";
 import { ActivityMemory, MemoryStoreError, personalMemoryActivity } from "./activityMemory";
 import { MemoryWriteLedger } from "./memoryWrite";
 import { MEMORY_REMEMBER_TURN_CAP, type MemoryRememberHost } from "./memoryRememberTool";
@@ -4278,7 +4279,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (note.send && autoProblemReportEnabled(this.context?.globalState)) {
       void postAutoReport(vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1"), diagnostic);
     }
-    if (note.offer) void this.post({ type: "problemReportOffer", offer: { reason: "repeat" } });
+    if (note.offer) void this.offerProblemReport("repeat");
     this.doctor?.noteFailure();
   }
 
@@ -4299,10 +4300,37 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   }
 
   /**
+   * REQ-H17 — the sentence a child's seat shows in place of the report form, or null where the form stays. Without a
+   * loaded profile this seat's saved copy decides, as it does for links (REQ-N11); without a code, this computer's last seat.
+   */
+  async reportInstead(profile: ResolvedProfile | null | undefined = this.cachedProfile): Promise<string | null> {
+    if (profile) return reportInsteadFor(profile);
+    const token = await this.context?.secrets?.get(TOKEN_KEY);
+    const minor = token ? savedLinkSafetyFor(this.context?.globalState?.get(SAVED_LINK_SAFETY_KEY), linkSeatKey(token))?.minor
+      : this.context?.globalState?.get(LAST_SEAT_CHILD_KEY) === true;
+    // The profile may have loaded while the credential was read; it decides then.
+    return reportInsteadFor(this.cachedProfile, minor);
+  }
+
+  /** REQ-H17 — true when this seat has no report form; the sentence is shown instead. */
+  async refuseReport(profile?: ResolvedProfile | null): Promise<boolean> {
+    const line = await this.reportInstead(profile ?? undefined);
+    if (line) void vscode.window.showInformationMessage(line);
+    return line !== null;
+  }
+
+  /** Level 3 — the quiet offer line; on a child's seat the same place holds the sentence and no way to send. */
+  private async offerProblemReport(reason: "repeat" | "frustration"): Promise<void> {
+    const line = await this.reportInstead();
+    await this.post({ type: "problemReportOffer", offer: { reason, ...(line ? { instead: line } : {}) } });
+  }
+
+  /**
    * Level 2 — the in-panel report form. Returns false when no chat panel can show it (the caller falls back to the
    * command's input boxes). Submitting goes through the same REQ-KNOW-09 confirmation as before; closing sends nothing.
    */
   async openProblemReport(reason: ProblemFormReason, entry: ProblemReportEntry = reason === "error" ? "error_card" : reason === "crash" ? "crash_screen" : reason === "manual" ? "command" : "offer"): Promise<boolean> {
+    if (await this.refuseReport()) return true;
     if (this.problemForm) return true;
     if (!(this.editorChat?.visible || this.view?.visible)) {
       await vscode.commands.executeCommand("hypeproof-chat.panel.focus").then(undefined, () => undefined);
@@ -4338,6 +4366,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       } }).then(shown => { if (shown === false) this.problemForm?.finish(null); });
     });
     if (!answer) return true;
+    // The seat may have changed while the form was open (another code, a profile that loaded late).
+    if (await this.refuseReport()) return true;
     // REQ-STUDIO-DOCTOR — run before the report leaves, so the attachment describes this moment.
     const doctor = answer.includeDoctor && this.doctor ? await this.doctor.run().then(doctorAttachment, () => undefined) : undefined;
     const token = await this.context.secrets.get(TOKEN_KEY);
@@ -4350,6 +4380,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
     const frozen = await confirmProblemReport(proxyUrl, body, confirmOutbound);
     if (frozen === null) return true;
+    if (await this.refuseReport()) return true; // and once more, right before it leaves
     const result = await postProblemReport(proxyUrl, frozen, token);
     // Sent crash records are not sent again with the next report.
     if (result.ok && webviewErrors.length) await this.context.globalState.update(WEBVIEW_ERRORS_KEY, undefined);
@@ -4460,6 +4491,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const seat = linkSeatKey(token);
     if (!seat) return;
     try { await this.context.globalState.update(SAVED_LINK_SAFETY_KEY, savedLinkSafetyFrom(profile, seat, Date.now())); } catch { /* best-effort */ }
+    // REQ-H17 — outlives a disconnect; only the next served profile changes it.
+    try { await this.context.globalState.update(LAST_SEAT_CHILD_KEY, profile.minor_cohort === true ? true : undefined); } catch { /* best-effort */ }
   }
   /**
    * REQ-N11 (Jay 2026-11-07) — put a locked seat's hardened-session settings back to what the served profile set
@@ -10212,7 +10245,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "sendMessage":
         if (this.reflectionBinding()) { await this.sendPersonalReflection(msg); return; }
         // REQ-STUDIO-PROBLEM-REPORT level 3 — a frustrated message offers the report form; it sends nothing.
-        if (typeof msg.text === "string" && this.problemTracker?.frustration(msg.text)) void this.post({ type: "problemReportOffer", offer: { reason: "frustration" } });
+        if (typeof msg.text === "string" && this.problemTracker?.frustration(msg.text)) void this.offerProblemReport("frustration");
         // REQ-STUDIO-MISSING-TASK-FOLDER — no turn starts in a folder that is gone; the draft stays. Other seats
         // pass without an await, so their send still reaches its first await exactly as before.
         if (this.missingFolderApplies() && await this.missingTaskFolderPath()) { await this.holdSendForMissingFolder(msg.text, msg.images, requestedMode); return; }
@@ -13672,6 +13705,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.currentClassNoticeId = visibleClassWindow?.noticeId;
     // #4048 — the rehearsal band and its palette item follow the same signal: a rehearsal seat only.
     const seatBand = await this.rehearsalSeatBand();
+    // REQ-H17 — a child's seat: the sentence for the screens, and no report command in the palette.
+    const reportInstead = await this.reportInstead(profile);
+    if (reportInstead) this.problemForm?.finish(null); // a form opened before the seat was known sends nothing
+    void (async () => vscode.commands.executeCommand("setContext", "hypeproof-chat.reportInstead", reportInstead !== null))().catch(() => undefined);
     void (async () => vscode.commands.executeCommand("setContext", "hypeproofChat.rehearsalSeat", seatBand))().catch(() => undefined);
     // #4501 — a subscription rehearsal seat in a window with no rehearsal code: say so once (uploads and the report need the code).
     const codeInWindow = !!(await this.context.secrets.get(TOKEN_KEY).then(v => v, () => undefined));
@@ -13699,6 +13736,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         hasToken: !!token,
         workTakeawayEnabled: vscode.workspace.getConfiguration('hypeproofChat').get<boolean>('workTakeawayEnabled', false),
         // GRD-24 — the always-visible guardian notice on a child seat.
+        ...(reportInstead ? { reportInstead } : {}),
         ...(childGuardianNotice(profile) ? { guardianNotice: childGuardianNotice(profile) } : {}),
         ...(taskView ? { taskWorkspace: taskView } : {}),
         // CGP-KNOW-R-029 — whether this seat may open a "기록 없이 묻기" task (fail closed: adult personal seats only).

@@ -78,6 +78,8 @@ export interface StartState {
   update?: { version: string; heldForClass?: boolean };
   /** CGP-SHELL-R-014 — the learner settings sheet behind the start page "설정". */
   settings?: import("./startSettings").StartSettingsView;
+  /** REQ-H17 — a child's seat: this sentence stands where 의견·문제 보내기 would. */
+  reportInstead?: string;
   /**
    * "GitHub에서 이어하기" while a code is being confirmed (candidate): what this seat's GitHub
    * holds. Absent when the cohort does not publish to GitHub.

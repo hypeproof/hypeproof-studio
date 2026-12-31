@@ -55,6 +55,8 @@ export interface ReportProblemDeps {
   getRecentTurns: () => ChatMessage[];
   /** Trial diagnosis D3 — solo seats are not told to wait for "Jay". Omitted → classroom copy. */
   getAudience?: () => SeatAudience;
+  /** REQ-H17 — asked again before anything is sent: a child's seat sends no report. */
+  refused?: () => Promise<boolean>;
 }
 
 // Fallback only. The installed extension reports its own package version (#751 R1):
@@ -127,6 +129,8 @@ export async function runReportProblemCommand(deps: ReportProblemDeps): Promise<
   // contact === undefined means user cancelled with Escape; treat as cancel.
   if (contact === undefined) return;
 
+  if (await deps.refused?.()) return;
+
   // Build the exact body first. REQ-KNOW-09: the learner sees recipient, items and sizes and confirms before it leaves;
   // closing the dialog sends nothing. The progress toast appears only after that.
   const token = await deps.context.secrets.get(TOKEN_KEY);
@@ -151,6 +155,7 @@ export async function runReportProblemCommand(deps: ReportProblemDeps): Promise<
 
   const frozen = await confirmProblemReport(proxyUrl, body, confirmOutbound);
   if (frozen === null) return;
+  if (await deps.refused?.()) return; // and once more, right before it leaves
 
   await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: "문제 신고 접수 중…", cancellable: false },

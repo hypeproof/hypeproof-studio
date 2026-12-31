@@ -13,6 +13,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { postToHost } from "./vscode";
 import { ChatIcon } from "./ChatDetails";
+import { AskAdult, ReportInstead } from "./reportInstead";
 
 interface Props {
   children: ReactNode;
@@ -24,6 +25,8 @@ interface State {
 }
 
 export class ChatErrorBoundary extends Component<Props, State> {
+  static contextType = ReportInstead;
+  declare context: string | undefined;
   state: State = { err: null };
 
   static getDerivedStateFromError(err: Error): State {
@@ -67,14 +70,15 @@ export class ChatErrorBoundary extends Component<Props, State> {
             대화는 안전하게 저장됐어요. 아래 버튼으로 다시 열 수 있어요.
           </p>
           <pre className="hps-fatal-detail">{err.message}</pre>
+          {this.context && <p className="hps-fatal-sub"><AskAdult text={this.context} /></p>}
           <div className="hps-fatal-row">
             <button className="hps-fatal-btn" onClick={this.reload}>
               다시 열기
             </button>
             {/* REQ-STUDIO-REPORT-LOGS: the report form opens beside this card, with the crash and the logs box ticked. */}
-            <button className="hps-fatal-btn-ghost" data-crash-report onClick={() => postToHost({ type: "openReportModal", source: "crash" })}>
+            {!this.context && <button className="hps-fatal-btn-ghost" data-crash-report onClick={() => postToHost({ type: "openReportModal", source: "crash" })}>
               문제 신고하기
-            </button>
+            </button>}
             <button
               className="hps-fatal-btn-ghost"
               onClick={() => postToHost({ type: "openSettings" })}

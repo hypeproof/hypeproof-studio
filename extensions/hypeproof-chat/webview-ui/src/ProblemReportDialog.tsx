@@ -89,7 +89,11 @@ export function ProblemReportDialog({ form, onAnswer, onAutoReport, textSize }: 
 }
 
 /** Level 3 — a calm offer, not a dialog: nothing is sent unless the person opens the form and submits it. */
-export function ProblemReportOffer({ reason, onAnswer }: { reason: OfferReason; onAnswer(accept: boolean): void }) {
+export function ProblemReportOffer({ reason, instead, onAnswer }: { reason: OfferReason; /** REQ-H17 — a child's seat: the sentence, and nothing to send. */ instead?: string; onAnswer(accept: boolean): void }) {
+  if (instead) return <div className="hps-problem-offer" role="status" data-problem-offer={reason}>
+    <span data-ask-adult="">{instead}</span>
+    <button type="button" onClick={() => onAnswer(false)}>닫기</button>
+  </div>;
   return <div className="hps-problem-offer" role="status" data-problem-offer={reason}>
     <span>{reason === 'repeat' ? '같은 문제가 또 생겼어요. 문제를 보낼까요?' : '잘 안 되고 있나요? 문제를 보낼까요?'}</span>
     <button type="button" className="hps-problem-offer-send" onClick={() => onAnswer(true)}>문제 보내기</button>
