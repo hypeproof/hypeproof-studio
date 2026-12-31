@@ -90,6 +90,10 @@ When they hold:
   rule. The screencap takes up to 10 s, and a failure written in that time keeps the run red.
 - It moves the first attempt's files to `evidence/android/infra-retry-1/`.
 - It prints an `android infra retry` warning and records `infra_retry` in the bootstrap receipt.
+- It waits up to 90 s until the first emulator's ports are free, and records the wait and the
+  socket states in `infra_retry.port_wait`. Ports still busy after that end the run red with
+  `emulator_port_N_busy_after_90_s`. Without this wait the retry failed before any test in
+  runs 52684345240 and 52939377339.
 - It boots a new AVD.
 
 Never retried: a second loss, a failure with any other cause, fewer than five losses in a row, an instrumentation run that crashed or failed (`INSTRUMENTATION_FAILED`, or any end but the normal `stream` result with code -1), or a screen that is lit or unreadable. Each of these keeps the run red. Runs 45814588860 and 49941788468 lost the device this way.

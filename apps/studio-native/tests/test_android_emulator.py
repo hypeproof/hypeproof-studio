@@ -56,6 +56,12 @@ elif tool=='emulator':
    time.sleep(.01)
  publish('name',args[args.index('-avd')+1],float(os.environ.get('MOCK_NAME_DELAY','0')))
  def stop(*_):
+  if (s/'keep-port').exists() and not (s/'port-kept').exists():
+   # The port outlives the first emulator, outside its process group.
+   port=int(args[args.index('-port')+1])+1
+   child=subprocess.Popen([sys.executable,'-c',"import os,pathlib,socket,sys,time; s=pathlib.Path(os.environ['MOCK_STATE']); k=socket.socket(); k.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); k.bind(('127.0.0.1',int(sys.argv[1]))); k.listen(); (s/'port-kept').touch(); time.sleep(float((s/'keep-port').read_text()))",str(port)],start_new_session=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+   (s/'child-pid').write_text(str(child.pid))
+   while not (s/'port-kept').exists() and child.poll() is None:time.sleep(.01)
   (s/'stopped').write_text('owned emulator terminated');sys.exit(0)
  signal.signal(signal.SIGTERM,stop)
  if mode in ['resistant_child','leader_already_exited']:
@@ -568,7 +574,7 @@ m.stop_owned=fail"""
                          ("not_observed", ["JourneyTest#t"]))
         self.assertNotEqual((self.native / "evidence/android/bootstrap/device-compositing.json").read_text(), "")
 
-    def loss_run(self, attempts, hold=(1,), screen="real"):
+    def loss_run(self, attempts, hold=(1,), screen="real", injection=None):
         """Attempt N reads native-ui-N.log (a missing log passes); `hold` attempts never exit alone."""
         for number, log in attempts.items():
             (self.state / f"native-ui-{number}.log").write_text(log)
@@ -580,7 +586,7 @@ m.stop_owned=fail"""
             raw = bytearray(gzip.decompress(SCREEN_FIXTURE.read_bytes()))
             raw[16 + (1200 * 1080 + 540) * 4] = 255  # one white value mid-screen
             (self.state / "screen.raw").write_bytes(bytes(raw))
-        code, receipt, calls = self.finish(self.start("compositing", test=8), timeout=40)
+        code, receipt, calls = self.finish(self.start("compositing", test=8, injection=injection), timeout=40)
         started = (self.state / "verification").read_text().count("started device")
         screens = len((self.state / "screencaps").read_text().splitlines()) if (self.state / "screencaps").exists() else 0
         creates = sum(1 for c in calls if c[:3] == ["avdmanager", "create", "avd"])
@@ -608,6 +614,27 @@ m.stop_owned=fail"""
             self.assertTrue((evidence / "bootstrap" / name).is_file(), name)
         self.assertTrue((evidence / "bootstrap/adb-server.log").is_file())
         self.assertNotEqual(receipt["emulator_pid"], retry["first_attempt"]["emulator_pid"])
+
+    def test_the_second_emulator_waits_for_the_port_of_the_first(self):
+        (self.state / "keep-port").write_text("3")
+        code, receipt, started, _, creates = self.loss_run({1: RETRY_FIXTURE.read_text()})
+        self.assertTrue((self.state / "port-kept").exists())
+        self.assertEqual((code, receipt["state"], started, creates), (0, "passed", 2, 2), receipt.get("reason"))
+        wait = receipt["infra_retry"]["port_wait"]
+        self.assertEqual(list(wait["busy_ports"]), [str(self.port + 1)])
+        self.assertGreater(wait["seconds"], 0)
+        if sys.platform == "linux":
+            self.assertIn("LISTEN", wait["busy_ports"][str(self.port + 1)])
+        self.assertIn("android infra retry: waited", self.output)
+
+    def test_a_port_that_stays_busy_ends_the_retry_red_and_is_named(self):
+        (self.state / "keep-port").write_text("60")
+        code, receipt, started, _, _ = self.loss_run({1: RETRY_FIXTURE.read_text()}, injection="m.PORT_WAIT=1")
+        self.assertEqual((code, receipt["state"], started), (2, "failed", 1))
+        self.assertEqual(receipt["reason"], f"emulator_port_{self.port + 1}_busy_after_1_s")
+        self.assertEqual(list(receipt["busy_ports"]), [str(self.port + 1)])
+        # The holder is left alone.
+        os.kill(int((self.state / "child-pid").read_text()), 0)
 
     def test_second_loss_fails_the_run_with_its_classification(self):
         log = RETRY_FIXTURE.read_text()
