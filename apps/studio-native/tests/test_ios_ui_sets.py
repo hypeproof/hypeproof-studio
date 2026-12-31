@@ -256,7 +256,7 @@ class KnownAnswer(unittest.TestCase):
 
     def test_nightly_shards_keep_room_for_new_cases_and_one_fewer_would_not(self):
         # Why the nightly matrix has the shards it has: with one fewer, the slowest shard would keep
-        # less than NIGHTLY_ROOM_MIN of the budget free (12-15: 6 shards keep 2.7 min, 5 keep 0.7).
+        # less than NIGHTLY_ROOM_MIN of the budget free (12-31: 7 shards keep 3.2 min, 6 keep 1.6).
         def room(total):
             doc = real_plan('nightly', total)
             slowest = max(BEFORE_FIRST_TEST_MIN + row['estimated_seconds'] / 60 for row in doc['shards'])
