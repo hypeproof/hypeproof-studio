@@ -81,3 +81,32 @@ jobs:
           set -e
           git diff --name-only --no-renames "origin/${BASE_REF}...HEAD" > changed.txt
           python scripts/merge-tier/merge_tier.py gate --repo "$REPO" --pr "$PR_NUMBER" --changed-files changed.txt
+
+  # A review starts its own run, but the red run of the push stays red on the same
+  # commit, and somebody had to press "Re-run" after every approval. This presses it.
+  # It decides nothing: the old run executes the whole gate again. It runs only when
+  # the gate above passed for the approval, checks nothing out, and holds no
+  # permission but the rerun. On a fork the token is read-only: a warning, no rerun.
+  refresh-push-run:
+    name: refresh the red push run
+    needs: gate
+    if: github.event_name == 'pull_request_review' && github.event.review.state == 'approved'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Run the gate of the push again
+        run: |
+          set -euo pipefail
+          ids=$(gh api "repos/$REPO/actions/workflows/merge-tier.yml/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=20" \
+            --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "failure") | .id')
+          for id in $ids; do
+            gh api --method POST "repos/$REPO/actions/runs/$id/rerun" --silent \
+              && echo "run $id started again" \
+              || echo "::warning::run $id could not be started again; press Re-run on it"
+          done
