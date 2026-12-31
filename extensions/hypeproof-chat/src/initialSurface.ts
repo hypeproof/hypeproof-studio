@@ -25,8 +25,9 @@ export async function restoreInitialSurface(host: {
   /**
    * chalk#193 — the seat decision with no chat view, for the 'skip' branch only (a stored issuer and no learner resume).
    * It opens the Chalk panel only when the decision is the instructor seat; a learner start never calls it.
+   * `false`: no instructor seat and nothing else on screen. The start page is shown then, never an empty window.
    */
-  decideInstructorSeat?(): PromiseLike<unknown>;
+  decideInstructorSeat?(): PromiseLike<boolean>;
 }): Promise<void> {
   const storedIssuer = await host.getStoredIssuer();
   const decision = host.decision;
@@ -40,10 +41,29 @@ export async function restoreInitialSurface(host: {
     // Revalidate the saved credential before resuming. This never dispatches an AI turn.
     if (await host.ensureProfile()) await host.openChat();
   } else if (branch === 'skip') {
-    // chalk#193 — the skip branch shows no surface, and the seat was decided only when a chat view resolved later.
-    // A failed decision leaves the start as it was before (nothing shown); the background refresh still decides.
-    try { await host.decideInstructorSeat?.(); } catch { /* the next refresh decides */ }
+    // chalk#193 — a stored issuer is decided at start. It can stay stored on a learner seat (a typed instructor token
+    // after 학생 모드로 돌아가기), be refused, or get no answer: then the start page is shown, as at a learner start.
+    const seated = host.decideInstructorSeat ? await Promise.resolve(host.decideInstructorSeat()).catch(() => false) : true;
+    if (!seated) await host.showStart();
   } else {
     await host.showStart(decision === 'expired' || decision === 'mismatch' ? { deferProfileUntilEntry: true } : undefined);
   }
+}
+
+/**
+ * The seat decision at start. While the account state is not known the decision uses no issuer, so it is no answer yet:
+ * wait for the account (at most `waitMs`) and decide again. A surface that opened meanwhile is left alone.
+ */
+export async function instructorSeatAtStart(deps: {
+  decide(): Promise<boolean>;
+  accountKnown(): boolean;
+  surfaceOpen(): boolean;
+  waitMs?: number;
+}): Promise<boolean> {
+  let seated = await deps.decide();
+  if (!seated && !deps.accountKnown()) {
+    for (const end = Date.now() + (deps.waitMs ?? 10_000); !deps.accountKnown() && Date.now() < end;) await new Promise(r => setTimeout(r, 100));
+    if (deps.accountKnown()) seated = await deps.decide();
+  }
+  return seated || deps.surfaceOpen();
 }
