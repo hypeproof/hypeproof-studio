@@ -176,7 +176,7 @@ await t("M6 same-process refused by VS Code: the open failure, the issuer restor
 
 await t("M7 wiring: the seat host takes the mode at each move and refuses with the sentence", () => {
   const ext = readFileSync(new URL("../src/extension.ts", import.meta.url), "utf8");
-  assert.match(ext, /openFolder: async \(folder\) => \{\n[^\n]*\n\s*if \(currentSeatReopenMode\(\) === "same-process"\) return reopenInProcess\(vscodeWorkspaceFolderEdit, folder\);/);
+  assert.match(ext, /openFolder: async \(folder\) => \{\n[^\n]*\n[^\n]*\n\s*if \(currentSeatReopenMode\(\) === "same-process"\) return moveInProcess\(vscodeWorkspaceFolderEdit, vscodeWebviewTabs, folder\);/);
   assert.match(ext, /enterRefusal: \(\) => currentSeatReopenMode\(\) === "blocked" \? ENTER_DEV_INMEMORY_BLOCKED : undefined,/);
   assert.match(ext, /const currentSeatReopenMode = \(\) => seatReopenMode\(vscode\.env\.appName,\s*vscode\.workspace\.getConfiguration\("hypeproofChat"\)\.get<string>\("proxyUrl"/);
   assert.match(ext, /vscode\.workspace\.updateWorkspaceFolders\(start, deleteCount, \{ uri: vscode\.Uri\.file\(add\) \}\)/);

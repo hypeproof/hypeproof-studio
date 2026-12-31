@@ -99,6 +99,61 @@ test('an ended trial names expired and exhausted apart without a pass card; a fr
  assert.equal(notFree.activityUnavailable.cause,'unknown');
 });
 
+// #3302 — the Service's own sentences for an account seat (invited or super), as the SDK hands them over.
+const refused=s=>new Error(`Claude Code returned an error result: API Error: Request rejected (429) · ${s}`);
+const MONTH='이번 달 이용 한도에 닿았습니다. 다음 달에 다시 쓸 수 있습니다. 만든 파일과 대화는 그대로 남아 있습니다.';
+const DAY='오늘 이용 안전 한도에 닿았습니다. 내일 00시(한국 시간)에 다시 쓸 수 있습니다. 만든 파일과 대화는 그대로 남아 있습니다.';
+const SUPER='오늘 사용 안전 한도(1인당 하루 US$30)에 도달했습니다. 내일 00시(한국 시간)에 다시 열립니다. 만든 파일과 대화는 그대로 남아 있습니다.';
+test('#3302: a used-up account seat says when it opens again, never an error, a price or support',async t=>{
+ const f=await harness(t); const seat={activity_kind:'trial',profile_id:'studio-native-trial',pass:{request_limit:1,requests_used:0}};
+ for(const [sentence,reopens,headline] of [[MONTH,'next_month','이번 달 사용량을 다 썼어요'],[DAY,'midnight','오늘 사용량을 다 썼어요'],[SUPER,'midnight','오늘 사용량을 다 썼어요']]){
+  const m=await fail(f,refused(sentence),seat);
+  assert.equal(m.activityUnavailable.cause,'exhausted'); assert.equal(m.activityUnavailable.reopens,reopens); assert.equal(m.activityUnavailable.account,true); assert.equal(m.retry,false);
+  assert.ok(m.error.startsWith(headline)); assert.doesNotMatch(m.error,/US\$|지원팀|API Error/);
+  // The moment is 00:00 in Korea, still ahead, and the 1st for a month.
+  const at=new Date(m.activityUnavailable.reopensAt+9*3600e3);
+  assert.ok(m.activityUnavailable.reopensAt>Date.now()); assert.equal(at.toISOString().slice(11,19),'00:00:00'); if(reopens==='next_month')assert.equal(at.getUTCDate(),1);
+ }
+ // Class seats keep their own answer; a sentence that only resembles these is not one of them.
+ assert.equal((await fail(f,refused(MONTH),{activity_kind:'classroom'})).activityUnavailable.reopens,undefined);
+ assert.equal((await fail(f,refused('요청 한도에 도달했습니다.'),seat)).activityUnavailable?.reopens,undefined);
+});
+
+test('#3302: after the reset the renewed credential is read and no ended card follows, even when that read fails',async t=>{
+ const f=await harness(t); delete f.h.loadAccess;
+ const asked=[]; const server=http.createServer((req,res)=>{asked.push(`${req.url} ${req.headers.authorization}`);res.writeHead(403,{'content-type':'application/json'});res.end('{"error":{"code":"trial_expired"}}');});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r)); t.after(()=>server.close());
+ const proxyUrl=`http://127.0.0.1:${server.address().port}/v1`;
+ f.vscode.workspace.getConfiguration=()=>({get:(key,fallback)=>key==='proxyUrl'?proxyUrl:fallback});
+ f.h.context={...f.h.context,secrets:{...f.h.context.secrets,get:async()=>'the-new-period'}};
+ f.h.cachedProfile={activity_kind:'trial',profile_id:'studio-native-trial'};
+ await fail(f,refused(DAY),f.h.cachedProfile); f.posts.length=0; f.browserState.commands.length=0;
+ await f.handle(f.scoped({type:'refreshAccess'}));
+ assert.deepEqual(asked,['/v1/access Bearer the-new-period']);
+ assert.equal(f.posts.some(m=>m.type==='streamError'),false); assert.equal(f.h.lastActivityStatus,undefined); assert.equal(f.browserState.commands.includes('hypeproof-chat.start'),false);
+});
+
+test('#3302: the reset moment around month and year ends, whatever this computer\'s time zone',async t=>{
+ const f=await harness(t); const {accountAllowanceEnding}=await import('../src/passPurchase.ts'); assert.ok(f);
+ for(const [now,month,day] of [['2026-12-31T14:59:59Z','2026-12-31T15:00:00.000Z','2026-12-31T15:00:00.000Z'],['2026-12-31T15:00:00Z','2027-01-31T15:00:00.000Z','2027-01-01T15:00:00.000Z'],['2027-02-10T03:00:00Z','2027-02-28T15:00:00.000Z','2027-02-10T15:00:00.000Z']]){
+  assert.equal(new Date(accountAllowanceEnding(new Error(MONTH),Date.parse(now)).reopensAt).toISOString(),month,now);
+  assert.equal(new Date(accountAllowanceEnding(new Error(DAY),Date.parse(now)).reopensAt).toISOString(),day,now);
+ }
+});
+
+test('#3302: 상태 다시 확인 on a free seat claims the new day once it has begun, and only then',async t=>{
+ const f=await harness(t); let seat;
+ f.h.ensureProfile=async()=>{f.h.cachedProfile=seat;return seat;};
+ const free=ahead=>({activity_kind:'trial',profile_id:'studio-open-trial',trial:{state:'exhausted',request_limit:3,requests_used:3,refills_at:Date.now()+ahead}});
+ for(const [ahead,want] of [[3600e3,0],[-1000,1]]){
+  seat=free(ahead); f.h.cachedProfile=seat; f.browserState.commands.length=0;
+  await f.handle(f.scoped({type:'refreshAccess'}));
+  assert.equal(f.browserState.commands.filter(c=>c==='hypeproof-chat.start').length,want,String(ahead));
+ }
+ seat={activity_kind:'classroom'}; f.h.cachedProfile=seat; f.browserState.commands.length=0;
+ await f.handle(f.scoped({type:'refreshAccess'})); assert.equal(f.browserState.commands.includes('hypeproof-chat.start'),false,'a class seat stays where it is');
+});
+
 test('a CLI/SDK refusal carries the Service evidence to the status',async t=>{
  const f=await harness(t);
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'activity-status-sdk-')); t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));

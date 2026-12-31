@@ -54,15 +54,15 @@ import { noteAppProblem } from "./problemReportHost";
 import { PerfTraceController } from "./perfTraceHost";
 import { runMintStudentToken, ISSUER_TOKEN_KEY } from "./mintStudentToken";
 import { OPEN_DONE_SENTENCE, clearAccountIssuerRecord, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
-import { readSeatChoice, writeSeatChoice, reconcileSeatAccount, showAccountOffNotice, returnToLearnerSteps, seatAccountStatus, seatOpenLogLine, seatReturnLogLine, type InstructorOpenVerdict, type ReturnToLearnerResult, type SeatAccountStatus } from "./instructorSeatChoice";
+import { readSeatChoice, writeSeatChoice, reconcileSeatAccount, showAccountOffNotice, returnToLearnerSteps, pickInstructorAfterTypedToken, seatAccountStatus, seatOpenLogLine, seatReturnLogLine, type InstructorOpenVerdict, type ReturnToLearnerResult, type SeatAccountStatus } from "./instructorSeatChoice";
 import {
   RESUME_CONTINUE, RESUME_QUESTION, RESUME_RETURN, RETURN_FAILED,
   enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, returnHeld, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
-  leaveWithoutReport, leaveAfterReport, leaveFromBand, recordReportSent, storeDevSeed, seatFacts, seatLogLine, returnAfterUnsettled, type LeaveAsk,
+  leaveWithoutReport, leaveAfterReport, leaveFromBand, leaveFromBandInPanel, recordReportSent, storeDevSeed, seatFacts, seatLogLine, returnAfterUnsettled, rehearsalSeatActiveFor, type LeaveAsk,
   type SeatHost,
 } from "./rehearsalSeat";
 import { getRehearsalSeatHost, setRehearsalSeatHost } from "./rehearsalSeatHost";
-import { ENTER_DEV_INMEMORY_BLOCKED, reopenInProcess, seatReopenMode, type WorkspaceFolderEdit } from "./devSeatReopen";
+import { ENTER_DEV_INMEMORY_BLOCKED, moveInProcess, seatReopenMode, type WebviewTabs, type WorkspaceFolderEdit } from "./devSeatReopen";
 import { looksLikeIssuerTokenUnverified, testStateCandidates } from "./chatPanelHelpers";
 import { devIssuerSeedAllowed } from "./devIssuerSeed";
 import {
@@ -142,6 +142,12 @@ export async function leaveRehearsalFromBand(): Promise<void> {
   const seatHost = getRehearsalSeatHost();
   if (seatHost) await leaveFromBand(seatHost, askLeave).catch(() => undefined);
 }
+/** #5485 — the band button: returns at once after a sent report; otherwise "confirm" (the panel asks once in itself). */
+export async function leaveRehearsalFromBandInPanel(confirmed: boolean): Promise<"none" | "confirm" | "reloading" | "done" | "failed"> {
+  const seatHost = getRehearsalSeatHost();
+  if (!seatHost) return "none";
+  return leaveFromBandInPanel(seatHost, confirmed).catch(() => "failed" as const);
+}
 /** #4514 — called only after the report route answered 200. A refused or failed report never reaches it. */
 export async function markRehearsalReportSent(): Promise<void> {
   const seatHost = getRehearsalSeatHost();
@@ -162,6 +168,12 @@ const vscodeWorkspaceFolderEdit: WorkspaceFolderEdit = {
     ? vscode.workspace.updateWorkspaceFolders(start, deleteCount, { uri: vscode.Uri.file(add) })
     : vscode.workspace.updateWorkspaceFolders(start, deleteCount),
 };
+/** #5463 — the webview tabs of every tab group, for the same-process move. */
+const vscodeWebviewTabs: WebviewTabs<vscode.Tab> = {
+  webviewTabs: () => vscode.window.tabGroups.all.flatMap(g => g.tabs)
+    .flatMap(tab => (tab.input instanceof vscode.TabInputWebview ? [{ tab, viewType: tab.input.viewType }] : [])),
+  close: (tabs) => vscode.window.tabGroups.close(tabs),
+};
 
 /** The rehearsal folder is named by the rehearsal id, under global storage. The learner never picks it. */
 function rehearsalSeatHostFor(context: vscode.ExtensionContext, connections: ActivityConnections): SeatHost {
@@ -181,7 +193,8 @@ function rehearsalSeatHostFor(context: vscode.ExtensionContext, connections: Act
     makeFolder: () => undefined,
     openFolder: async (folder) => {
       // #5425 — the Dev app with in-memory secrets changes the folders instead: a reload would empty its store.
-      if (currentSeatReopenMode() === "same-process") return reopenInProcess(vscodeWorkspaceFolderEdit, folder);
+      // #5463 — it closes the Chalk tabs first, as a reload would.
+      if (currentSeatReopenMode() === "same-process") return moveInProcess(vscodeWorkspaceFolderEdit, vscodeWebviewTabs, folder);
       if (folder) await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(folder), { forceReuseWindow: true });
       else await vscode.commands.executeCommand("workbench.action.closeFolder");
     },
@@ -611,6 +624,9 @@ export async function activate(context: vscode.ExtensionContext) {
       memento: context.globalState,
       accountId: () => accounts?.view().account?.id,
       refresh: () => provider.refreshConfig(),
+      // #5479 — with no learner token the learner screen is the start page (participation code), as at a learner start.
+      // A start with a stored issuer opened none, so the return opens it; the notice follows only after it is open.
+      show: async () => { if (!(await context.secrets.get(TOKEN_KEY))) await startPage.show(); },
       notify: (sentence) => { void vscode.window.showInformationMessage(sentence); },
     });
     rehearsalSeatChannel().appendLine(seatReturnLogLine({ at: Date.now(), result }));
@@ -748,6 +764,13 @@ export async function activate(context: vscode.ExtensionContext) {
   provider.helpSource = new ClassroomHelpHost(context.globalState, path.join(context.globalStorageUri.fsPath, "classroom-help"), {
     token: async () => (await context.secrets.get(TOKEN_KEY)) ?? "",
     connection: () => classroomOps.helpConnection(),
+    // #5484 — the rehearsal band's check: a held return and this window is the rehearsal folder.
+    rehearsal: async () => {
+      const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      let folder = root;
+      try { if (root) folder = canonicalRoot(root); } catch { folder = root; }
+      return rehearsalSeatActiveFor(context.secrets, folder);
+    },
     base: () => vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1").replace(/\/$/, ""),
     history: () => provider.getHistorySnapshot(),
     post: (view) => provider.postHelp(view),
@@ -1007,8 +1030,13 @@ export async function activate(context: vscode.ExtensionContext) {
       if (!(await storeIssuerUnlessHeld(context.secrets, trimmed, (m) => { void vscode.window.showErrorMessage(m); }))) return;
       // A typed token is not account-sourced: the silent renewal must not replace it.
       await clearAccountIssuerRecord(context.secrets);
-      await provider.refreshConfig();
-      const whoamiStatus = provider.lastWhoamiStatus;
+      // #5424 — entering a token is a way back to the instructor seat (after 학생 모드로 돌아가기, too): the choice follows.
+      const whoamiStatus = await pickInstructorAfterTypedToken({
+        memento: context.globalState,
+        accountId: accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined,
+        refresh: () => provider.refreshConfig(),
+        whoamiStatus: () => provider.lastWhoamiStatus,
+      });
       if (whoamiStatus === "rejected") {
         await context.secrets.delete(ISSUER_TOKEN_KEY);
         vscode.window.showErrorMessage("강사 토큰이 유효하지 않습니다. 서버가 인증을 거부했습니다.");
