@@ -27,7 +27,7 @@ window.__calls = []; window.__confirms = []; window.__alerts = []; window.__pend
 window.__confirmAnswer = true; window.__holdReads = false; window.__stateMode = 'ok';
 window.__connectMode = 'ok'; window.__afterOpen = null; window.__bodyFailures = [];
 window.__overrides = {}; window.__afterOptions = null; window.__held = {}; window.__settled = [];
-window.__afterDisconnect = 'disconnected'; window.__statusRelease = null;
+window.__afterDisconnect = 'disconnected'; window.__holdStatus = false; window.__statusRelease = null;
 window.__storageWrites = [];
 const originalStorageWrite = Storage.prototype.setItem;
 Storage.prototype.setItem = function(key, value) { window.__storageWrites.push(key); return originalStorageWrite.call(this, key, value); };
@@ -84,9 +84,9 @@ window.fetch = async (url, opts = {}) => {
   }
   if (path === '/connect/disconnect') { window.__connectMode = window.__afterDisconnect; return json({ ok: true }); }
   if (path.startsWith('/connect/status')) {
+    if (window.__holdStatus) await new Promise(resolve => { window.__statusRelease = resolve; });
     if (window.__realConnection) return nativeFetch(path, opts);
     if (window.__connectMode === 'disconnected') return json({ connected: false, configured: true });
-    if (window.__connectMode === 'hold') { await new Promise(resolve => { window.__statusRelease = resolve; }); return json({ connected: false, configured: true }); }
     if (window.__connectMode === 'drop') throw new TypeError('Failed to fetch');
     if (window.__connectMode === 'json502') return json({ error: 'service read unavailable' }, 502);
     if (window.__connectMode === 'json500') return json({ error: 'internal' }, 500);
@@ -618,41 +618,50 @@ async function test_tc_0268_superseded_reads_cannot_change_screen_or_focus() {
 }
 
 // Scenario: REQ-0323 — once the disconnect POST succeeds, an earlier class read that is still pending can never redraw,
-// whatever the following /connect/status read does (delayed, rejected, HTTP 500, or cut off mid-body).
+// whatever the following /connect/status read does (disconnected, rejected, HTTP 500, or cut off mid-body).
+// The status answer itself moves the focus once, to the button that replaces the pressed one. The test holds
+// that answer, so each order is forced and every focus change is known to belong to one of the two answers.
 async function test_disconnect_retires_earlier_load_whatever_the_status_read_does() {
-  for (const mode of ['hold', 'drop', 'json500', 'body']) {
-    const b = await setup();
-    try {
-      const issued = await keepWorkFixture(b);
-      // Earlier recovery load: the open succeeded and both class reads are still pending.
-      await holdReads(b);
-      await enter(b, button('open'));
-      await until(b, 'Object.keys(window.__pending).length === 2');
-      // The disconnect POST will succeed; the status read after it misbehaves.
-      await b.evaluate(`window.__afterDisconnect = '${mode}'; 0`);
-      await enter(b, "[...document.querySelectorAll('[data-chalk-connect] button')].find(b => b.textContent === '연결 해제')");
-      await until(b, "window.__calls.some(c => c.path === '/connect/disconnect')");
-      await until(b, "window.__calls.filter(c => c.path === '/connect/status').length >= 4");
-      // The earlier class responses now arrive (the late ones from the previous class).
-      await b.evaluate("window.__focuses = []; document.addEventListener('focusin', e => window.__focuses.push(e.target.textContent)); 0");
-      await b.evaluate("for (const c of Object.keys(window.__pending)) window.__pending[c](); 0");
-      await b.send('Runtime.evaluate', { expression: 'window.__drain()', awaitPromise: true });
-      await pause(300);
-      assert.equal(await b.evaluate("document.querySelector('#cohorts').childElementCount"), 0, 'the previous class view never returns');
-      assert.equal(await b.evaluate("document.querySelectorAll('[data-close]').length"), 0);
-      assert.equal(await b.evaluate("document.querySelector('#minter').childElementCount"), 0);
-      assert.deepEqual(await b.evaluate('window.__focuses'), [], 'no focus moves to the old class');
-      assert.equal(await b.evaluate("document.activeElement.closest('.track') === null"), true);
-      if (mode === 'hold') {
-        await b.evaluate('window.__statusRelease(); 0');
-        await until(b, "document.querySelector('[data-chalk-connect]').dataset.state === 'disconnected'");
-        assert.equal(await b.evaluate("document.querySelector('#cohorts').childElementCount"), 0);
-      }
-      assert.equal(await b.evaluate("document.activeElement.closest('[data-chalk-connect]') !== null"), true, 'focus stays on the connection panel');
-      assert.equal(await b.evaluate("document.activeElement === document.body"), false);
-      assert.deepEqual((await mutations(b)).map(c => c.method), ['POST']);
-      assert.deepEqual(await b.evaluate('window.__alerts'), []);
-    } finally { await b.close(); }
+  for (const [mode, state] of [['disconnected', 'disconnected'], ['drop', 'unknown'], ['json500', 'unknown'], ['body', 'unknown']]) {
+    for (const first of ['class', 'status']) {
+      const b = await setup();
+      try {
+        await keepWorkFixture(b);
+        // Earlier recovery load: the open succeeded and both class reads are still pending.
+        await holdReads(b);
+        await enter(b, button('open'));
+        await until(b, 'Object.keys(window.__pending).length === 2');
+        // The disconnect POST will succeed; the answer of the status read after it is held.
+        await b.evaluate(`window.__afterDisconnect = '${mode}'; window.__holdStatus = true; 0`);
+        await enter(b, "[...document.querySelectorAll('[data-chalk-connect] button')].find(b => b.textContent === '연결 해제')");
+        await until(b, '!!window.__statusRelease');
+        await b.evaluate("window.__focuses = []; document.addEventListener('focusin', e => window.__focuses.push(e.target.textContent)); 0");
+        const classAnswers = async () => {
+          // The earlier class responses now arrive (the late ones from the previous class).
+          await b.evaluate("window.__focuses = []; for (const c of Object.keys(window.__pending)) window.__pending[c](); 0");
+          await b.send('Runtime.evaluate', { expression: 'window.__drain()', awaitPromise: true });
+          await pause(300);
+          assert.equal(await b.evaluate("document.querySelector('#cohorts').childElementCount"), 0, 'the previous class view never returns');
+          assert.equal(await b.evaluate("document.querySelectorAll('[data-close]').length"), 0);
+          assert.equal(await b.evaluate("document.querySelector('#minter').childElementCount"), 0);
+          assert.deepEqual(await b.evaluate('window.__focuses'), [], 'no focus moves to the old class');
+          assert.equal(await b.evaluate("document.activeElement.closest('.track') === null"), true);
+        };
+        const statusAnswer = async () => {
+          await b.evaluate('window.__focuses = []; window.__statusRelease(); 0');
+          await until(b, `document.querySelector('[data-chalk-connect]').dataset.state === '${state}'`);
+          assert.equal(await b.evaluate("document.querySelector('#cohorts').childElementCount"), 0);
+          assert.deepEqual(await b.evaluate('window.__focuses'), ['Lab 로그인으로 연결'], 'the status answer moves the focus once, to the new button');
+        };
+        for (const answer of first === 'class' ? [classAnswers, statusAnswer] : [statusAnswer, classAnswers]) {
+          await answer();
+          assert.equal(await b.evaluate("document.activeElement.closest('[data-chalk-connect]') !== null"), true, 'focus stays on the connection panel');
+        }
+        assert.equal(await b.evaluate("document.activeElement === document.body"), false);
+        assert.deepEqual((await mutations(b)).map(c => c.method), ['POST']);
+        assert.deepEqual(await b.evaluate('window.__alerts'), []);
+      } finally { await b.close(); }
+    }
   }
 }
 
