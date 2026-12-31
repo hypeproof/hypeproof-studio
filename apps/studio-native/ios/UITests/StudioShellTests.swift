@@ -3537,13 +3537,18 @@ final class StudioSignInBoundaryTests: XCTestCase {
             let frame = consent.frame, window = app.windows.firstMatch.frame
             return !frame.isEmpty && !frame.isInfinite && !frame.isNull && !window.isEmpty && window.contains(frame) ? frame : nil
         }
-        var observations: [String] = []
-        func note(_ text: String) { if observations.count < 200 { observations.append("elapsed=\(elapsed()) \(text)") } }
+        var observations: [String] = [], lastNote = ""
+        /// Only changes are kept, so a long wait cannot push "pressed" or "page loaded" out of the record.
+        func note(_ text: String) {
+            guard text != lastNote, observations.count < 200 else { return }
+            lastNote = text; observations.append("elapsed=\(elapsed()) \(text)")
+        }
         var sawConsent = false, pressed = false, loaded = false
         while elapsed() < limit {
             if let consent = openConsent() {
                 sawConsent = true
-                let first = readyFrame(consent)
+                // Never read the button again after the press: a closing alert can vanish between two reads, which fails the test.
+                let first = pressed ? nil : readyFrame(consent)
                 note("consent open, pressed=\(pressed), ready frame=\(first.map { "\($0)" } ?? "none")")
                 if !pressed, let first {
                     attach("live-sign-in-consent-before-tap", springboard)
