@@ -140,7 +140,7 @@ async function start({ decision = 'absent', storedIssuer, bound = false, decide 
     connections: () => ({ current: bound ? record : undefined, matchesService: true }),
     notifyExpired: () => { events.push('expired'); },
     notifyMismatch: () => { events.push('mismatch'); },
-    showStart: async () => { events.push('start'); },
+    showStart: async options => { events.push(options?.deferProfileUntilEntry ? 'start:deferred' : 'start'); },
     ensureProfile: async () => { events.push('profile'); return true; },
     openChat: async () => { events.push('chat'); },
     decideInstructorSeat: async () => { events.push('decide'); return (await decide?.()) ?? false; },
@@ -209,15 +209,22 @@ async function start({ decision = 'absent', storedIssuer, bound = false, decide 
 // S6 — the account state arrives after the start: the decision is taken again then, so that an instructor does not get
 // the start page first. No answer in time, or a learner: false. A surface that opened meanwhile counts as seated.
 {
-  const run = async ({ answers, knownAfter, surface = false, waitMs = 1500 }) => {
+  const run = async ({ answers, knownAfter, surface = false, waitMs = 1500, takes = 0 }) => {
     let asked = 0; const from = Date.now();
-    const seated = await instructorSeatAtStart({ decide: async () => answers[Math.min(asked++, answers.length - 1)], accountKnown: () => Date.now() - from >= knownAfter, surfaceOpen: () => surface, waitMs });
+    const seated = await instructorSeatAtStart({ decide: async () => { const n = asked++; if (takes) await new Promise(r => setTimeout(r, takes)); return answers[Math.min(n, answers.length - 1)]; }, accountKnown: () => Date.now() - from >= knownAfter, surfaceOpen: () => surface, waitMs });
     return `${seated} ${asked}`;
   };
   const awake = setInterval(() => {}, 1000); // the sandbox's timers do not keep the process alive
-  const said = [await run({ answers: [true], knownAfter: 0 }), await run({ answers: [false], knownAfter: 0 }), await run({ answers: [false, true], knownAfter: 250 }), await run({ answers: [false, true], knownAfter: 1e9, waitMs: 250 }), await run({ answers: [false], knownAfter: 0, surface: true })];
+  const said = [await run({ answers: [true], knownAfter: 0 }), await run({ answers: [false], knownAfter: 0 }), await run({ answers: [false, true], knownAfter: 250 }), await run({ answers: [false, true], knownAfter: 1e9, waitMs: 250 }), await run({ answers: [false], knownAfter: 0, surface: true }), await run({ answers: [false, true], knownAfter: 100, takes: 300 })];
   clearInterval(awake);
-  check('S6', 'the start decision waits for the account, not for ever', JSON.stringify(said) === JSON.stringify(['true 1', 'false 1', 'true 2', 'false 1', 'true 1']), JSON.stringify(said));
+  check('S6', 'the start decision waits for the account, not for ever', JSON.stringify(said) === JSON.stringify(['true 1', 'false 1', 'true 2', 'false 1', 'true 1', 'true 2']), JSON.stringify(said));
+}
+
+// S7 — a failed folder change with a stored issuer and no instructor seat: the start page keeps the saved activity
+// inactive until the person enters it (#1727), as it does without an issuer.
+for (const decision of ['expired', 'mismatch']) {
+  const events = await start({ decision, storedIssuer: ISSUER, decide: async () => false });
+  check('S7', `${decision} beside a stored issuer: the start page defers the profile`, JSON.stringify(events) === JSON.stringify([decision, 'decide', 'start:deferred']), `events=${JSON.stringify(events)}`);
 }
 
 // N1 — negative: every learner branch is exactly what it was. The decision is never called, and the surfaces are the
@@ -228,8 +235,8 @@ async function start({ decision = 'absent', storedIssuer, bound = false, decide 
     { name: 'a malformed issuer', args: { storedIssuer: 'malformed' }, want: ['start'] },
     { name: 'a bound learner resume', args: { bound: true }, want: ['start', 'profile', 'chat'] },
     { name: 'a valid learner resume beside an issuer', args: { decision: 'valid', storedIssuer: ISSUER }, want: ['start', 'profile', 'chat'] },
-    { name: 'an expired switch', args: { decision: 'expired' }, want: ['expired', 'start'] },
-    { name: 'a mismatched switch', args: { decision: 'mismatch' }, want: ['mismatch', 'start'] },
+    { name: 'an expired switch', args: { decision: 'expired' }, want: ['expired', 'start:deferred'] },
+    { name: 'a mismatched switch', args: { decision: 'mismatch' }, want: ['mismatch', 'start:deferred'] },
   ];
   for (const c of cases) {
     const s = seat({ secrets: { [TOKEN_KEY]: LIVE }, verdict: false });

@@ -35,6 +35,8 @@ export async function restoreInitialSurface(host: {
   if (decision === 'expired') void host.notifyExpired('폴더 전환 확인 시간이 지났습니다. 저장된 활동에서 이어가세요. 작업 파일과 연결은 보존됩니다.');
   if (decision === 'mismatch') void host.notifyMismatch('폴더 전환 정보가 현재 활동·서버·폴더와 일치하지 않습니다. 저장된 활동을 확인해 주세요.');
   const bound = record && host.connections()?.matchesService;
+  // #1727 — after a failed folder change the saved activity is not activated before the person enters it.
+  const startOptions = decision === 'expired' || decision === 'mismatch' ? { deferProfileUntilEntry: true } as const : undefined;
   const branch = resolveActivateBranch(storedIssuer, decision === 'valid' || (decision === 'absent' && !!bound));
   if (branch === 'resume') {
     await host.showStart();
@@ -44,9 +46,9 @@ export async function restoreInitialSurface(host: {
     // chalk#193 — a stored issuer is decided at start. It can stay stored on a learner seat (a typed instructor token
     // after 학생 모드로 돌아가기), be refused, or get no answer: then the start page is shown, as at a learner start.
     const seated = host.decideInstructorSeat ? await Promise.resolve(host.decideInstructorSeat()).catch(() => false) : true;
-    if (!seated) await host.showStart();
+    if (!seated) await host.showStart(startOptions);
   } else {
-    await host.showStart(decision === 'expired' || decision === 'mismatch' ? { deferProfileUntilEntry: true } : undefined);
+    await host.showStart(startOptions);
   }
 }
 
@@ -60,8 +62,10 @@ export async function instructorSeatAtStart(deps: {
   surfaceOpen(): boolean;
   waitMs?: number;
 }): Promise<boolean> {
+  // Read before the decision: the account can answer while a decision that did not know it still runs.
+  const known = deps.accountKnown();
   let seated = await deps.decide();
-  if (!seated && !deps.accountKnown()) {
+  if (!seated && !known) {
     for (const end = Date.now() + (deps.waitMs ?? 10_000); !deps.accountKnown() && Date.now() < end;) await new Promise(r => setTimeout(r, 100));
     if (deps.accountKnown()) seated = await deps.decide();
   }
