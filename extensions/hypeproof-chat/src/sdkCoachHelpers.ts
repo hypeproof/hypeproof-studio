@@ -1179,6 +1179,11 @@ export function buildSdkGatewayEnv(
   // (trial_busy/429). Studio owns its conversation title; never inherit an
   // ambient opt-in to the CLI's separate model-generated terminal title.
   env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE = "1";
+  // REQ-M6 — the coach process connects only to our gateway: no usage data, update check or feature-flag request to
+  // another host, and no telemetry exporter from the ambient settings. Windows reads variable names without case, so
+  // another spelling is removed first.
+  for (const name of Object.keys(env)) if (/^CLAUDE_CODE_(DISABLE_NONESSENTIAL_TRAFFIC|ENABLE_TELEMETRY)$/i.test(name)) delete env[name];
+  env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
   // The env scrub above cannot reach credentials stored on DISK. The CLI reads
   // those from its config dir and prefers them over ANTHROPIC_AUTH_TOKEN, so the
   // coach must get a config dir of its own or the workshop token is ignored

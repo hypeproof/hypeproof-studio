@@ -162,7 +162,7 @@ function canon(value) {
 /** The CLI env as a delta from process.env (which the builder spreads). */
 // REQ-M6 pins the CLI's own title request off on every seat (asserted in observeTurn); the host's
 // ambient value of that key must not decide whether the comparison sees it.
-const PINNED_ENV = new Set(["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"]);
+const PINNED_ENV = new Set(["CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_ENABLE_TELEMETRY"]);
 function envDelta(env) {
   const set = {};
   for (const k of Object.keys(env)) if (!PINNED_ENV.has(k) && env[k] !== process.env[k]) set[k] = normalize(String(env[k]));
@@ -244,6 +244,7 @@ async function observeTurn({ profile, served, host, browserHost = BROWSER_HOST, 
   }
   const { env, ...rest } = call.options;
   assert.equal(env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE, "1", "REQ-M6: the CLI's paid title request stays disabled");
+  assert.equal(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, "1", "REQ-M6: the coach process connects only to the gateway");
   return {
     snapshot: canon({
       prompt: call.prompt,
