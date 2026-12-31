@@ -12220,6 +12220,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           assistantText,
           assistantCitations,
           effectiveCoachName,
+          (spoolStatus as "ok" | "error") === "error" ? undefined : "done",
         );
         await this.appendHistory([userLine(historyText), ...finishedItems]);
         // #4810 — the "not finished" note is saved: nothing is left for the next start to report.
@@ -12470,8 +12471,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     assistantText: string,
     citations: import("./protocol").Citation[],
     assistantName?: string,
+    outcome?: "done",
   ): ChatMessage[] {
-    return this.taskActivity.attach(streamId, this.finishTurnTimeline(streamId, messageId, assistantText, citations, assistantName), messageId);
+    return this.taskActivity.attach(streamId, this.finishTurnTimeline(streamId, messageId, assistantText, citations, assistantName, outcome), messageId);
   }
 
   private finishTurnTimeline(
@@ -12480,6 +12482,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     assistantText: string,
     citations: import("./protocol").Citation[],
     assistantName?: string,
+    /** Given for a turn that ended well: a thinking row still open (a child's seat never gets its end) is stored as done, as on screen. */
+    outcome?: "done",
   ): ChatMessage[] {
     const stamp = (items: ChatMessage[]): ChatMessage[] =>
       assistantName
@@ -12496,7 +12500,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       },
     ];
     if (!t) return stamp(fallback);
-    const items = stamp(timelineEnd(t, Date.now()).items);
+    const items = stamp(timelineEnd(t, Date.now(), outcome).items);
     if (items.length === 0) return assistantText ? stamp(fallback) : [];
     if (citations.length === 0) return items;
     let lastAssistant = -1;
