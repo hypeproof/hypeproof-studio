@@ -21,7 +21,7 @@ const bundle = await build({
     "export { ISSUER_TOKEN_KEY } from './src/mintStudentTokenHelpers';",
     "export { ACTIVITY_TOKEN_KEY as TOKEN_KEY } from './src/activityConnections';",
     "export { ChalkContractHost } from './src/chalkContract';",
-    "export { restoreInitialSurface } from './src/initialSurface';",
+    "export { restoreInitialSurface, instructorSeatAtStart } from './src/initialSurface';",
     "export * as Seat from './src/instructorSeatChoice';",
     "export { REHEARSAL_RETURN_KEY } from './src/rehearsalSeat';",
   ].join('\n'), resolveDir: ext, loader: 'ts' },
@@ -49,7 +49,7 @@ const unref = fn => (...a) => { const t = fn(...a); t?.unref?.(); return t; };
 const mod = { exports: {} };
 vm.runInNewContext(bundle.outputFiles[0].text, { module: mod, exports: mod.exports, require: id => (id === 'vscode' ? vscode : require(id)), console, Buffer, process, crypto: globalThis.crypto, Response, URL, AbortController, AbortSignal, setTimeout: unref(setTimeout), clearTimeout, setInterval: unref(setInterval), clearInterval,
   __filename: path.join(ext, 'src/extension.ts'), __dirname: ext, TextEncoder, TextDecoder, structuredClone, queueMicrotask, performance, URLSearchParams, Headers, Request, fetch: async () => new Response('{}', { status: 200 }) });
-const { ChatPanelProvider, ISSUER_TOKEN_KEY, TOKEN_KEY, ChalkContractHost, restoreInitialSurface, Seat, REHEARSAL_RETURN_KEY } = mod.exports;
+const { ChatPanelProvider, ISSUER_TOKEN_KEY, TOKEN_KEY, ChalkContractHost, restoreInitialSurface, instructorSeatAtStart, Seat, REHEARSAL_RETURN_KEY } = mod.exports;
 assert.ok(ChatPanelProvider && ISSUER_TOKEN_KEY && TOKEN_KEY && ChalkContractHost && restoreInitialSurface && Seat && REHEARSAL_RETURN_KEY, 'bundle exports');
 
 const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -143,7 +143,7 @@ async function start({ decision = 'absent', storedIssuer, bound = false, decide 
     showStart: async () => { events.push('start'); },
     ensureProfile: async () => { events.push('profile'); return true; },
     openChat: async () => { events.push('chat'); },
-    decideInstructorSeat: async () => { events.push('decide'); await decide?.(); },
+    decideInstructorSeat: async () => { events.push('decide'); return (await decide?.()) ?? false; },
   });
   return events;
 }
@@ -171,7 +171,8 @@ async function start({ decision = 'absent', storedIssuer, bound = false, decide 
 {
   const s = seat({ secrets: { [ISSUER_TOKEN_KEY]: ISSUER }, verdict: false });
   commands.length = 0;
-  await start({ storedIssuer: ISSUER, decide: () => s.h.decideInstructorSeatWithoutView() });
+  const events = await start({ storedIssuer: ISSUER, decide: () => s.h.decideInstructorSeatWithoutView() });
+  check('S2c', 'an issuer that whoami does not accept leads to the start page', JSON.stringify(events) === '["decide","start"]', `events=${JSON.stringify(events)}`);
   check('S2', 'an issuer that whoami does not accept opens no Chalk panel at start', activations() === 0, `activations=${activations()}`);
   await settle();
   check('S2b', 'no instructor seat at start: the palette key is false', seatKey() === false, `key=${seatKey()}`);
@@ -185,11 +186,38 @@ async function start({ decision = 'absent', storedIssuer, bound = false, decide 
   check('S3', 'a learner token beside an issuer keeps the learner slot at start (no activation)', activations() === 0, `activations=${activations()}`);
 }
 
-// S4 — a failed decision does not break the start: it resolves, as the start did before this change.
+// S4 — a failed decision does not break the start, and leaves no empty window.
 {
   let threw = false;
   const events = await start({ storedIssuer: ISSUER, decide: async () => { throw new Error('whoami down'); } }).catch(() => { threw = true; return []; });
-  check('S4', 'a failed start decision still lets the start finish', !threw && JSON.stringify(events) === '["decide"]', `threw=${threw} events=${JSON.stringify(events)}`);
+  check('S4', 'a failed start decision still lets the start finish, on the start page', !threw && JSON.stringify(events) === '["decide","start"]', `threw=${threw} events=${JSON.stringify(events)}`);
+}
+
+// S5 — a typed instructor token, then 학생 모드로 돌아가기: the token stays stored (it may be the only copy), the seat is
+// the learner's. Every later start shows the start page, not an empty window.
+{
+  const s = seat({ secrets: { [ISSUER_TOKEN_KEY]: ISSUER }, choice: 'instructor' });
+  await Seat.returnToLearnerSteps({ secrets: s.h.context.secrets, memento: s.h.context.globalState, accountId: () => undefined, refresh: () => s.h.refreshConfig(), notify: () => {} });
+  check('S5a', 'the typed token is still stored after the return', s.store.get(ISSUER_TOKEN_KEY) === ISSUER, 'the token went');
+  for (const n of [1, 2]) {
+    commands.length = 0;
+    const events = await start({ storedIssuer: s.store.get(ISSUER_TOKEN_KEY), decide: () => s.h.decideInstructorSeatWithoutView() });
+    check('S5b', `start ${n} after the return shows the start page and no Chalk panel`, JSON.stringify(events) === '["decide","start"]' && activations() === 0, `events=${JSON.stringify(events)} activations=${activations()}`);
+  }
+}
+
+// S6 — the account state arrives after the start: the decision is taken again then, so that an instructor does not get
+// the start page first. No answer in time, or a learner: false. A surface that opened meanwhile counts as seated.
+{
+  const run = async ({ answers, knownAfter, surface = false, waitMs = 1500 }) => {
+    let asked = 0; const from = Date.now();
+    const seated = await instructorSeatAtStart({ decide: async () => answers[Math.min(asked++, answers.length - 1)], accountKnown: () => Date.now() - from >= knownAfter, surfaceOpen: () => surface, waitMs });
+    return `${seated} ${asked}`;
+  };
+  const awake = setInterval(() => {}, 1000); // the sandbox's timers do not keep the process alive
+  const said = [await run({ answers: [true], knownAfter: 0 }), await run({ answers: [false], knownAfter: 0 }), await run({ answers: [false, true], knownAfter: 250 }), await run({ answers: [false, true], knownAfter: 1e9, waitMs: 250 }), await run({ answers: [false], knownAfter: 0, surface: true })];
+  clearInterval(awake);
+  check('S6', 'the start decision waits for the account, not for ever', JSON.stringify(said) === JSON.stringify(['true 1', 'false 1', 'true 2', 'false 1', 'true 1']), JSON.stringify(said));
 }
 
 // N1 — negative: every learner branch is exactly what it was. The decision is never called, and the surfaces are the
@@ -280,7 +308,7 @@ async function savedSeatStart({ rehearsal, learner }) {
   const pkg = JSON.parse(fs.readFileSync(path.join(ext, 'package.json'), 'utf8'));
   check('A4', 'the command the button runs is contributed by this extension', pkg.contributes.commands.some(c => c.command === Seat.SET_INSTRUCTOR_TOKEN_COMMAND), 'command not contributed');
   const source = fs.readFileSync(path.join(ext, 'src/extension.ts'), 'utf8');
-  check('A5', 'the extension uses the notice and no longer shows the dead-end sentence', source.includes('showAccountOffNotice(') && !source.includes('계정 로그인이 꺼져 있어요') && source.includes('decideInstructorSeat: () => provider.decideInstructorSeatWithoutView()'), 'wiring missing');
+  check('A5', 'the extension uses the notice and no longer shows the dead-end sentence', source.includes('showAccountOffNotice(') && !source.includes('계정 로그인이 꺼져 있어요') && source.includes('decideInstructorSeat: () => instructorSeatAtStart({') && source.includes('decide: () => provider.decideInstructorSeatWithoutView()'), 'wiring missing');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
