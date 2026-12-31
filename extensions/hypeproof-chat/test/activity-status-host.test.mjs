@@ -176,7 +176,7 @@ test('a CLI/SDK refusal carries the Service evidence to the status',async t=>{
  // A refusal with no complete JSON body carries a status but no invented code.
  // REQ-B6: a class with a lesson, as the Service answers it: not begun is not over.
  const door=JSON.parse(await (await import('node:fs/promises')).readFile(new URL('./fixtures/class-door-answers.json',import.meta.url),'utf8'));
- for(const [name,cause] of [['lesson_early','not_started'],['lesson_over','class_over'],['no_session','class_closed']])assert.equal((await fail(f,await refusal(403,JSON.stringify(door[name])),{activity_kind:'classroom'})).activityUnavailable.cause,cause,name);
+ for(const [name,cause] of [['lesson_early','class_closed'],['lesson_over','class_over'],['no_session','class_closed']])assert.equal((await fail(f,await refusal(403,JSON.stringify(door[name])),{activity_kind:'classroom'})).activityUnavailable.cause,cause,name);
  const bare=await refusal(403,'denied');
  assert.deepEqual({...bare.evidence},{status:403,code:undefined,type:undefined});
 });
@@ -238,11 +238,11 @@ test('a class that is over or not open is told by the Service\'s own code, also 
  const bare=()=>Object.assign(new Error('Failed to authenticate. API Error: 403 수업이 끝났어요.'),{status:403,evidence:{status:403,code:undefined,type:undefined}});
  const door=JSON.parse(fs.readFileSync(new URL('./fixtures/class-door-answers.json',import.meta.url),'utf8'));
  const ask=async(status,body,profile={activity_kind:'classroom'},err=bare())=>{answer=[status,body];asked=0;noted.length=0;return (await fail(f,err,profile,{proxyUrl})).activityUnavailable.cause;};
- for(const [name,body,want='class_over'] of [['clock',door.lesson_over],['session time',door.session_over],['closed by the instructor, or not begun',door.no_session,'class_closed']]){
+ for(const [name,body,want='class_over'] of [['clock',door.lesson_over],['session time',door.session_over],['closed by the instructor, or not begun',door.no_session,'class_closed'],['not begun, with its start',door.lesson_early,'class_closed']]){
   assert.equal(await ask(403,body),want,name); assert.equal(asked,1,`${name}: asked once`); assert.equal(noted.length,0,`${name}: not recorded as a fault`);
  }
  // Every other answer leaves the refusal as it was, and it stays recorded.
- for(const [name,status,body] of [['open',200,{activity_id:'a'}],['not begun',403,door.lesson_early],['not on the list',403,door.roster_chat],['paused',503,{error:{type:'cohort_paused'}}],['no JSON',403,'x'],['outage',503,{}],['code expired',401,{error:{code:'expired'}}]]){
+ for(const [name,status,body] of [['open',200,{activity_id:'a'}],['not on the list',403,door.roster_chat],['paused',503,{error:{type:'cohort_paused'}}],['no JSON',403,'x'],['outage',503,{}],['code expired',401,{error:{code:'expired'}}]]){
   assert.equal(await ask(status,body),'forbidden',name); assert.equal(noted.length,1,`${name}: recorded`);
  }
  // Not asked: another seat, a refusal with its own code, another status.
@@ -251,6 +251,7 @@ test('a class that is over or not open is told by the Service\'s own code, also 
  assert.equal(await ask(403,door.lesson_over,undefined,transport(f,503)),'outage'); assert.equal(asked,0);
  assert.equal((await fail(f,bare(),{activity_kind:'classroom'})).activityUnavailable.cause,'forbidden','unreachable: unchanged');
  // The files are named only when the work folder holds some; hidden files and an unreadable folder do not count.
+ answer=[403,door.lesson_early]; assert.ok(door.lesson_early.error.starts_at); assert.equal((await fail(f,bare(),{activity_kind:'classroom'},{proxyUrl})).activityUnavailable.startsAt,door.lesson_early.error.starts_at,'the start goes to the screen');
  answer=[403,door.no_session]; const files=async()=>(await fail(f,bare(),{activity_kind:'classroom'},{proxyUrl})).activityUnavailable.files;
  const folder=f.activity.workspace; for(const name of fs.readdirSync(folder))fs.rmSync(path.join(folder,name),{recursive:true,force:true});
  fs.writeFileSync(path.join(folder,'.hidden'),'x'); assert.equal(await files(),undefined);

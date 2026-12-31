@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { AskAdult, useReportInstead } from './reportInstead';
-import { CLASS_CLOSED_CAUSES, CLASS_REOPENS_COPY, ACTIVITY_CAUSE_COPY, ACTIVITY_CAUSE_HEADLINE, TAKEAWAY_CAUSES, reopensCopy, REOPEN_GRACE_MS, type ActivityUnavailable } from '../../src/activityAvailability';
+import { CLASS_CLOSED_CAUSES, classWayOn, ACTIVITY_CAUSE_COPY, ACTIVITY_CAUSE_HEADLINE, TAKEAWAY_CAUSES, reopensCopy, REOPEN_GRACE_MS, type ActivityUnavailable } from '../../src/activityAvailability';
 /**
  * REQ-KNOW-68 / CGP-KNOW-D-036: the activity status screen. ChatPanel draws it in the composer area
  * (the input card is hidden, the draft is kept) instead of a banner in the message list: a one-line
@@ -33,7 +33,7 @@ export function ActivityStatus({ status, onOpen, onExport, onRecover, onSupport,
   const over = CLASS_CLOSED_CAUSES.includes(status.cause);
   const copy = over && !status.files ? '' : ACTIVITY_CAUSE_COPY[status.cause] ?? ACTIVITY_CAUSE_COPY.unknown;
   // A class over by the clock does not open again, so only "no class is open" names the way on.
-  const wayOn = status.cause === 'class_closed' ? CLASS_REOPENS_COPY : '';
+  const wayOn = status.cause === 'class_closed' ? classWayOn(status.startsAt) : '';
   const spoken = over ? [`${headline}.`, copy, wayOn].filter(Boolean).join(' ') : `지금은 AI를 사용할 수 없습니다. ${headline}`;
   // The live region exists empty first and is filled after mount, so assistive technology announces the
   // screen when it appears (a region inserted together with its text is often read silently).
