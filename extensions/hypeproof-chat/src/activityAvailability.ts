@@ -67,7 +67,7 @@ export function activityFailure(e: FailureEvidence, audience: ActivityUnavailabl
   }
   // Only these codes of the Service say that a class is over or not open, never a refusal without a code.
   else if (has('session_window', 'class_ended')) cause = audience === 'classroom' ? 'class_over' : 'ended';
-  else if (has('cohort_paused', 'paused')) cause = 'paused';
+  else if (has('cohort_paused', 'class_paused', 'paused')) cause = 'paused';
   else if (has('budget_exhausted', 'trial_exhausted', 'trial_cost_exhausted', 'exhausted', 'open_trial_daily_cap')) cause = 'exhausted';
   else if (has('session_inactive')) cause = audience === 'classroom' ? 'class_closed' : 'not_started';
   else if (e.status === 401 || has('missing', 'wrong_role')) cause = 'auth';

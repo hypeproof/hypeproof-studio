@@ -319,7 +319,12 @@ test('no answer is not a yes; another refusal shows its own screen; a yes gives 
   s.status=status;s.body=body;await press();const shown=lastStream(f)?.activityUnavailable;
   assert.equal(shown?.cause,'class_closed',`${status} ${JSON.stringify(body)}`);assert.equal(shown.checked.reached,false);assert.equal(opened(),false);
  }
- s.status=403;s.body={error:{code:'cohort_paused'}};await press();assert.equal(lastStream(f).activityUnavailable.cause,'paused');assert.equal(lastStream(f).activityUnavailable.checked,undefined);
+ // The class is open, but paused, or its lesson cannot be read: with the statuses the Service really sends.
+ for(const [status,error,cause,words] of [[503,{type:'cohort_paused'},'paused'],[503,{type:'class_paused'},'paused'],[403,{type:'not_in_roster'},'forbidden'],[409,{type:'config',code:'lesson_unavailable'},'unknown',/강의 버전을 열 수 없습니다/]]){
+  await fail(f,transport(f,403,'session_inactive'),{activity_kind:'classroom'});
+  s.status=status;s.body={error};await press();const shown=lastStream(f);
+  assert.deepEqual(shown.activityUnavailable,{cause,audience:'classroom'},JSON.stringify(error));assert.equal(opened(),false);if(words)assert.match(shown.error,words);
+ }
  await fail(f,transport(f,403,'session_inactive'),{activity_kind:'classroom'});
  s.status=200;s.body={activity_id:'a'};await press();assert.equal(opened(),true);assert.equal(lastStream(f),undefined);assert.equal(f.h.lastActivityStatus,undefined);
  // A screen the host no longer remembers is checked as well.
@@ -345,5 +350,5 @@ test('the sign-in check knows a class seat also while its profile is refused; a 
  const seat=(profile,current)=>{f.h.cachedProfile=profile;f.connections.active=current?{...f.activity,...current}:undefined;return f.h.classLogin();};
  assert.equal(seat(null,{kind:'classroom'}),true); assert.equal(seat({activity_kind:'classroom'},{kind:'classroom'}),true);
  assert.equal(seat(null,{kind:'personal'}),false); assert.equal(seat(null,{kind:'classroom',pass:true}),false); assert.equal(seat({activity_kind:'trial'},{kind:'trial'}),false);
- assert.equal(seat(null,null),undefined);
+ assert.equal(seat({},{kind:'classroom'}),true); assert.equal(seat(null,null),undefined);
 });

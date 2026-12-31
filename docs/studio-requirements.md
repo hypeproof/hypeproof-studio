@@ -5037,7 +5037,7 @@ per refusal (5 s); any other answer changes nothing. 상태 다시 확인 on suc
 `GET /activity` (8 s) and the screen stays until the Service says yes: a refusal of the same kind
 keeps it, with the start time of that answer, and beside the button stands "오후 7:05에 확인했어요.";
 no usable answer keeps it with "오후 7:05에 확인하지 못했어요. 잠시 뒤 다시 눌러 주세요."; another refusal
-(for example a pause) shows its own screen. Cancelled or stale file pickers do
+shows its own screen or sentence (a pause of an open class comes as 503 `cohort_paused` or `class_paused`). Cancelled or stale file pickers do
 nothing, and exporting never silently overwrites a destination.
 
 Status screen (CGP-KNOW-D-036 / DES-KNOW-68, ADAPT, extends US-12). The status is one

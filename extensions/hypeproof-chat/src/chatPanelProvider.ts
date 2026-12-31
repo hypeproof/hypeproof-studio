@@ -4434,7 +4434,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private classLogin(): boolean | undefined {
     if (ChatPanelProvider.learnerClosed(this)) return false;
     const p = this.cachedProfile, saved = activityConnections(this.context)?.current;
-    if (p) return p.activity_kind === "classroom" && !p.pass;
+    if (p?.activity_kind) return p.activity_kind === "classroom" && !p.pass;
     return saved ? saved.kind === "classroom" && !saved.pass : undefined;
   }
 
@@ -4473,8 +4473,16 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
     }
+    if (answer.state === "refused" && !classClosedScreen(refusal)) {
+      // Another reason, for example a pause of an open class: its own screen, or its own sentence above the message box.
+      const other = refusal ?? { cause: "unknown" as const, audience: "classroom" as const };
+      await this.post({ type: "streamError", streamId: "activity", error: answer.friendly, activityUnavailable: other, retry: false });
+      await this.loadAccess(true);
+      await this.postConfig();
+      return;
+    }
     const { checked: _before, ...same } = shown;
-    const now: ActivityUnavailable = { ...withFiles(refusal ?? same, this.workFolder?.()), ...(!refusal || classClosedScreen(refusal) ? { checked: { at: Date.now(), reached: !!refusal } } : {}) };
+    const now: ActivityUnavailable = { ...withFiles(refusal ?? same, this.workFolder?.()), checked: { at: Date.now(), reached: !!refusal } };
     const saved = this.lastActivityStatus?.scope === scope ? this.lastActivityStatus.message : undefined;
     await this.post({ ...(saved ?? { type: "streamError" as const, retry: false }), streamId: "activity", error: ACTIVITY_CAUSE_HEADLINE[now.cause], activityUnavailable: now });
     await this.loadAccess(true);
