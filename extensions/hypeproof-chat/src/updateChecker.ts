@@ -39,6 +39,7 @@ import {
 import {
   downloadVerifiedUpdate,
   fetchLatestUpdateRelease,
+  releaseWithdrawn,
   isUpdateAccessError,
   isUpdateDeferredError,
   mirrorRefusalStore,
@@ -186,7 +187,8 @@ export function windowPresence(context: vscode.ExtensionContext): WindowPresence
 }
 
 /** Learner copy for an explicit restart that did not start the installer. */
-export function refusedRestartNotice(result: "busy" | "held"): string {
+export function refusedRestartNotice(result: "busy" | "held" | "gone"): string {
+  if (result === "gone") return "준비한 업데이트가 그사이 바뀌어서 지금은 재시작하지 않았어요. 새 버전이 있으면 다시 알려 드릴게요.";
   return result === "busy"
     ? "다른 업데이트를 설치하는 중이라 지금은 재시작하지 않았어요. 그 설치가 끝난 뒤 Studio를 끝내면 준비한 업데이트를 설치해요."
     : "대답이나 수업이 진행 중이라 지금은 재시작하지 않았어요. 끝난 뒤 Studio를 끝내면 준비한 업데이트를 설치해요.";
@@ -224,6 +226,19 @@ export function sweepOrphanUpdateDownloads(context: vscode.ExtensionContext, now
 /** #5430: the folder an installer may delete after success, only when it passes the download guard. */
 function cleanupDirFor(workDir: string): string | undefined {
   return isUpdateDownloadDir(workDir, os.tmpdir()) ? workDir : undefined;
+}
+
+/**
+ * REQ-I23: a version that waits for the next quit can be taken back meanwhile. Asked only when the newest release is
+ * another one; dropped only on a clear answer about this very version. An installer that has already started keeps it.
+ */
+export async function dropWithdrawnUpdate(context: vscode.ExtensionContext, newest: Pick<UpdateInfo, "version" | "source">): Promise<boolean> {
+  const update = stagedUpdate(context), waiting = update.waiting();
+  if (!waiting || !newest.source || waiting.version === newest.version) return false;
+  if (!(await releaseWithdrawn(waiting.version, newest.source)) || !update.clear(waiting.id)) return false;
+  removeUpdateDownload(waiting.script);
+  console.warn(`[hypeproof-chat/update] ${waiting.version} was taken back; the waiting download is removed`);
+  return true;
 }
 
 /**
@@ -526,9 +541,11 @@ async function runUpdateMac(info: UpdateInfo, deps: UpdateRunnerDeps): Promise<v
       // pattern for "survive my exit". exec() doesn't support detached;
       // child must inherit nothing from our process to safely outlive us.
       const wrapper = `(sleep 2; bash ${shellQuote(installerPath)}) >${shellQuote(logPath + ".detach")} 2>&1`;
+      let gone = false;
       const scheduled = await stagedUpdate(deps.context).handoff(async () => {
         if (deps.canInstall?.() === false) return undefined;
-        stagedUpdate(deps.context).clear(stageId);
+        // REQ-I23: taken back or replaced while the question was open. Its files may be gone, so Studio must not quit.
+        if (!stagedUpdate(deps.context).clear(stageId)) { gone = true; return undefined; }
         const child = cp.spawn("/bin/bash", ["-c", wrapper], {
           detached: true,
           stdio: "ignore",
@@ -542,7 +559,7 @@ async function runUpdateMac(info: UpdateInfo, deps: UpdateRunnerDeps): Promise<v
       if (scheduled !== "started") {
         // Refused: no installer was launched, so Studio must not quit. The prepared
         // update stays staged for the next eligible quit.
-        vscode.window.showInformationMessage(refusedRestartNotice(scheduled));
+        vscode.window.showInformationMessage(refusedRestartNotice(gone ? "gone" : scheduled));
         return;
       }
       deps.onUpdateScheduled?.();
@@ -693,27 +710,30 @@ async function runUpdateWindows(info: UpdateInfo, deps: UpdateRunnerDeps): Promi
       // post-install relaunch reliable — see the function-level comment.
       const logPath = path.join(os.tmpdir(), `hps-update-${info.version}.log`);
       const wrapperPath = path.join(workDir, "run-installer.ps1");
-      // utf8 verbatim — renderWindowsUpdateWrapper already prefixes the UTF-8
-      // BOM that Windows PowerShell 5.1 needs to read the baked-in installer
-      // path as UTF-8 instead of CP949. Without it every Korean-username
-      // machine (%TEMP% = C:\Users\<한글>\…) got a mojibake path, the installer
-      // never ran, and the quit below left Studio closed and un-updated.
-      // Do not re-encode or strip the leading \uFEFF here.
-      fs.writeFileSync(
-        wrapperPath,
-        renderWindowsUpdateWrapper({
-          appProcessName: windowsAppProcessName(),
-          installerPath: exePath,
-          appExePath: windowsAppExePath(),
-          failureLogPath: windowsUpdateFailureLog(),
-          installerArgs: ["/silent", "/mergetasks=runcode", `/LOG="${logPath}"`],
-          cleanupDir: cleanupDirFor(workDir),
-        }),
-        "utf8",
-      );
+      let gone = false;
       const scheduled = await stagedUpdate(deps.context).handoff(async () => {
         if (deps.canInstall?.() === false) return undefined;
-        stagedUpdate(deps.context).clear(stageId);
+        // REQ-I23: taken back or replaced while the question was open. Its folder may be gone, so nothing is written there.
+        if (stagedUpdate(deps.context).waiting()?.id !== stageId) { gone = true; return undefined; }
+        // utf8 verbatim — renderWindowsUpdateWrapper already prefixes the UTF-8
+        // BOM that Windows PowerShell 5.1 needs to read the baked-in installer
+        // path as UTF-8 instead of CP949. Without it every Korean-username
+        // machine (%TEMP% = C:\Users\<한글>\…) got a mojibake path, the installer
+        // never ran, and the quit below left Studio closed and un-updated.
+        // Do not re-encode or strip the leading \uFEFF here.
+        fs.writeFileSync(
+          wrapperPath,
+          renderWindowsUpdateWrapper({
+            appProcessName: windowsAppProcessName(),
+            installerPath: exePath,
+            appExePath: windowsAppExePath(),
+            failureLogPath: windowsUpdateFailureLog(),
+            installerArgs: ["/silent", "/mergetasks=runcode", `/LOG="${logPath}"`],
+            cleanupDir: cleanupDirFor(workDir),
+          }),
+          "utf8",
+        );
+        if (!stagedUpdate(deps.context).clear(stageId)) { gone = true; return undefined; }
         const child = cp.spawn(
           "powershell.exe",
           ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", wrapperPath],
@@ -726,7 +746,7 @@ async function runUpdateWindows(info: UpdateInfo, deps: UpdateRunnerDeps): Promi
       if (scheduled !== "started") {
         // Refused: no installer was launched, so Studio must not quit. The prepared
         // update stays staged for the next eligible quit.
-        vscode.window.showInformationMessage(refusedRestartNotice(scheduled));
+        vscode.window.showInformationMessage(refusedRestartNotice(gone ? "gone" : scheduled));
         return;
       }
       deps.onUpdateScheduled?.();
@@ -847,6 +867,8 @@ export function scheduleUpdateChecks(deps: SchedulerDeps): vscode.Disposable {
       return; // A failed check must not erase a previously confirmed update.
     }
     retries = 0;
+    if (disposed) return;
+    try { await dropWithdrawnUpdate(deps.context, info); } catch (error) { console.warn(`[hypeproof-chat/update] waiting update not checked: ${(error as Error).message}`); }
     if (disposed) return;
     if (!info.available) {
       deps.pushUpdateBanner(null);

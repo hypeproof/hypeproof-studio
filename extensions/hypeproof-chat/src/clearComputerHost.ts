@@ -125,6 +125,7 @@ async function ask(context: vscode.ExtensionContext, host: ClearHost): Promise<v
   if (JSON.stringify([now.plan.folders, now.plan.seats]) !== JSON.stringify([seen.plan.folders, seen.plan.seats])) { await say(C.notStarted); return; }
   const job: ClearJob = {
     v: 1, app, lock: path.join(userData, 'code.lock'), waitMs: QUIT_MS, holdMs: HOLD_MS, roots, folders: now.plan.folders, stay: now.plan.stay, result,
+    ...(vscode.workspace.getConfiguration('hypeproofChat').get<boolean>('autoUpdate', true) === false ? { updatesOff: path.join(userData, 'User', 'settings.json') } : {}),
     reopen: process.platform === 'darwin' ? { command: '/usr/bin/open', args: ['-a', detectAppBundle(app.exe) ?? app.exe] } : { command: app.exe, args: [] },
   };
   const started = Date.now(), pid = await host.handoff(() => startClearing(app.exe, script, job)).catch(() => undefined);
