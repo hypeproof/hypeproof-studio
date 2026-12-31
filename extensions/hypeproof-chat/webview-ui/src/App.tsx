@@ -66,6 +66,7 @@ import type { MemoryView } from "../../src/memoryView";
 import type { EvidenceView } from "../../src/evidenceView";
 import type { PublishView } from "../../src/publishView";
 import type { VerifyView } from "../../src/verifyView";
+import { CLASS_CLOSED_CAUSES } from "../../src/activityAvailability";
 import { deriveTaskRunState, type TaskTurnOutcome } from "../../src/taskRunState";
 import { useOnline, guardSend } from "./connectivity";
 import { settleUndo } from "./UndoToast";
@@ -377,6 +378,7 @@ function reducer(state: State, action: Action): State {
         // A class seat has no pass, so its state never names one; the notice in the conversation says what to do.
         // A safety stop is a pause, not a fault: the header and the task rail say 멈춤, never 문제가 생겼어요.
         lastOutcome: action.safetyNotice ? "stopped"
+          : action.activityUnavailable && CLASS_CLOSED_CAUSES.includes(action.activityUnavailable.cause) ? null // no class now; the turn did not break
           : action.activityUnavailable?.audience === "classroom" ? "error"
           : action.activityUnavailable?.reopens === "midnight" ? "access_today"
           : action.trialEndCard || action.activityUnavailable?.cause === "exhausted" || action.activityUnavailable?.cause === "expired" ? "access" : "error",

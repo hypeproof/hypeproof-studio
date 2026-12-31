@@ -44,7 +44,7 @@ import { ArtifactHistoryPanel } from './artifactHistoryPanel';
 import { modelRefusalNotifier } from "./modelRefusalNotice";
 import { denialNotice, denialNoticeLabel, denialToolLine, FILE_TOOL_NAMES, macPrivacyBlocked, storedDenialNotice, taggedDenialSource, type DenialNotice } from "./denialNotice";
 import { openMacPrivacySettings } from "./macPrivacySettings";
-import { activityFailure, reopensCopy, type FailureEvidence } from "./activityAvailability.ts";
+import { activityFailure, CLASS_CLOSED_CAUSES, reopensCopy, type ActivityUnavailable, type FailureEvidence } from "./activityAvailability.ts";
 import { isRetryableStreamError } from "./streamErrorRetry.ts";
 import { isProviderRateLimit, TURN_DELAY_END_TEXT, TurnDelayError } from "./turnDelay.ts";
 import { activityLocalFile } from "./activityLocalFiles.ts";
@@ -167,7 +167,7 @@ import { type SeatAccountStatus } from "./instructorAccountIssuer";
 import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, INSTRUCTOR_SEAT_CONTEXT_KEY, decidedSeat, type DecidedSeat, type InstructorOpenVerdict } from "./instructorSeatChoice";
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
-import { proxyChat, fetchProfileResult, ProxyAuthError, ProxyTransportError } from "./proxyClient";
+import { proxyChat, fetchProfileResult, readSeatRefusal, ProxyAuthError, ProxyTransportError } from "./proxyClient";
 import { helpLinesEnabled, moderationBlockOf, ModerationBlockError, safetyNoticeView } from "./safetyNotice.ts";
 import { TOKEN_MISSING_FRIENDLY, buildProxyHeaders, lessonBindingHeader, paidPassEndNotice, type ProfileFailure } from "./proxyClientHelpers";
 import { resolveSdkBinaryForHost, runSdkCoach, SdkGatewayAuthError, SdkUnavailableError, type BrowserMcpHost } from "./sdkCoach";
@@ -366,7 +366,7 @@ import { CapabilityChangeTracker, lessonCapabilityRows, seatAiCapabilities, type
 import { LessonSettingsChangeTracker, lessonSettingsChangeApplies, type LessonSettingsNotice } from "./lessonSettingsChange";
 import { buildPageAttachment, type PageAttachmentPreview } from "./pageContext";
 import { RemovalSlot, validUndoId } from "./removalUndo";
-import { fileAttachAllowed, readWorkspaceTextFile, FILE_REFUSAL_COPY, FILE_RETRY_NOTICE, ASK_ABOUT_FILE_CONTEXT_KEY } from "./fileAttachment";
+import { fileAttachAllowed, readWorkspaceTextFile, FILE_REFUSAL_COPY, FILE_RETRY_NOTICE, ATTACH_AGAIN_NOTICE, ASK_ABOUT_FILE_CONTEXT_KEY } from "./fileAttachment";
 import { acceptMaterialMarks, CONTEXT_EXCLUSION_COPY, rebuiltContext, rememberMaterialMark, replayHistory, sentMaterialIds, withExclusion } from "./contextExclusion";
 import { addMaterialDrop, addMaterialFile, checkMaterialUrl, listMaterialFolder, loadManifest, materialsManifestFile, materialsView, saveManifest, selectedMaterialsText, unavailableSelected, withLearnerItem, withoutItem, MATERIALS_COPY, MATERIALS_MAX_SELECTED, type MaterialsView } from "./activityMaterials";
 import { chatUpdateOffer, classUpdateHold, freezeHoldsUpdate, updateFreeze } from "./updateCheckerHelpers";
@@ -624,6 +624,36 @@ const ANNOTATION_LEAVE_KEPT = '표시를 그대로 두었어요. 계속 고친 �
 /** CGP-CHAT-R-023 — served lesson step per user message id (lessonStepMarks.ts). */
 const STEP_MARKS_KEY = "hps.lessonStepMarks";
 const MATERIAL_MARKS_KEY = "hps.materialTurnMarks";
+
+/** What the transport or the agent program is known to have said about a failed turn. */
+function sendEvidence(err: unknown): FailureEvidence {
+  return err instanceof ProxyAuthError || err instanceof ProxyTransportError
+    ? { ...err.evidence, ...(err instanceof ProxyAuthError ? { kind: err.kind } : {}) }
+    : err && typeof err === "object" ? { status: (err as FailureEvidence).status, ...(err as { evidence?: FailureEvidence }).evidence } : {};
+}
+
+/**
+ * REQ-KNOW-68 — the Service's own word that the class of this seat is over or not open, or null. The agent program hands on only the
+ * sentence of a refusal, not its code; then the Service is asked once for the code. Any other answer changes nothing.
+ */
+async function classClosedEvidence(err: unknown, profile: ResolvedProfile | null | undefined, current?: { proxyUrl: string; token?: string; signal?: AbortSignal }): Promise<FailureEvidence | null> {
+  if (profile?.activity_kind !== "classroom") return null;
+  let evidence: FailureEvidence | null = sendEvidence(err);
+  if (evidence.status === 403 && !evidence.code && !evidence.type && !evidence.kind && current?.token) evidence = await readSeatRefusal(current.proxyUrl, current.token, current.signal);
+  const cause = evidence && activityFailure(evidence, "classroom")?.cause;
+  return cause && CLASS_CLOSED_CAUSES.includes(cause) ? evidence : null;
+}
+
+/** The screen of a class that is not open says that the made things are still here only when the work folder holds files. */
+function withFiles<T extends ActivityUnavailable | null | undefined>(unavailable: T, root: string | undefined): T {
+  if (!unavailable || !root || !CLASS_CLOSED_CAUSES.includes(unavailable.cause)) return unavailable;
+  const visible = (dir: string) => fs.readdirSync(dir, { withFileTypes: true }).filter(e => !e.name.startsWith(".") && e.name !== "node_modules");
+  try {
+    const top = visible(root);
+    const any = top.some(e => e.isFile()) || top.some(e => e.isDirectory() && visible(path.join(root, e.name)).some(i => i.isFile()));
+    return any ? { ...unavailable, files: true } : unavailable;
+  } catch { return unavailable; }
+}
 
 /** #5479 — the context key of the palette's "HypeProof: 학생 모드로 돌아가기" (instructor seat only). A free function, not a
  * method: harnesses that build a provider from parts of the prototype reach invalidateProfile without it. */
@@ -4229,9 +4259,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (trialEnding(err, !!current?.profile?.pass) || freeDailyCapReached(err) || passSpentNotice(err) || accountAllowanceEnding(err) || (isFreeSeat(current?.profile) && freeProxyEnding(err))) return;
     // A safety stop is not a technical fault either: no signal, no repeat count, no report offer (REQ-H10, REQ-H12).
     if (moderationBlockOf(err)) return;
-    const evidence: FailureEvidence = err instanceof ProxyAuthError || err instanceof ProxyTransportError
-      ? { ...err.evidence, ...(err instanceof ProxyAuthError ? { kind: err.kind } : {}) }
-      : err && typeof err === "object" ? { status: (err as FailureEvidence).status, ...(err as { evidence?: FailureEvidence }).evidence } : {};
+    const evidence = sendEvidence(err);
     const requestId = err instanceof ProxyAuthError || err instanceof ProxyTransportError || err instanceof SdkRequiredError ? err.requestId : undefined;
     if (err instanceof SdkRequiredError) { this.noteProblem({ step: "agent", code: "sdk_required", requestId }); return; }
     this.noteProblem({ step: err instanceof SdkGatewayAuthError ? "agent" : evidence.status === 401 || evidence.status === 403 ? "access" : "chat",
@@ -12211,6 +12239,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if (mode === 'web-search' || (versionOf && assistantText.length === 0)) await this.post({ type: 'inputRejected', text, images, toolMode: mode });
         await this.handleSendError(err, streamId, { profile, proxyUrl, token, signal: ctrl.signal });
       }
+      // No class is open: the request was never taken up, so its words go back into the input (the two cases above did that already).
+      if (this.classClosedTurn === streamId && !ctrl.signal.aborted && !failedPartial && assistantText.length === 0 && mode !== 'web-search' && !versionOf) {
+        // A photo already saved to the work folder and an attached file do not come back with the words: say so.
+        const attached = attachmentNames.length > 0 || this.fileTurnIds?.has(userId) || this.materialTurnIds?.has(userId);
+        await this.post({ type: 'inputRejected', text, images, toolMode: mode, ...(attached ? { notice: ATTACH_AGAIN_NOTICE } : {}) });
+      }
       // #1298 — revert model choice if a direct-entry model caused this turn to fail.
       await this._instructorMode.revertModelOnTurnError(c => Promise.resolve(this.context.workspaceState.update('hps.modelChoice', c)));
     } finally {
@@ -12320,7 +12354,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         this.syncCoachEditing();
         this.turnTimelines.delete(responseStreamId);
       }
-      const activityUnavailable: import("./activityAvailability").ActivityUnavailable | undefined = error instanceof ProxyTransportError ? activityFailure(error.evidence ?? {},profileAudience(this.cachedProfile)) ?? {cause:"unknown",audience:profileAudience(this.cachedProfile)} : undefined;
+      const activityUnavailable: import("./activityAvailability").ActivityUnavailable | undefined = error instanceof ProxyTransportError ? withFiles(activityFailure(error.evidence ?? {},profileAudience(this.cachedProfile)),this.workFolder?.()) ?? {cause:"unknown",audience:profileAudience(this.cachedProfile)} : undefined;
       // A pre-stream storage/profile failure still owns a pending UI request.
       // Restore its captured input before propagating an unexpected host error.
       await this.post({type:"inputRejected",text,images,toolMode:mode,...(attachmentNames.length ? {photos:attachmentNames} : {})});
@@ -12669,6 +12703,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     return reply("subscribed");
   }
 
+  /** The last turn that was refused because no class is open. */
+  private classClosedTurn?: string;
+
+  /** The folder of the current activity, or the open one. */
+  private workFolder(): string | undefined {
+    return activityConnections(this.context)?.current?.workspace ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  }
+
   /**
    * Turn raw errors into kid-friendly messages and recovery actions. The kid
    * must never see raw JSON. Expired/missing token → auto-reopen the token
@@ -12684,8 +12726,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // transport can also throw AbortError (for example on timeout), and still
     // needs a terminal error so the user can recover instead of waiting forever.
     if (current?.signal?.aborted) return;
+    const over = await classClosedEvidence(err, current?.profile ?? this.cachedProfile, current);
+    if (current?.signal?.aborted) return;
     // Optional call: tests drive handleSendError with a bare `this` that has no problem reporting.
-    this.noteSendFailure?.(err, current);
+    // A class that is over or not open is no fault: nothing is recorded and no report is offered.
+    if (!over) this.noteSendFailure?.(err, current);
+    else this.classClosedTurn = streamId;
     // REQ-CGP-LEARN-13 — a moderation block (either runtime) is drawn as a calm inline notice, not the
     // red card: the Service's own sentence, no retry, no OS notification or sound. The 109/1388 help
     // lines join it only for a self_harm block on a seat whose profile turned them on (DEC-LEARN-13a).
@@ -12702,9 +12748,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // before expired-code cleanup can remove its profile. All runtimes enter here.
     const statusProfile = current?.profile ?? this.cachedProfile;
     const audience = statusProfile?.activity_kind === "classroom" ? "classroom" : profileAudience(statusProfile);
-    const evidence = err instanceof ProxyAuthError || err instanceof ProxyTransportError
-      ? { ...err.evidence, ...(err instanceof ProxyAuthError ? { kind: err.kind } : {}) }
-      : err && typeof err === 'object' ? {status:(err as FailureEvidence).status,...(err as {evidence?:FailureEvidence}).evidence} : {};
+    const evidence = over ?? sendEvidence(err);
     // REQ-STUDIO-MAS-FREE-START — a free seat that ended over the proxy reads the same calm notices as on the agent SDK path below.
     const freeOver = isFreeSeat(statusProfile) ? freeProxyEnding(err) : null;
     if (freeOver) {
@@ -12723,7 +12767,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
     // #5316 — "not now": the 90 s end, or in a class the AI provider's own rate limit over the proxy path. Neither is a limit of the seat.
     const notNow = err instanceof TurnDelayError || (statusProfile?.activity_kind === "classroom" && isProviderRateLimit(evidence));
-    const unavailable = err instanceof SdkGatewayAuthError && current?.profile?.pass ? null : notNow ? { cause: "outage" as const, audience } : activityFailure(evidence, audience);
+    const unavailable = err instanceof SdkGatewayAuthError && current?.profile?.pass ? null : notNow ? { cause: "outage" as const, audience } : withFiles(activityFailure(evidence, audience), this.workFolder?.());
     // UX W4 — an overloaded (529), timed-out or stalled turn may be sent again; account and pass errors may not.
     const retryable = notNow || (!(err instanceof ProxyAuthError) && isRetryableStreamError(err, evidence, unavailable));
     const named = retryable && err instanceof ProxyTransportError && err.retryAfterSeconds !== undefined ? { retryAfterSeconds: err.retryAfterSeconds } : {};
@@ -13703,7 +13747,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           activityDraft:taskStore && !taskView?.error ? taskStore.getDraft() : this.context.workspaceState.get('hps.activity.draft.'+activity.id,emptyActivityDraft())} : {}),
         // AE-01 (#554) — every mount and reconnect starts from the goal stored for THIS lesson revision and activity.
         studentGoal: goalViewOf(profile?.lesson, scope ?? null, this.context.workspaceState.get<unknown>(STUDENT_GOAL_KEY)),
-        activityUnavailable: this.opsHold ? {cause:this.opsHold === 'paused' ? 'paused' : 'forbidden',audience:'classroom'} : this.lastProfileFailure ? activityFailure(this.lastProfileFailure, activity ? seatAudience(activity) : profileAudience(profile)) ?? (this.lastProfileFailure.reason === 'network' ? {cause:'outage',audience:activity ? seatAudience(activity) : profileAudience(profile)} : undefined) : undefined,
+        activityUnavailable: this.opsHold ? {cause:this.opsHold === 'paused' ? 'paused' : 'forbidden',audience:'classroom'} : this.lastProfileFailure ? withFiles(activityFailure(this.lastProfileFailure, activity ? seatAudience(activity) : profileAudience(profile)), this.workFolder?.()) ?? (this.lastProfileFailure.reason === 'network' ? {cause:'outage',audience:activity ? seatAudience(activity) : profileAudience(profile)} : undefined) : undefined,
         access:this.accessState,
         localSubscription:!!local,
         cohortSettings: !local && !isInstructor && profile &&

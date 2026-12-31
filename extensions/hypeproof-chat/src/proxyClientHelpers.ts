@@ -1,4 +1,5 @@
-import { responseEvidence } from "./activityAvailability.ts";
+import { classStartWords, responseEvidence } from "./activityAvailability.ts";
+export { classStartWords };
 import { OBSERVATION_FORMAT_V2, CAPABILITY_MODEL_HEADER } from "./nativeObservationContract.ts";
 import type { PassStatus } from "./protocol.ts";
 import { distributionHeader } from "./distribution.ts";
@@ -117,6 +118,8 @@ export interface ProfileFailure {
   serviceMessage?: string;
   /** REQ-STUDIO-FREE-DAILY-REFILL — a free seat's next daily allowance (epoch ms), when the Service sent one. */
   refillsAt?: number;
+  /** When a class that has not begun starts (ISO), retained for the activity status. */
+  startsAt?: string;
 }
 
 export const PROFILE_ISSUER_TOKEN_FRIENDLY =
@@ -159,20 +162,6 @@ const PROFILE_FORBIDDEN_FRIENDLY: Record<string, string | undefined> = {
 /** The same cause under the code field, which is empty again after every try. */
 const SESSION_INACTIVE_AT_CODE = "지금은 수업이 열려 있지 않아요. 강사가 수업을 열면 코드를 다시 넣어 주세요.";
 
-/** "오전 10시" on the day itself, "1월 24일 오전 10시" before it; Korean time, and it says so on a computer set to another zone. */
-export function classStartWords(startsAt: unknown, now = Date.now(), zone = Intl.DateTimeFormat().resolvedOptions().timeZone): string | null {
-  const at = typeof startsAt === "string" ? Date.parse(startsAt) : NaN;
-  if (!Number.isFinite(at)) return null;
-  const parts = (time: number, timeZone: string) => {
-    const p = new Intl.DateTimeFormat("ko-KR", { timeZone, month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hour12: true }).formatToParts(time);
-    const of = (type: string) => p.find((part) => part.type === type)?.value ?? "";
-    return { day: `${of("month")}월 ${of("day")}일`, hour: `${of("dayPeriod")} ${of("hour")}시${Number(of("minute")) ? ` ${Number(of("minute"))}분` : ""}` };
-  };
-  const korea = parts(at, "Asia/Seoul"), here = parts(at, zone);
-  const abroad = korea.day !== here.day || korea.hour !== here.hour;
-  return `${korea.day === parts(now, "Asia/Seoul").day ? "" : `${korea.day} `}${korea.hour}${abroad ? "(한국 시간)" : ""}`;
-}
-
 /** Too early for a class whose start the Service knows. The code field is emptied after every try, so it asks for the code. */
 function classNotStarted(startsAt: unknown, now?: number): Pick<ProfileFailure, "friendly" | "atCode"> {
   const when = classStartWords(startsAt, now);
@@ -198,7 +187,7 @@ export function classifyProfileFailure(status: number, bodyText: string, now?: n
   } catch {
     parsed = null;
   }
-  const {code, type} = responseEvidence(status, bodyText);
+  const { code, type, startsAt } = responseEvidence(status, bodyText);
   const requestId = parsed?.error?.request_id;
   const serviceLine = typeof parsed?.error?.message === "string" && parsed.error.message.length <= 200 ? parsed.error.message : null;
   const base = {
@@ -206,6 +195,7 @@ export function classifyProfileFailure(status: number, bodyText: string, now?: n
     ...(requestId ? { requestId } : {}),
     ...(code ? { code } : {}),
     ...(type ? { type } : {}),
+    ...(startsAt ? { startsAt } : {}),
     ...(serviceLine ? { serviceMessage: serviceLine } : {}),
     ...(typeof parsed?.error?.refills_at === "number" && Number.isFinite(parsed.error.refills_at) ? { refillsAt: parsed.error.refills_at } : {}),
   };
