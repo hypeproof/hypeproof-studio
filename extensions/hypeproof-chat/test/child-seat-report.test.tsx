@@ -60,6 +60,13 @@ async function main(){
     assert.equal(/문제 신고하기/.test(within(<ToolLine message={{id:'f',role:'tool',content:'',tool:{icon:'🔒',label:solo,state:'error'}} as any} onReport={()=>{}}/>)),!child,'step line');
     assert.equal(/문제 신고하기/.test(withoutReportHint(degradedRemedy('solo'),child?LINE:undefined)),!child,'fallback note');
     check('AI status screen',within(<ActivityStatus status={{cause:'unknown',audience:'classroom'} as any} onOpen={()=>{}} onExport={()=>{}} onRecover={()=>{}} onSupport={()=>{}}/>),child);
+    // On purpose: a class that is over or not open is no failure, so its calm screen has neither the button nor the sentence. A whole class would raise its hands at once.
+    for(const cause of ['class_over','class_closed'] as const){
+      const calm=within(<ActivityStatus status={{cause,audience:'classroom'} as any} onOpen={()=>{}} onExport={()=>{}} onRecover={()=>{}} onSupport={()=>{}}/>);
+      assert.match(calm,/상태 다시 확인/,`${cause}: the calm screen is drawn`);
+      assert.equal(calm.includes(LINE),false,`${cause}: no call for a grown-up`);
+      assert.equal(REPORT.test(calm),false,`${cause}: no report words`);
+    }
     const crash=new ChatErrorBoundary({children:null});(crash as any).context=child?LINE:undefined;(crash as any).state={err:new Error('x')};
     check('crash card',renderToStaticMarkup(<>{crash.render()}</>),child);
   }
