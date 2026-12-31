@@ -12,14 +12,15 @@ Real output of failed shards, read by `test_ios_infra_retry.py`.
 | `assertion-49696373911-shard-4` | run 49696373911 attempt 1, job 153084824972 | `XCTAssertTrue failed` (negative control). |
 | `terminate-own-51861215049-shard-6` | run 51861215049 attempt 1, job "iOS UI nightly shard 6" | The test's own `app.terminate()` could not stop the app: "Failed to terminate ...:24200: Failed to terminate ...:0" after 85 s. No assertion failed. `simctl spawn ... launchctl list` did not return within 30 s either. Retried. |
 | `terminate-own-49724908988-shard-4` | run 49724908988 attempt 1, job "iOS UI nightly shard 4" | The same failure in another test. Retried. |
-| `terminate-in-launch-49939483814-shard-2` | run 49939483814 attempt 1, job "iOS UI nightly shard 2" | The same message, but from the terminate inside `app.launch()` (indented under the `Launch` step). Not retried (negative control). |
+| `terminate-in-launch-49939483814-shard-2` | run 49939483814 attempt 1, job "iOS UI nightly shard 2" | The same message, but from the terminate inside `app.launch()` (indented under the `Launch` step). Retried since 2026-12-31. |
+| `terminate-in-launch-52870079941-shard-4` | run 52870079941 attempt 1, job "iOS UI nightly shard 4" | The same, after the app's main thread stood still for 22 s; the stall report comes between the terminate step and the error. Shards 2 and 6 of the same run failed the same way in other tests. Retried. |
 | `coresimulator-405-48497776328-shard-2` | run 48497776328 attempt 1, job 148988765241 | `CoreSimulator.SimError, code=405` at warm-up: an error with no known signature (negative control). |
 
 - `shard-output.txt` is the output of the shard step (`ios-verify.sh shard <i>`) from the job log, with
   GitHub's timestamp prefix removed. That is what `ios-infra-retry.sh run` captures. The two long logs
   (shard 1 and the assertion) keep only the lines with the step names, the Test Suite and Test Case
   lines, errors, the restart line, the time-allowance line, the xcodebuild summary and the cleanup lines.
-  The three `terminate-*` logs keep the same lines and every line of the failed case, with the indentation
+  The four `terminate-*` logs keep the same lines and every line of the failed case, with the indentation
   that tells the test's own step from a step inside another one. They come from the artifact's
   `shard-output.log`; shard 4 of run 49724908988 is older than that file, so its log is `simulator-test.log`.
 - `xcresult-summary.json` and `xcresult-tests.json` are `xcrun xcresulttool get test-results summary` and
