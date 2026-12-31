@@ -74,7 +74,7 @@ window.alert = message => window.__alerts.push(message);
 window.fetch = async (url, opts = {}) => {
   const path = String(url), method = opts.method || 'GET';
   window.__calls.push({ path, method, body: opts.body ? JSON.parse(opts.body) : null });
-  const endpoint = path === '/connect/status' ? 'connect' : path === '/workshop/boa-tokens' ? 'routing' : path === '/admin/cohorts/${target}/state' ? 'state' : null;
+  const endpoint = path === '/connect/status' ? 'connect' : path === '/connect/disconnect' ? 'disconnect' : path === '/workshop/boa-tokens' ? 'routing' : path === '/admin/cohorts/${target}/state' ? 'state' : null;
   const override = endpoint && window.__overrides[endpoint];
   if (override) {
     if (override.hold) await new Promise(resolve => { window.__held[endpoint] = resolve; });
@@ -675,6 +675,40 @@ async function test_tc_0315_disconnected_status_redraws_connection_panel() {
   } finally { await b.close(); }
 }
 
+// #5540: a slow answer after "연결 해제" moves the focus only if it is still in the panel or lost.
+async function test_disconnect_answers_leave_a_focus_the_instructor_moved() {
+  const LOAD = "document.querySelector('#load')";
+  const inPanel = "document.activeElement.closest('[data-chalk-connect]') !== null";
+  const statuses = [
+    ['disconnected', { body: { connected: false, configured: true } }],
+    ['unknown', { drop: true }],
+    ['unknown', { body: { error: 'internal' }, status: 500 }],
+  ];
+  // held: the answer that is slow. move: what the instructor does meanwhile. stays: where the focus must be afterwards.
+  const cases = [
+    { held: 'connect', move: `${LOAD}.focus()`, stays: `document.activeElement === ${LOAD}`, focuses: 0 },
+    { held: 'disconnect', move: `${LOAD}.focus()`, stays: `document.activeElement === ${LOAD}`, focuses: 0 },
+    { held: 'connect', move: 'document.activeElement.blur()', stays: inPanel, focuses: 1 },
+    { held: 'disconnect', move: `${button('open')}.focus()`, stays: inPanel }, // this button disappears with the class view
+    { held: 'connect', move: '0', stays: inPanel, focuses: 1 },
+  ];
+  for (const [state, status] of statuses) for (const c of cases) {
+    const b = await setup();
+    try {
+      const overrides = { connect: { ...status, hold: c.held === 'connect' }, disconnect: { hold: c.held === 'disconnect' } };
+      await b.evaluate(`window.__overrides = ${JSON.stringify(overrides)}; 0`);
+      await enter(b, "[...document.querySelectorAll('[data-chalk-connect] button')].find(b => b.textContent === '연결 해제')");
+      await until(b, `!!window.__held.${c.held}`);
+      await b.evaluate(`${c.move}; window.__focuses = 0; document.addEventListener('focusin', () => window.__focuses++); window.__held.${c.held}(); 0`);
+      await until(b, `${panelState} === '${state}'`);
+      const label = `${c.held} slow, ${c.move}, ${JSON.stringify(status)}`;
+      assert.equal(await b.evaluate(c.stays), true, label);
+      if (c.focuses !== undefined) assert.equal(await b.evaluate('window.__focuses'), c.focuses, label);
+      assert.equal(await b.evaluate("document.querySelector('#cohorts').childElementCount"), 0);
+    } finally { await b.close(); }
+  }
+}
+
 // TC-0316
 async function test_tc_0316_expired_status_guides_reconnect_in_error_and_panel() {
   const b = await setup();
@@ -738,6 +772,7 @@ async function test_tc_0319_lab_tokens_non_json_200_shows_network_message_and_ke
 
 for (const test of [
   test_tc_0315_disconnected_status_redraws_connection_panel,
+  test_disconnect_answers_leave_a_focus_the_instructor_moved,
   test_tc_0316_expired_status_guides_reconnect_in_error_and_panel,
   test_tc_0317_late_non_target_state_still_renders_after_deadline,
   test_tc_0318_never_answering_non_target_shows_reload_guidance,
