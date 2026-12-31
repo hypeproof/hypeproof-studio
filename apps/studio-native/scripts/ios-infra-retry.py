@@ -28,13 +28,17 @@ a real run. In the first three no test ran:
                       shards 2, 4 and 6). In shard 6 of that run the simulator's own log shows the app
                       ended within 2 s of the request, and XCTest still failed more than a minute later. The
                       log and the result bundle must name the same failed cases, each with this one
-                      failure. A log with a test over its time allowance or a restarted test run does not
-                      count. An app that really hangs when it quits every time fails the retry as well,
-                      and the retry's result stands. The record lists each case and which terminate it was
-                      (`terminated`), so that a growing number shows.
+                      failure. A log with a test over its time allowance, a restarted test run or a line
+                      that says our app crashed does not count. An app that hangs every time it quits fails
+                      the retry as well, and the retry's result stands; one that hangs only sometimes can
+                      pass it. So the record lists each case (`terminated`): which terminate it was, the
+                      process, and the longest main-thread stall the app reported during that case. For
+                      'launch' the process comes from an earlier launch, often the test before, so the
+                      cause can lie there and not in the named case. The record holds one run only; a
+                      passed retry in a green run shows in that run's summary and shard artifact.
 
 Anything else is not retried: a failed assertion, a test over its time allowance, a crash outside the
-boot step, a run that hung (no failed step is recorded), an unknown error, xcresulttool failing, or a
+boot step, a run that hung anywhere else (no failed step is recorded), an unknown error, xcresulttool failing, or a
 failure of the retry itself (the workflow has one retry step).
 
 `collect` reads the record each retried shard left (infra-retry.json) for the merge job's summary
@@ -68,6 +72,10 @@ TERMINATE_FAILED = re.compile(rf'Failed to terminate {re.escape(APP)}:([1-9][0-9
 STEP = re.compile(r'^    t = +[0-9]+\.[0-9]+s( +)(.*?)\s*$')
 CASE_LINE = re.compile(r"^Test Case '-\[[\w.]*?(\w+) (\w+)\]' (started|passed|failed|skipped|exceeded)\b")
 CASE_ERROR = re.compile(r'^<unknown>:0: error: -\[[\w.]*?(\w+) (\w+)\] : (.*?)\s*$')
+# "<app> crashed in ..." or "HPStudio (123) crashed ...", with or without "error:"; not the test runner.
+APP_CRASHED = re.compile(rf'(?:{re.escape(APP)}|\bHPStudio)(?![\w.-])[^\n]{{0,40}}\bcrashed\b')
+# The app's own report of a main-thread stall (TeamRequestsView.swift), which XCTest logs as a warning of the case.
+STALL = re.compile(r'^<unknown>:0: warning: -\[[\w.]*?(\w+) (\w+)\] : HPStudio main stall(?: \(ongoing\))?: ([0-9]+) ms ')
 RESTARTED = 'Restarting after unexpected exit, crash, or test timeout'
 RECORD = 'infra-retry.json'
 
@@ -154,7 +162,7 @@ def terminate_failures_in_log(log):
     """{'Class/test()': (pid, 'test' or 'launch')} of the cases that failed only because the app could not be
     terminated, at the test's own terminate step or at the one inside `app.launch()`; None if the log holds any
     other failure."""
-    if RESTARTED in log:
+    if RESTARTED in log or APP_CRASHED.search(log):
         return None
     case, before, step, errors, failed = None, None, None, {}, []
     for line in log.splitlines():
@@ -179,6 +187,17 @@ def terminate_failures_in_log(log):
             return None
         errors[case] = (message[1], place)
     return errors if errors and sorted(failed) == sorted(errors) else None
+
+
+def longest_stalls(log):
+    """{'Class/test()': ms} of the longest main-thread stall the app reported during each case."""
+    stalls = {}
+    for line in log.splitlines():
+        found = STALL.match(line)
+        if found:
+            case = f'{found[1]}/{found[2]}()'
+            stalls[case] = max(stalls.get(case, 0), int(found[3]))
+    return stalls
 
 
 def terminate_failures(log, values, failures, tree):
@@ -231,7 +250,9 @@ def with_bundle(log, summary, tests):
         return verdict(True, 'test-runner-stalled', 'the test runner stalled while it prepared to run tests; no test ran')
     terminated = terminate_failures(log, values, failures, tree)
     if terminated:
-        rows = [{'case': case, 'step': place} for case, (_, place) in sorted(terminated.items())]
+        stalls = longest_stalls(log)
+        rows = [{'case': case, 'step': place, 'pid': int(pid), 'longest_stall_ms': stalls.get(case, 0)}
+                for case, (pid, place) in sorted(terminated.items())]
         return verdict(True, 'app-terminate', f'the simulator could not terminate the app ({", ".join(sorted(terminated))}); '
                                               f'no other failure', terminated=rows)
     if failures:
@@ -330,11 +351,13 @@ def retry_result(directory: Path):
 
 
 def terminate_count(record):
-    """'2 tests, 1 inside launch' for an app-terminate record that lists its cases, else ''."""
+    """'2 tests, 1 inside launch, longest app stall 22.2 s' for an app-terminate record that lists its cases, else ''."""
     cases = record.get('terminated')
     if not isinstance(cases, list) or not cases or not all(isinstance(row, dict) for row in cases):
         return ''
-    return f'{len(cases)} test{"s" if len(cases) > 1 else ""}, {sum(row.get("step") == "launch" for row in cases)} inside launch'
+    stall = max((row['longest_stall_ms'] for row in cases if isinstance(row.get('longest_stall_ms'), int)), default=0)
+    return (f'{len(cases)} test{"s" if len(cases) > 1 else ""}, {sum(row.get("step") == "launch" for row in cases)} inside launch'
+            + (f', longest app stall {stall / 1000:.1f} s' if stall else ''))
 
 
 def collect(root: Path):
