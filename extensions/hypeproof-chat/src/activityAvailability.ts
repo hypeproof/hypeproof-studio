@@ -7,23 +7,42 @@ export const TAKEAWAY_CAUSES: readonly ActivityCause[] = ['ended', 'class_over']
  * an outage, a temporary limit or an unknown cause keeps the composer and lets the learner send again.
  */
 export const ACCOUNT_OR_PASS_CAUSES: readonly ActivityCause[] = ['auth', 'expired', 'ended', 'class_over', 'class_closed', 'paused', 'exhausted', 'forbidden', 'not_started', 'revoked'];
-/** A class seat outside its class: over by the clock, or no class open now (not begun, or closed by the instructor; the Service cannot tell which). An ordinary state, not a fault. */
+/** A class seat outside its class: over by the clock, or no class open now (not begun, or closed by the instructor; only a class with a set start tells which). An ordinary state, not a fault. */
 export const CLASS_CLOSED_CAUSES: readonly ActivityCause[] = ['class_over', 'class_closed'];
 /** The way on when no class is open: the same class can open again, and this seat then goes on without a new code. */
 export const CLASS_REOPENS_COPY = "수업이 다시 열리면 '상태 다시 확인'을 눌러 주세요.";
+/** The same for a class that has not begun, when the Service said when it starts. */
+export function classWayOn(startsAt: string | undefined, now?: number): string {
+  const when = classStartWords(startsAt, now);
+  return when ? `수업은 ${when}에 시작해요. 그때 '상태 다시 확인'을 눌러 주세요.` : CLASS_REOPENS_COPY;
+}
+/** "오전 10시" on the day itself, "1월 24일 오전 10시" before it; Korean time, and it says so on a computer set to another zone. */
+export function classStartWords(startsAt: unknown, now = Date.now(), zone = Intl.DateTimeFormat().resolvedOptions().timeZone): string | null {
+  const at = typeof startsAt === "string" ? Date.parse(startsAt) : NaN;
+  if (!Number.isFinite(at)) return null;
+  const parts = (time: number, timeZone: string) => {
+    const p = new Intl.DateTimeFormat("ko-KR", { timeZone, month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hour12: true }).formatToParts(time);
+    const of = (type: string) => p.find((part) => part.type === type)?.value ?? "";
+    return { day: `${of("month")}월 ${of("day")}일`, hour: `${of("dayPeriod")} ${of("hour")}시${Number(of("minute")) ? ` ${Number(of("minute"))}분` : ""}` };
+  };
+  const korea = parts(at, "Asia/Seoul"), here = parts(at, zone);
+  const abroad = korea.day !== here.day || korea.hour !== here.hour;
+  return `${korea.day === parts(now, "Asia/Seoul").day ? "" : `${korea.day} `}${korea.hour}${abroad ? "(한국 시간)" : ""}`;
+}
 /**
  * `reopens` — set only when the host knows when this seat opens again: a free seat at midnight (#2442), or an account
  * seat (`account`, invited or super) at midnight or on the 1st (#3302). `reopensAt` (epoch ms) is that moment for an
  * account seat, whose next credential already carries the new amount: the screen gives the message box back then.
  */
-export interface ActivityUnavailable { cause: ActivityCause; audience: 'solo' | 'classroom'; reopens?: 'midnight' | 'next_month'; account?: true; reopensAt?: number; /** The work folder holds files: only then the screen says that they are still here. */ files?: true }
-export interface FailureEvidence { status?: number; code?: string; type?: string; kind?: string }
+export interface ActivityUnavailable { cause: ActivityCause; audience: 'solo' | 'classroom'; reopens?: 'midnight' | 'next_month'; account?: true; reopensAt?: number; /** ISO start of a class that has not begun. */ startsAt?: string; /** The work folder holds files: only then the screen says that they are still here. */ files?: true }
+export interface FailureEvidence { status?: number; code?: string; type?: string; kind?: string; /** ISO time, only when the Service named the start of a class. */ startsAt?: string }
 export function responseEvidence(status: number, body: string): FailureEvidence {
   let error: unknown;
   try { error = JSON.parse(body)?.error; } catch { /* no unverified reason */ }
   const e = error && typeof error === 'object' ? error as Record<string, unknown> : {};
   const safe = (v: unknown) => typeof v === 'string' && /^[a-z_]{1,64}$/.test(v) ? v : undefined;
-  return { status, code: safe(e.code), type: safe(e.type) };
+  const startsAt = typeof e.starts_at === 'string' && Number.isFinite(Date.parse(e.starts_at)) ? e.starts_at : undefined;
+  return { status, code: safe(e.code), type: safe(e.type), ...(startsAt ? { startsAt } : {}) };
 }
 export function activityFailure(e: FailureEvidence, audience: ActivityUnavailable['audience']): ActivityUnavailable | null {
   const codes = [e.code, e.type, e.kind];
@@ -32,7 +51,10 @@ export function activityFailure(e: FailureEvidence, audience: ActivityUnavailabl
   if (has('trial_revoked_or_reissued')) cause = 'revoked';
   else if (has('expired', 'token_expired', 'trial_expired')) cause = 'expired';
   // The Service sends `session_window` for a class that has not begun too; only the code says which (REQ-B6).
-  else if (has('opening_not_started')) cause = 'not_started';
+  else if (has('opening_not_started')) {
+    if (audience === 'classroom') return { cause: 'class_closed', audience, ...(e.startsAt ? { startsAt: e.startsAt } : {}) };
+    cause = 'not_started';
+  }
   // Only these codes of the Service say that a class is over or not open, never a refusal without a code.
   else if (has('session_window', 'class_ended')) cause = audience === 'classroom' ? 'class_over' : 'ended';
   else if (has('cohort_paused', 'paused')) cause = 'paused';
