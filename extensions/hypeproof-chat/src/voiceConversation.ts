@@ -210,7 +210,7 @@ export class VoiceConversation {
       if (message.userMessageId !== this.user || this.view.phase !== 'answering' || this.stream) { this.stop('다른 대화가 시작되어 음성 대화를 멈췄어요.'); return; }
       this.stream = message.streamId; this.answer = message.messageId; return;
     }
-    if (message.type === 'streamError' && (!this.stream || message.streamId === this.stream)) { this.stop('응답을 마치지 못했어요. 대화 기록을 확인해 주세요.'); return; }
+    if (message.type === 'streamError' && (!this.stream || message.streamId === this.stream)) { if (message.safetyNotice) this.stop(); else this.stop('응답을 마치지 못했어요. 대화 기록을 확인해 주세요.'); return; }
     if (!('streamId' in message) || message.streamId !== this.stream) return;
     if (message.type === 'streamChunk') { if (this.view.phase === 'answering') this.text += message.delta; return; }
     if (message.type === 'streamStopped') { this.stop(); return; }

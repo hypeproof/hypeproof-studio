@@ -4256,10 +4256,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private noteSendFailure(err: unknown, current?: { profile: ResolvedProfile | null }): void {
     // A trial, free allowance or pass that ended is an account state the person was told about, not a fault.
     if (trialEnding(err, !!current?.profile?.pass) || freeDailyCapReached(err) || passSpentNotice(err) || accountAllowanceEnding(err) || (isFreeSeat(current?.profile) && freeProxyEnding(err))) return;
-    if (moderationBlockOf(err)) {
-      this.noteProblem({ step: "safety", code: "safety_blocked", requestId: err instanceof ModerationBlockError ? err.requestId : undefined });
-      return;
-    }
+    // A safety stop is not a technical fault either: no signal, no repeat count, no report offer (REQ-H10, REQ-H12).
+    if (moderationBlockOf(err)) return;
     const evidence = sendEvidence(err);
     const requestId = err instanceof ProxyAuthError || err instanceof ProxyTransportError || err instanceof SdkRequiredError ? err.requestId : undefined;
     if (err instanceof SdkRequiredError) { this.noteProblem({ step: "agent", code: "sdk_required", requestId }); return; }
@@ -11387,6 +11385,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     let spoolRuntime: "proxy" | "agent-sdk" | null = null;
     let spoolStatus: "ok" | "error" = "ok";
     let spoolErrorKind: string | undefined;
+    // A safety stop ends the turn without a fault: the class board and the finish notice read it like a stop by a person.
+    let safetyStop = false;
     // Why a holder: TS's CFA cannot see the reassignment inside the callback, so a
     // plain let is narrowed to null by the time finally runs.
     let opsSdkFallback = false;
@@ -12192,6 +12192,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
       spoolStatus = "error";
       spoolErrorKind = classifyTurnError(err);
+      safetyStop = moderationBlockOf(err) !== null;
       { const e = err as { status?: unknown; kind?: unknown; requestId?: unknown }; opsFailure = { ...(typeof e?.status === "number" ? { status: e.status } : {}), ...(typeof e?.kind === "string" ? { code: e.kind } : {}), ...(typeof e?.requestId === "string" ? { requestId: e.requestId } : {}) }; }
       // #751 — a stop (the learner's or the instructor's) is judged by THIS turn's abort signal, not by the shape of what
       // the runtime threw while dying: the SDK can surface an abort as a transport-looking error, and the learner then
@@ -12243,10 +12244,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       // catch, so the signal is checked first. When there is an SDK turn total it is
       // carried along — the control against the sum of the per-request usage records.
       // #751 F4 — what actually happened to this turn, from the real runtime path. No text leaves here.
-      this.opsObserver?.turnResult({ ok: spoolStatus === "ok", aborted: ctrl.signal.aborted, runtime: spoolRuntime === "agent-sdk" ? "agent-sdk" : "proxy", sdkFallback: opsSdkFallback, ...(spoolErrorKind ? { errorKind: spoolErrorKind } : {}), ...opsFailure });
+      this.opsObserver?.turnResult({ ok: spoolStatus === "ok", aborted: ctrl.signal.aborted || safetyStop, runtime: spoolRuntime === "agent-sdk" ? "agent-sdk" : "proxy", sdkFallback: opsSdkFallback, ...(spoolErrorKind ? { errorKind: spoolErrorKind } : {}), ...opsFailure });
       const total = sdkTurnTotal.current;
       const finalSpoolStatus = ctrl.signal.aborted ? "aborted" : spoolStatus;
-      this.finishNotifier.turnEnded({ scope: accuracyScope, status: finalSpoolStatus, chatVisible: chatVisible({ view: () => this.view, editor: () => this.editorChat }), seat: profile, instructor: this._instructorMode?.isInstructor === true });
+      this.finishNotifier.turnEnded({ scope: accuracyScope, status: safetyStop ? "aborted" : finalSpoolStatus, chatVisible: chatVisible({ view: () => this.view, editor: () => this.editorChat }), seat: profile, instructor: this._instructorMode?.isInstructor === true });
       // #1298 — clear pending model revert when the turn succeeded.
       if (finalSpoolStatus === "ok") this._instructorMode.onTurnSuccess();
       // The "not finished" note is the app's, not an AI reply: the first reply is still to come.
@@ -12707,7 +12708,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const requestId = err instanceof ModerationBlockError ? err.requestId : undefined;
       if (requestId) this.lastRequestId = requestId;
       const safetyNotice = safetyNoticeView(block, { helpLines: helpLinesEnabled(profile), audience: profileAudience(profile) });
-      await this.post({ type: "streamError", streamId, error: block.message, safetyNotice, retry: false, ...(requestId ? { requestId } : {}) });
+      await this.post({ type: "streamError", streamId, error: safetyNotice.message, safetyNotice, retry: false, ...(requestId ? { requestId } : {}) });
       return;
     }
     // REQ-KNOW-68: classify evidence before prose-only legacy notices. Preserve the seat

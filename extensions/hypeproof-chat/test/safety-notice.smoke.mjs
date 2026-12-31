@@ -25,6 +25,8 @@ const vscode = {
   Uri: { file: (p) => ({ fsPath: p }) },
 };
 
+// Automatic problem signals (REQ-H10) the host tried to send; none leaves this test.
+const signals = [];
 let M;
 test.before(async () => {
   const bundle = await build({
@@ -33,6 +35,7 @@ test.before(async () => {
         "export {ChatPanelProvider} from './src/chatPanelProvider';",
         "export {proxyChat, ProxyTransportError} from './src/proxyClient';",
         "export * from './src/safetyNotice';",
+        "export {ProblemTracker} from './src/problemReport';",
       ].join(''),
       resolveDir: new URL('..', import.meta.url).pathname,
     },
@@ -55,7 +58,7 @@ test.before(async () => {
   const module = { exports: {} };
   vm.runInNewContext(bundle.outputFiles[0].text, {
     module, exports: module.exports, require: (id) => id === 'vscode' ? vscode : require(id),
-    process, console, URL, Buffer, fetch, crypto: globalThis.crypto, AbortController, AbortSignal, DOMException,
+    process, console, URL, Buffer, fetch: (url, init) => { if (!String(url).endsWith('/problems/auto')) return fetch(url, init); signals.push(JSON.parse(init.body)); return Promise.resolve({ status: 204 }); }, crypto: globalThis.crypto, AbortController, AbortSignal, DOMException,
     TextEncoder, TextDecoder, setTimeout, clearTimeout,
   });
   M = module.exports;
@@ -64,6 +67,8 @@ test.before(async () => {
 /** Values from the bundle live in another realm; compare them as plain data. */
 const plain = (x) => (x === null || x === undefined ? x : JSON.parse(JSON.stringify(x)));
 const SERVICE_SENTENCE = '앗, 이 이야기는 우리 워크숍에서 함께 다룰 수 없는 내용이에요. 대신 만들고 싶은 게임이나 궁금한 것을 물어봐 줄래요? 걱정되는 일이나 도움이 필요한 일이 있으면 옆에 계신 선생님께 꼭 이야기해 주세요.';
+const TEACHER = '지금 옆에 있는 선생님께 이야기해 주세요. 말하기 어려우면 이 화면을 보여 줘도 돼요.';
+const ADULT = '지금 가까운 어른께 이야기해 주세요. 말하기 어려우면 이 화면을 보여 줘도 돼요.';
 const chatBody = (category, message = SERVICE_SENTENCE) => JSON.stringify({ error: { message, type: 'moderation_block', ...(category === undefined ? {} : { category }), request_id: 'req-1' } });
 const messagesBody = JSON.stringify({ type: 'error', error: { type: 'moderation_block', message: SERVICE_SENTENCE }, request_id: 'req-2' });
 // The Service's current /v1/messages block (moderation-block-category, CGP-LEARN-R-013): error.category is named.
@@ -94,14 +99,17 @@ test('help lines appear only for self_harm on a seat whose profile turned them o
   const block = { message: SERVICE_SENTENCE, category: 'self_harm' };
   const on = M.safetyNoticeView(block, { helpLines: true, audience: 'classroom' });
   assert.equal(on.title, '잠깐 멈췄어요');
-  assert.equal(on.message, SERVICE_SENTENCE);
-  assert.deepEqual(plain(on.help.lines), [{ label: '자살예방상담전화', number: '109' }, { label: '청소년상담', number: '1388' }]);
-  assert.equal(on.help.adultLine, '선생님께 바로 이야기해도 괜찮아요.');
-  assert.equal(M.safetyNoticeView(block, { helpLines: true, audience: 'solo' }).help.adultLine, '가까운 어른께 바로 이야기해도 괜찮아요.');
+  assert.equal(on.message, TEACHER, "Studio's own words replace the Service sentence");
+  assert.equal(on.help.intro, '혼자 고민하지 않아도 돼요. 언제든 이야기할 수 있어요.');
+  assert.deepEqual(plain(on.help.lines), [{ label: '자살예방상담전화', number: '109', notes: ['문자도 109'] }, { label: '청소년상담', number: '1388', notes: ['휴대전화는 지역번호+1388', '문자는 1388'] }]);
+  assert.equal(M.safetyNoticeView(block, { helpLines: true, audience: 'solo' }).message, ADULT);
   // Negative controls: flag off, another category, no category.
   assert.equal(M.safetyNoticeView(block, { helpLines: false, audience: 'classroom' }).help, undefined);
+  assert.equal(M.safetyNoticeView(block, { helpLines: false, audience: 'classroom' }).message, SERVICE_SENTENCE);
   for (const category of ['sexual_content', 'graphic_violence', 'pii_solicitation', undefined]) {
-    assert.equal(M.safetyNoticeView({ message: SERVICE_SENTENCE, category }, { helpLines: true, audience: 'classroom' }).help, undefined, String(category));
+    const other = M.safetyNoticeView({ message: SERVICE_SENTENCE, category }, { helpLines: true, audience: 'classroom' });
+    assert.equal(other.help, undefined, String(category));
+    assert.equal(other.message, SERVICE_SENTENCE, `${category}: the Service sentence stays`);
   }
   // Only the literal true turns the flag on.
   assert.equal(M.helpLinesEnabled({ safety_help_lines: true }), true);
@@ -164,13 +172,13 @@ test('host: one calm streamError with the help lines when the profile allows the
   const [p] = r.posts;
   assert.equal(p.type, 'streamError');
   assert.equal(p.streamId, 'stream-9');
-  assert.equal(p.error, SERVICE_SENTENCE);
+  assert.equal(p.error, TEACHER, 'the turn error is the sentence the learner reads');
   assert.equal(p.retry, false, 'no 다시 보내기');
   assert.equal(p.activityUnavailable, undefined, 'not an access ending');
   assert.equal(p.requestId, 'rid-77');
   assert.equal(r.self.lastRequestId, 'rid-77');
   assert.deepEqual(plain(p.safetyNotice.help.lines.map((l) => l.number)), ['109', '1388']);
-  assert.equal(p.safetyNotice.help.adultLine, '선생님께 바로 이야기해도 괜찮아요.');
+  assert.equal(p.safetyNotice.message, TEACHER);
   assert.deepEqual(r.shown, [], 'no VS Code notification (and so no sound)');
 });
 
@@ -188,6 +196,54 @@ test('host: flag off or no category → the calm notice without help lines', asy
   assert.equal(r.posts[0].retry, false);
   assert.ok(r.posts[0].safetyNotice && r.posts[0].safetyNotice.help === undefined);
   assert.deepEqual(r.shown, []);
+});
+
+// A safety stop is not a technical problem: a repeat never offers the report form (REQ-H12) and never becomes the
+// "last problem" that prefills it. The same host object handles every turn, with the real tracker.
+function sitting(profile) {
+  signals.length = 0;
+  const posts = [];
+  const P = M.ChatPanelProvider.prototype;
+  const doctor = { runs: 0, noteFailure() { this.runs++; } };
+  const self = { context: { secrets: { get: async () => 't', delete: async () => {} }, globalState: { get: (_key, fallback) => fallback } }, post: async (m) => { posts.push(m); }, coachLine() {},
+    lastRequestId: null, cachedProfile: null, problemTracker: new M.ProblemTracker(), doctor, noteSendFailure: P.noteSendFailure, noteProblem: P.noteProblem };
+  const fail = (err) => P.handleSendError.call(self, err, 'stream-9', { profile, proxyUrl: 'http://127.0.0.1:9/v1', token: 't' });
+  return { posts, self, doctor, fail, offers: () => posts.filter((m) => m.type === 'problemReportOffer').length, notices: () => posts.filter((m) => m.safetyNotice) };
+}
+const solo = { activity_kind: 'personal', safety_help_lines: true };
+const technical = () => new M.ProxyTransportError('문제가 발생했습니다.', 'rid-1');
+
+test('host: first, second and third safety stop never offer the report form', async () => {
+  for (const [where, profile, own] of [['class', classroomOn, TEACHER], ['solo', solo, ADULT]]) {
+    for (const make of [(c) => new M.ModerationBlockError({ message: SERVICE_SENTENCE, category: c }, 'rid-77'), cli]) {
+      for (const category of ['self_harm', 'graphic_violence']) {
+        const s = sitting(profile);
+        for (let n = 1; n <= 3; n++) {
+          await s.fail(make(category));
+          assert.equal(s.notices().length, n, `${where} ${category}: stop ${n} shows the notice`);
+          assert.equal(s.notices()[n - 1].safetyNotice.message, category === 'self_harm' ? own : SERVICE_SENTENCE);
+          assert.equal(s.offers(), 0, `${where} ${category}: stop ${n} offers nothing`);
+        }
+        assert.equal(s.self.lastProblem, undefined, 'not kept as the last problem');
+        assert.equal(s.doctor.runs, 0, 'no check of the computer');
+        assert.deepEqual(signals, [], `${where} ${category}: no automatic signal, with the setting on (its default)`);
+      }
+    }
+  }
+});
+
+test('host control: the same technical error offers the form the second time, with safety stops in between', async () => {
+  const s = sitting(classroomOn);
+  await s.fail(technical());
+  assert.equal(s.offers(), 0, 'first technical error');
+  await s.fail(cli('self_harm'));
+  await s.fail(cli('self_harm'));
+  assert.equal(s.offers(), 0, 'safety stops do not count');
+  await s.fail(technical());
+  assert.equal(s.offers(), 1, 'second technical error');
+  assert.ok(s.self.lastProblem);
+  assert.equal(signals.length, 1, 'the technical error sends its signal, once per ten minutes');
+  assert.ok(!JSON.stringify(signals).includes('safety'), 'and nothing about the safety stops');
 });
 
 test('host negative control: any other failure has no safetyNotice', async () => {
@@ -235,14 +291,14 @@ test('agent-sdk: a tagged self_harm block gets the help lines only when the prof
   let r = await present(cli('self_harm'), classroomOn);
   assert.equal(r.posts.length, 1);
   assert.equal(r.posts[0].type, 'streamError');
-  assert.equal(r.posts[0].error, SERVICE_SENTENCE, 'the tag is never shown');
+  assert.equal(r.posts[0].error, TEACHER, 'neither the tag nor the Service sentence is shown');
   assert.equal(r.posts[0].retry, false);
-  assert.deepEqual(plain(r.posts[0].safetyNotice.help.lines), [{ label: '자살예방상담전화', number: '109' }, { label: '청소년상담', number: '1388' }]);
-  assert.equal(r.posts[0].safetyNotice.help.adultLine, '선생님께 바로 이야기해도 괜찮아요.');
+  assert.deepEqual(plain(r.posts[0].safetyNotice.help.lines), [{ label: '자살예방상담전화', number: '109', notes: ['문자도 109'] }, { label: '청소년상담', number: '1388', notes: ['휴대전화는 지역번호+1388', '문자는 1388'] }]);
+  assert.equal(r.posts[0].safetyNotice.message, TEACHER);
   assert.deepEqual(r.shown, [], 'no VS Code notification (and so no sound)');
 
   r = await present(cli('self_harm'), { activity_kind: 'personal', safety_help_lines: true });
-  assert.equal(r.posts[0].safetyNotice.help.adultLine, '가까운 어른께 바로 이야기해도 괜찮아요.', 'a solo seat names a nearby adult');
+  assert.equal(r.posts[0].safetyNotice.message, ADULT, 'a solo seat names a nearby adult');
 
   // Negative controls: flag off, another category.
   for (const [category, profile] of [['self_harm', classroomOff], ['graphic_violence', classroomOn]]) {
