@@ -328,7 +328,7 @@ class Controls(unittest.TestCase):
         self.assertNoRetry(log)
 
     def test_a_crash_of_the_test_runner_or_a_crash_word_elsewhere_is_not_an_app_crash(self):
-        for text in ('HPStudioUITests-Runner (12007) crashed', 'HPStudioUITests.StudioTests crashed', 'This may cause mysterious crashes.',
+        for text in ('HPStudioUITests-Runner (12007) crashed', 'HPStudioUITests.StudioTests crashed', 'Crash: HPStudioUITests-Runner (12007): x', 'This may cause mysterious crashes.',
                      'HPStudio main stall: 60000 ms from uptime 1 ms', 'com.apple.Preferences crashed'):
             with self.subTest(text):
                 self.assertIsNone(retry.APP_CRASHED.search(text))
@@ -385,6 +385,7 @@ class Controls(unittest.TestCase):
             'the test run was restarted after a crash': log + retry.RESTARTED + '; summary will include totals from previous launches.\n',
             'the app crashed, without "error:"': log + 'ai.hypeproof.studio.mobile crashed with signal 6\n',
             'the app crashed, by its process name': 'HPStudio (16926) crashed in closure #1\n' + log,
+            'a crash report names the app': log + 'Crash: HPStudio (16926): Fatal error\n',
             'the app did not answer after launch': log.replace(error, head + ' : Failed to launch ai.hypeproof.studio.mobile: Timed out waiting for launch progress\n'),
             'a missing answer after the terminate passed': log.replace(error, '    t =    17.00s         Wait for accessibility to load\n' + error),
             'no launch step around it': log.replace(launch, ''),

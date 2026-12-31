@@ -72,8 +72,9 @@ TERMINATE_FAILED = re.compile(rf'Failed to terminate {re.escape(APP)}:([1-9][0-9
 STEP = re.compile(r'^    t = +[0-9]+\.[0-9]+s( +)(.*?)\s*$')
 CASE_LINE = re.compile(r"^Test Case '-\[[\w.]*?(\w+) (\w+)\]' (started|passed|failed|skipped|exceeded)\b")
 CASE_ERROR = re.compile(r'^<unknown>:0: error: -\[[\w.]*?(\w+) (\w+)\] : (.*?)\s*$')
-# "<app> crashed in ..." or "HPStudio (123) crashed ...", with or without "error:"; not the test runner.
-APP_CRASHED = re.compile(rf'(?:{re.escape(APP)}|\bHPStudio)(?![\w.-])[^\n]{{0,40}}\bcrashed\b')
+# "<app> crashed in ...", "HPStudio (123) crashed ..." or "Crash: HPStudio (123): ...", with or without "error:"; not the test runner.
+APP_CRASHED = re.compile(rf'(?:{re.escape(APP)}|\bHPStudio)(?![\w.-])[^\n]{{0,40}}\bcrashed\b'
+                         rf'|\bCrash: (?:{re.escape(APP)}|HPStudio)(?![\w.-])')
 # The app's own report of a main-thread stall (TeamRequestsView.swift), which XCTest logs as a warning of the case.
 STALL = re.compile(r'^<unknown>:0: warning: -\[[\w.]*?(\w+) (\w+)\] : HPStudio main stall(?: \(ongoing\))?: ([0-9]+) ms ')
 RESTARTED = 'Restarting after unexpected exit, crash, or test timeout'
