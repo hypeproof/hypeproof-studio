@@ -105,6 +105,8 @@ async function main(){
       ['#3302: the amount has come back',{cause:'exhausted',audience:'solo',account:true,reopens:'next_month',reopensAt:Date.now()-120e3},'ready','준비됨'],
       ['class exhausted',{cause:'exhausted',audience:'classroom'},'error','문제가 생겼어요'],
       ['class expired',{cause:'expired',audience:'classroom'},'error','문제가 생겼어요'],
+      ['class over',{cause:'class_over',audience:'classroom'},'class_closed','수업 시간이 아니에요'],
+      ['class not open',{cause:'class_closed',audience:'classroom'},'class_closed','수업 시간이 아니에요'],
     ];
     for(const [where,activityUnavailable,key,text] of ends){
       await send({type:'streamStart',streamId:where,messageId:where});

@@ -462,6 +462,10 @@
           "when": "false"
         },
         {
+          "command": "hypeproof-chat.reportProblem",
+          "when": "!hypeproof-chat.reportInstead"
+        },
+        {
           "command": "hypeproof-chat.runDoctor"
         },
         {
