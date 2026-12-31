@@ -122,6 +122,29 @@ await t("Login: states are named; only a server-side failure offers reconnect", 
   assert.equal(D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason: "expired", code: "trial_expired" } }).fix, undefined);
 });
 
+await t("Login: a class seat is never asked for a Google sign-in; a personal seat keeps its line and button", () => {
+  const now = Date.UTC(2026, 10, 3);
+  const refusals = [
+    [{ reason: "forbidden", code: "opening_not_started", type: "session_window" }, "class_not_now", "login_rejected"],
+    [{ reason: "forbidden", code: "opening_expired", type: "session_window" }, "class_not_now", "login_rejected"],
+    [{ reason: "forbidden", type: "session_window" }, "class_not_now", "login_rejected"],
+    [{ reason: "forbidden", type: "session_inactive" }, "class_not_now", "login_rejected"],
+    [{ reason: "rejected" }, "class_code_refused", "login_rejected"],
+    [{ reason: "expired" }, "class_code_refused", "login_expired"],
+  ];
+  for (const [failure, inClass, personal] of refusals) {
+    const at = (classSeat) => D.classifyLogin({ hasToken: true, now, classSeat, profile: { ok: false, ...failure } });
+    const c = at(true), r = { checks: [c], duration_ms: 1 };
+    assert.equal(c.code, inClass, JSON.stringify(failure)); assert.equal(c.fix, undefined);
+    assert.ok(!/Google|이용권/.test(D.doctorRows(r)[0].text + JSON.stringify(D.doctorNotice(c, "n", true)))); assert.equal(D.doctorRows(r)[0].fix, undefined);
+    assert.equal(D.dueChecks(r, {}, now, true).length, inClass === "class_not_now" ? 0 : 1, "a class that is not open is no fault: no line");
+    assert.deepEqual([at(false).code, at(false).fix], [personal, "reopen_signin"]);
+  }
+  // The kind of the seat is not known: the Service's own word about a class is enough.
+  assert.equal(D.classifyLogin({ hasToken: true, now, profile: { ok: false, ...refusals[0][0] } }).code, "class_not_now");
+  assert.equal(D.classifyLogin({ hasToken: true, now, classSeat: true, profile: { ok: false, reason: "server" } }).code, "login_unverified");
+});
+
 // TC-0651
 await t("test_tc_0651_expired_or_rejected_login_returns_one_reopen_signin_fix", () => {
   const now = Date.UTC(2026, 10, 3);

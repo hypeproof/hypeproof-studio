@@ -36,6 +36,8 @@ export interface DoctorPanel {
   sdkRequired(): boolean;
   /** A known class seat: an adult is in the room. False while the seat is unknown. */
   classSeat(): boolean;
+  /** The sign-in is a class seat, also while its profile is refused. Undefined: not known. */
+  classLogin?(): boolean | undefined;
   hasActiveStream(): boolean;
   refreshProfile(): Promise<boolean>;
   /** Checks the stored session and starts Google sign-in; false when this install has no account sign-in. */
@@ -96,8 +98,8 @@ export class StudioDoctorHost implements vscode.Disposable {
         if (!reachable) return { hasToken: true, now: Date.now() };
         const r = await fetchProfileResult({ token, proxyUrl: proxy });
         return {
-          hasToken: true, now: Date.now(),
-          profile: r.ok ? { ok: true, trial: r.profile.trial ?? null, pass: r.profile.pass ?? null } : { ok: false, reason: r.failure.reason, code: r.failure.code },
+          hasToken: true, now: Date.now(), classSeat: this.panel.classLogin?.(),
+          profile: r.ok ? { ok: true, trial: r.profile.trial ?? null, pass: r.profile.pass ?? null } : { ok: false, reason: r.failure.reason, code: r.failure.code, type: r.failure.type },
         };
       },
       workFolder: async () => {

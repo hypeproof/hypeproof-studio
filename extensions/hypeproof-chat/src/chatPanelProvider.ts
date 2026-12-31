@@ -44,7 +44,7 @@ import { ArtifactHistoryPanel } from './artifactHistoryPanel';
 import { modelRefusalNotifier } from "./modelRefusalNotice";
 import { denialNotice, denialNoticeLabel, denialToolLine, FILE_TOOL_NAMES, macPrivacyBlocked, storedDenialNotice, taggedDenialSource, type DenialNotice } from "./denialNotice";
 import { openMacPrivacySettings } from "./macPrivacySettings";
-import { activityFailure, CLASS_CLOSED_CAUSES, reopensCopy, type ActivityUnavailable, type FailureEvidence } from "./activityAvailability.ts";
+import { ACTIVITY_CAUSE_HEADLINE, activityFailure, classClosedScreen, CLASS_CLOSED_CAUSES, reopensCopy, type ActivityUnavailable, type FailureEvidence } from "./activityAvailability.ts";
 import { isRetryableStreamError } from "./streamErrorRetry.ts";
 import { isProviderRateLimit, TURN_DELAY_END_TEXT, TurnDelayError } from "./turnDelay.ts";
 import { activityLocalFile } from "./activityLocalFiles.ts";
@@ -167,7 +167,7 @@ import { type SeatAccountStatus } from "./instructorAccountIssuer";
 import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, INSTRUCTOR_SEAT_CONTEXT_KEY, decidedSeat, type DecidedSeat, type InstructorOpenVerdict } from "./instructorSeatChoice";
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
-import { proxyChat, fetchProfileResult, readSeatRefusal, ProxyAuthError, ProxyTransportError } from "./proxyClient";
+import { proxyChat, askSeat, fetchProfileResult, readSeatRefusal, ProxyAuthError, ProxyTransportError } from "./proxyClient";
 import { helpLinesEnabled, moderationBlockOf, ModerationBlockError, safetyNoticeView } from "./safetyNotice.ts";
 import { TOKEN_MISSING_FRIENDLY, buildProxyHeaders, lessonBindingHeader, paidPassEndNotice, type ProfileFailure } from "./proxyClientHelpers";
 import { resolveSdkBinaryForHost, runSdkCoach, SdkGatewayAuthError, SdkUnavailableError, type BrowserMcpHost } from "./sdkCoach";
@@ -4092,6 +4092,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       workFolder: () => this.lowDiskFolder(),
       sdkRequired: () => profileRequiresSdk(this.cachedProfile),
       classSeat: () => this.classLearnerSeat(),
+      classLogin: () => this.classLogin(),
       hasActiveStream: () => this.hasActiveStream(),
       refreshProfile: async () => !!(await this.refreshProfileAndConfig()),
       reopenSignIn: async () => { if (!this.checkupSignIn) return false; await this.checkupSignIn(); return true; },
@@ -4424,6 +4425,60 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private classLearnerSeat(): boolean {
     const p = this.cachedProfile;
     return p?.activity_kind === "classroom" && !p.pass && !ChatPanelProvider.learnerClosed(this);
+  }
+
+  /**
+   * Is the sign-in of this window a class seat? The Service refuses the profile of a class that is over or has not begun, so
+   * the saved activity answers when there is no profile. Undefined: neither knows.
+   */
+  private classLogin(): boolean | undefined {
+    if (ChatPanelProvider.learnerClosed(this)) return false;
+    const p = this.cachedProfile, saved = activityConnections(this.context)?.current;
+    if (p) return p.activity_kind === "classroom" && !p.pass;
+    return saved ? saved.kind === "classroom" && !saved.pass : undefined;
+  }
+
+  /** The class screen this seat sees now: from the last refused message, or from a refused profile. */
+  private closedClassShown(): ActivityUnavailable | undefined {
+    const saved = this.lastActivityStatus, failure = this.lastProfileFailure, activity = activityConnections(this.context)?.current;
+    const shown = saved?.scope === this.turnRequestScope() ? saved.message.activityUnavailable
+      : failure && !this.opsHold ? activityFailure(failure, activity ? seatAudience(activity) : profileAudience(this.cachedProfile)) : undefined;
+    return classClosedScreen(shown) ? shown : undefined;
+  }
+
+  /**
+   * REQ-KNOW-68 — '상태 다시 확인' on a class that is not open asks the Service. The screen stays until the Service says yes:
+   * a refusal is shown again with its own start time, and no answer is not a yes.
+   */
+  private classCheck: Promise<void> | undefined;
+  private async checkClassAgain(shown: ActivityUnavailable): Promise<void> {
+    const connection = activityConnections(this.context)?.current, scope = this.turnRequestScope();
+    const token = await this.context.secrets.get(TOKEN_KEY);
+    const proxyUrl = connection?.service ?? vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
+    const stale = async () => scope !== this.turnRequestScope() || this.connectionChanging || this.hasActiveStream() || await this.context.secrets.get(TOKEN_KEY) !== token;
+    const answer = token ? await askSeat(proxyUrl, token, connection?.serverId) : { state: "unknown" as const };
+    if (await stale()) return;
+    let refusal = answer.state === "refused" ? activityFailure(answer.evidence, "classroom") : null;
+    if (answer.state === "open") {
+      // The seat's profile was refused with the class: read it again, and let its answer count too.
+      if (this.lastProfileFailure || !this.cachedProfile) await this.ensureProfile(true);
+      if (await stale()) return;
+      const again = this.lastProfileFailure ? activityFailure(this.lastProfileFailure, "classroom") : null;
+      if (classClosedScreen(again)) refusal = again;
+      else {
+        this.lastActivityStatus = undefined;
+        await this.loadAccess(true);
+        await this.postConfig();
+        if (!(await stale())) await this.post({ type: "activityOpen" });
+        return;
+      }
+    }
+    const { checked: _before, ...same } = shown;
+    const now: ActivityUnavailable = { ...withFiles(refusal ?? same, this.workFolder?.()), ...(!refusal || classClosedScreen(refusal) ? { checked: { at: Date.now(), reached: !!refusal } } : {}) };
+    const saved = this.lastActivityStatus?.scope === scope ? this.lastActivityStatus.message : undefined;
+    await this.post({ ...(saved ?? { type: "streamError" as const, retry: false }), streamId: "activity", error: ACTIVITY_CAUSE_HEADLINE[now.cause], activityUnavailable: now });
+    await this.loadAccess(true);
+    await this.postConfig();
   }
 
   /** REQ-STUDIO-PERF-TRACE: instructor, or a resolved non-minor profile (isMinorProfile fails closed on an unknown tier). */
@@ -10176,7 +10231,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         finally { this.localFileBusy = false; }
         return;
       }
-      case 'refreshAccess':
+      case 'refreshAccess': {
+        const closed = this.closedClassShown()
+          ?? (msg.classClosed === 'class_over' || msg.classClosed === 'class_closed' ? { cause: msg.classClosed, audience: 'classroom' as const } : undefined);
+        if (closed) { await (this.classCheck ??= this.checkClassAgain(closed).finally(() => { this.classCheck = undefined; })); return; }
         this.lastActivityStatus = undefined;
         // #3302 — a free seat whose next day has begun: the start page claims it, once (REQ-STUDIO-FREE-DAILY-REFILL).
         if (isFreeSeat(this.cachedProfile) || this.lastProfileFailure?.refillsAt !== undefined) {
@@ -10185,6 +10243,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           if (refill?.state === 'due') { await vscode.commands.executeCommand('hypeproof-chat.start'); return; }
         }
         await this.loadAccess(true);await this.postConfig();return;
+      }
       case 'carryoverDecision':
         await this.decideCarryover(msg.decision);
         return;

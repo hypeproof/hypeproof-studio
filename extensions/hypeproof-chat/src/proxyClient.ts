@@ -578,6 +578,21 @@ export async function readSeatRefusal(proxyUrl: string, token: string, stop?: Ab
   } catch { return null; }
 }
 
+/** The answer to "may this seat go on now?". `unknown`: nobody answered, or the answer says nothing about the seat (an outage, a login page of a guest network). */
+export type SeatAnswer = { state: 'open' } | { state: 'refused'; evidence: FailureEvidence } | { state: 'unknown' };
+export async function askSeat(proxyUrl: string, token: string, expectedId?: string, waitMs = 8_000): Promise<SeatAnswer> {
+  try {
+    const response = await fetch(proxyUrl.replace(/\/$/, '') + '/activity', { headers: observationHeaders(token), signal: AbortSignal.timeout(waitMs) });
+    const text = await response.text();
+    if (response.ok) {
+      const id = (JSON.parse(text) as { activity_id?: unknown } | null)?.activity_id;
+      return typeof id === 'string' && id && (!expectedId || id === expectedId) ? { state: 'open' } : { state: 'unknown' };
+    }
+    const evidence = responseEvidence(response.status, text);
+    return response.status < 500 && response.status !== 429 && (evidence.code || evidence.type) ? { state: 'refused', evidence } : { state: 'unknown' };
+  } catch { return { state: 'unknown' }; }
+}
+
 /** Validates current execution eligibility without issuing a model request. */
 export async function verifyActivity(args: FetchProfileArgs, expectedId: string): Promise<void> {
   let response: Response;
