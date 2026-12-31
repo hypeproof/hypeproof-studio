@@ -1062,7 +1062,7 @@ else
 fi
 
 # 88. Every OPS reference in review-pr.sh is the default, the flag, or a guard. No unguarded --ops work.
-OPS_REFS="$(grep -n 'OPS' "$SCRIPT" | grep -v 'OPS_MIGRATIONS\|HPS_CLASSROOM_OPS\|^[0-9]*:#' || true)"
+OPS_REFS="$(grep -n 'OPS' "$SCRIPT" | grep -v 'HPS_CLASSROOM_OPS\|^[0-9]*:#' || true)"
 OPS_BAD="$(grep -v -E 'OPS=0$|--ops\) OPS=1; shift ;;|if \[\[ "\$OPS" -eq 1 \]\]|\[\[ "\$OPS" -eq 0 \]\]' <<<"$OPS_REFS" || true)"
 if [[ -n "$OPS_REFS" && -z "$OPS_BAD" ]]; then
   ok "88: every OPS use in review-pr.sh is the default, the flag or a guard"
@@ -1070,11 +1070,12 @@ else
   fail "88: unguarded OPS use: $OPS_BAD"
 fi
 
-# 89. HPS_CLASSROOM_OPS, HPS_LESSON_BINDINGS, the classroom migrations and their record (#5402), the ops class run and --review-ops appear only inside an --ops block.
+# 89. HPS_CLASSROOM_OPS, HPS_LESSON_BINDINGS, the ops class run and --review-ops appear only inside an --ops block.
+# The migrations and their record are not --ops work any more (#5497, test 89b).
 OPS_GUARD_OK="$(python3 - "$SCRIPT" <<'PY'
 import re, sys
 lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
-needles = ['HPS_CLASSROOM_OPS="enabled"', 'HPS_LESSON_BINDINGS="enforce"', 'ledger-sql create', 'ledger-sql select', 'pending "$WORKER_DIR" "$_MIG_APPLIED_JSON"', 'ledger-sql record "$_NAME"', '_mig_d1 --file "$_MIGRATION"', 'review-pr-ops.mjs" setup', '_ISSUE_ARGS+=(--review-ops)']
+needles = ['HPS_CLASSROOM_OPS="enabled"', 'HPS_LESSON_BINDINGS="enforce"', 'review-pr-ops.mjs" setup', '_ISSUE_ARGS+=(--review-ops)']
 # Stack of open if-blocks: True when the block is an --ops guard.
 stack, found, ok = [], set(), True
 for line in lines:
@@ -1094,6 +1095,45 @@ if [[ $OPS_GUARD_OK -eq 1 ]]; then
   ok "89: ops-only lines sit inside if [[ \$OPS -eq 1 ]] blocks"
 else
   fail "89: an ops-only line is outside its --ops block"
+fi
+
+# 89b. #5497 — the migrations newer than schema.sql (the testkit's CLASSROOM_MIGRATIONS_AFTER_SCHEMA, read through
+# review-pr-ops.mjs, never listed here) and their record (#5402) are applied with or without --ops: every migration
+# step comes after schema.sql and sits outside every --ops block. And --ops changes only the local .dev.vars, the
+# instructor token arguments and the class run: every other line inside an `if [[ "$OPS" -eq 1 ]]` block is a
+# comment, an echo, an exit or a nested if/fi.
+MIG_GUARD_OK="$(python3 - "$SCRIPT" <<'MIGPY'
+import re, sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+mig = ['ledger-sql create', 'ledger-sql select', 'pending "$WORKER_DIR" "$_MIG_APPLIED_JSON"', 'ledger-sql record "$_NAME"', '_mig_d1 --file "$_MIGRATION"']
+allowed = re.compile(r'^(#|echo\b|exit 1$|fi$|_ISSUE_ARGS\+=\(--review-ops\)$|node --import "\$WORKER_DIR/test/harness/loader\.mjs" --experimental-strip-types --no-warnings \\$|"\$REPO/scripts/review-pr-ops\.mjs" setup |"\$ISSUER_TOKEN_FILE" )')
+stack, found, inside, bad = [], set(), [], []
+schema_at = first_mig = None
+for i, line in enumerate(lines):
+    code = line.strip()
+    is_if = re.match(r'^if\b', code) is not None
+    if is_if:
+        stack.append('"$OPS" -eq 1' in code)
+    if schema_at is None and '--file schema.sql' in line:
+        schema_at = i
+    for n in mig:
+        if n in line:
+            found.add(n)
+            first_mig = i if first_mig is None else first_mig
+            if any(stack):
+                inside.append(n)
+    if any(stack) and not is_if and not allowed.match(code):
+        bad.append(code[:80])
+    if re.match(r'^fi\b', code) and stack:
+        stack.pop()
+ok = found == set(mig) and not inside and not bad and schema_at is not None and first_mig is not None and schema_at < first_mig
+print("1" if ok else f"0 found={len(found)}/{len(mig)} inside={inside} other_ops_work={bad[:3]} order={schema_at}<{first_mig}")
+MIGPY
+)"
+if [[ "$MIG_GUARD_OK" == "1" ]]; then
+  ok "89b: migrations run after schema.sql outside every --ops block; --ops blocks only touch .dev.vars, the token and the class run"
+else
+  fail "89b: $MIG_GUARD_OK"
 fi
 
 # 90. The token helper: without --review-ops it runs the testkit CLI with the same arguments; with it, the
@@ -1180,6 +1220,125 @@ if [[ -n "$ROLE_BLOCK" ]] \
 else
   fail "94: --profile role handling (adult='$(run_role adult '')' id='$(run_role some-profile-id '')')"
 fi
+
+# 95. #5499 — the class-opening options are checked before any network call or worktree: each needs its parent option,
+# and days must be 1..90. Every case exits 1 with its own message and never reaches the port check.
+run_opt() { /bin/bash "$SCRIPT" some-branch "$@" 2>&1 >/dev/null; echo "rc=$?"; }
+O1="$(run_opt --student-session --instructor-can-open-classes 3)"
+O2="$(run_opt --student-session --ops --instructor-can-open-classes 0)"
+O3="$(run_opt --student-session --ops --instructor-can-open-classes 91)"
+O4="$(run_opt --student-session --ops --seed-ended-class)"
+if [[ "$O1" == *"--instructor-can-open-classes needs --ops"*"rc=1" ]] \
+   && [[ "$O2" == *"days must be 1..90 (got 0)"*"rc=1" ]] \
+   && [[ "$O3" == *"days must be 1..90 (got 91)"*"rc=1" ]] \
+   && [[ "$O4" == *"--seed-ended-class needs --instructor-can-open-classes"*"rc=1" ]] \
+   && [[ "$O1$O2$O3$O4" != *"port "* ]]; then
+  ok "95: class-opening options need --ops / --instructor-can-open-classes and days 1..90, checked before the port"
+else
+  fail "95: class-opening option checks: [$O1] [$O2] [$O3] [$O4]"
+fi
+
+# 96. #5499 — the review instructor token, through the real token helper and the real Studio ops issuer, against a
+# stand-in Service package whose issueIssuer echoes what it was asked to sign. Without the option: no can_open_classes
+# claim and the one-day token. With --can-open-classes-days 3: can_open_classes true, an end date about three days
+# from now that is not after the token expiry, and a three-day token. Nothing is printed either way.
+CO_TMP="$(mktemp -d)"
+mkdir -p "$CO_TMP/pkg/test/harness" "$CO_TMP/pkg/src/lib"
+printf 'export {};\n' > "$CO_TMP/pkg/test/harness/loader.mjs"
+printf "export const OPS_ALL = ['observe'];\n" > "$CO_TMP/pkg/test/harness/classroom-ops.mjs"
+printf "export const OPS_CAPABILITIES = ['observe', 'distribute', 'lesson_settings'];\n" > "$CO_TMP/pkg/src/lib/classroom-ops.ts"
+cat > "$CO_TMP/pkg/src/lib/tokens.ts" <<'TS'
+export async function issueIssuer(params: Record<string, unknown>, hours: number, _secret: string) {
+  const exp = Math.floor(Date.now() / 1000) + hours * 3600;
+  return { token: Buffer.from(JSON.stringify({ ...params, exp })).toString('base64url'), jti: 'fixture-jti' };
+}
+TS
+CO_ARGS=(--instructor t --cohorts c --profiles p --max-hours 4 --days 1 --can-start-session --max-session-hours 3 --review-ops)
+CO_RC1=0; CO_RC2=0
+CO_OUT1="$(HPS_SIGNING_SECRET="$TK_SECRET" bash "$TOKEN_HELPER" "$CO_TMP/pkg" "$CO_TMP/1.json" "$CO_TMP/1.err" "${CO_ARGS[@]}" 2>&1)" || CO_RC1=$?
+CO_OUT2="$(HPS_SIGNING_SECRET="$TK_SECRET" bash "$TOKEN_HELPER" "$CO_TMP/pkg" "$CO_TMP/2.json" "$CO_TMP/2.err" "${CO_ARGS[@]}" --can-open-classes-days 3 2>&1)" || CO_RC2=$?
+CO_CHECK="$(python3 - "$CO_TMP/1.json" "$CO_TMP/2.json" <<'COPY'
+import base64, json, sys, time
+def claims(path):
+    tok = json.load(open(path))["token"]
+    return json.loads(base64.urlsafe_b64decode(tok + "=" * (-len(tok) % 4)))
+now = time.time()
+a, b = claims(sys.argv[1]), claims(sys.argv[2])
+errs = []
+if "can_open_classes" in a or "can_open_classes_until" in a: errs.append("claim present without the option")
+if not (0 < a["exp"] - now <= 86400 + 60): errs.append("default token is not one day")
+if b.get("can_open_classes") is not True: errs.append("no can_open_classes with the option")
+until = time.mktime(time.strptime(b.get("can_open_classes_until", "1970-01-01T00:00:00.000Z")[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+if not (3 * 86400 - 120 < until - now <= 3 * 86400 + 60): errs.append(f"end date not about three days ahead ({until - now:.0f}s)")
+if until > b["exp"]: errs.append("end date after the token expiry")
+if not (3 * 86400 - 120 < b["exp"] - now <= 3 * 86400 + 60): errs.append("token does not live three days")
+print("ok" if not errs else "; ".join(errs))
+COPY
+)"
+if [[ $CO_RC1 -eq 0 && $CO_RC2 -eq 0 && -z "$CO_OUT1$CO_OUT2" && "$CO_CHECK" == "ok" ]]; then
+  ok "96: token has no can_open_classes claim without the option, and the claim with an end date inside the token life with it"
+else
+  fail "96: class-opening claim (rc=$CO_RC1/$CO_RC2 out='$CO_OUT1$CO_OUT2' check=$CO_CHECK)"
+fi
+rm -rf "$CO_TMP"
+
+# 97. #5499 — the --can-open-classes-days argument is added only inside its own `if [[ -n "$CAN_OPEN_DAYS" ]]` block.
+if python3 - "$SCRIPT" <<'COPY'
+import re, sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+hits = [i for i, l in enumerate(lines) if "--can-open-classes-days" in l and not l.strip().startswith("#")]
+ok = len(hits) == 1
+if ok:
+    i = hits[0]
+    opener = next((lines[j].strip() for j in range(i - 1, -1, -1) if re.match(r"^if\b", lines[j].strip())), "")
+    ok = opener == 'if [[ -n "$CAN_OPEN_DAYS" ]]; then'
+sys.exit(0 if ok else 1)
+COPY
+then
+  ok "97: --can-open-classes-days is passed to the token helper only when the option is set"
+else
+  fail "97: --can-open-classes-days is passed outside its option block"
+fi
+
+# 98. #5499 — review-pr-end-class.sh touches only the local D1. Static: its one wrangler call has --local, and the
+# script never names --remote or a production host outside the refusal. Then, with a stand-in npx that records its
+# arguments: it refuses a review without the --seed-ended-class marker, a bad class id and a production URL without
+# calling npx; with the marker it calls exactly `wrangler d1 execute hypeproof-studio --local --json --command <SQL>`,
+# whose SQL sets only ends_at of that one class; it fails when no row changed.
+END_HELPER="$(cd "$(dirname "$0")/../.." && pwd)/scripts/review-pr-end-class.sh"
+EC_STATIC=1
+[[ "$(grep -v '^[[:space:]]*#' "$END_HELPER" | grep -c 'wrangler d1 execute')" == "1" ]] || EC_STATIC=0
+grep -v '^[[:space:]]*#' "$END_HELPER" | grep 'wrangler d1 execute' | grep -q -- '--local' || EC_STATIC=0
+grep -q -- '--remote' "$END_HELPER" && EC_STATIC=0
+[[ "$(grep -v '^[[:space:]]*#' "$END_HELPER" | grep -c 'hypeproof-ai.xyz')" == "1" ]] || EC_STATIC=0
+EC_TMP="$(mktemp -d)"
+mkdir -p "$EC_TMP/bin" "$EC_TMP/review/scripts" "$EC_TMP/review/pkg"
+: > "$EC_TMP/review/pkg/wrangler.toml"
+printf 'console.log(process.argv[1].replace(/scripts\\/service-tooling\\.mjs$/, "pkg"));\n' > "$EC_TMP/review/scripts/service-tooling.mjs"
+cat > "$EC_TMP/bin/npx" <<'NPX'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$EC_ARGS_OUT"
+printf '%s' "$PWD" > "$EC_ARGS_OUT.cwd"
+if [[ "${EC_ROWS:-1}" == "1" ]]; then echo '[{"results":[{"class_cohort":"x"}],"success":true}]'; else echo '[{"results":[],"success":true}]'; fi
+NPX
+chmod +x "$EC_TMP/bin/npx"
+ec_run() { PATH="$EC_TMP/bin:$PATH" EC_ARGS_OUT="$EC_TMP/args" bash "$END_HELPER" "$@" >/dev/null 2>&1; echo $?; }
+rm -f "$EC_TMP/args"; R_NOMARK="$(ec_run "$EC_TMP/review" class-2026-12-30-ab12)"; [[ -f "$EC_TMP/args" ]] && R_NOMARK="$R_NOMARK+npx"
+: > "$EC_TMP/review/.seed-ended-class"
+rm -f "$EC_TMP/args"; R_BADID="$(ec_run "$EC_TMP/review" "x'; DROP TABLE y;--")"; [[ -f "$EC_TMP/args" ]] && R_BADID="$R_BADID+npx"
+rm -f "$EC_TMP/args"; R_PROD="$(HYPEPROOF_API_URL=https://api.hypeproof-ai.xyz ec_run "$EC_TMP/review" class-2026-12-30-ab12)"; [[ -f "$EC_TMP/args" ]] && R_PROD="$R_PROD+npx"
+rm -f "$EC_TMP/args"; R_OK="$(ec_run "$EC_TMP/review" class-2026-12-30-ab12)"
+EC_ARGV="$(head -6 "$EC_TMP/args" 2>/dev/null | tr '\n' ' ')"; EC_SQL="$(sed -n 8p "$EC_TMP/args" 2>/dev/null)"; EC_CWD="$(cat "$EC_TMP/args.cwd" 2>/dev/null)"
+R_NONE="$(EC_ROWS=0 ec_run "$EC_TMP/review" class-2026-12-30-ab12)"
+if [[ $EC_STATIC -eq 1 && "$R_NOMARK" == "1" && "$R_BADID" == "1" && "$R_PROD" == "1" && "$R_OK" == "0" && "$R_NONE" == "1" ]] \
+   && [[ "$EC_ARGV" == "wrangler d1 execute hypeproof-studio --local --json " && "$(sed -n 7p "$EC_TMP/args")" == "--command" && "$(wc -l < "$EC_TMP/args" | tr -d ' ')" == "8" ]] \
+   && [[ "$EC_CWD" == "$EC_TMP/review/pkg" ]] \
+   && [[ "$EC_SQL" =~ ^UPDATE\ authoring_openings\ SET\ ends_at=[0-9]+\ WHERE\ class_cohort=\'class-2026-12-30-ab12\'\ AND\ revoked=0\ AND\ starts_at\<[0-9]+\ RETURNING\ class_cohort$ ]]; then
+  ok "98: end-class runs only wrangler --local in the review's package and sets only ends_at of the named class"
+else
+  fail "98: end-class (static=$EC_STATIC nomark=$R_NOMARK badid=$R_BADID prod=$R_PROD ok=$R_OK none=$R_NONE argv='$EC_ARGV' cwd='$EC_CWD' sql='$EC_SQL')"
+fi
+rm -rf "$EC_TMP"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $WARN warnings"

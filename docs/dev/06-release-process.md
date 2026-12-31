@@ -5,7 +5,7 @@ doc_type: release
 status: canonical
 owner: core
 version: 0.1.5
-last_reviewed: 2026-10-29
+last_reviewed: 2026-12-30
 audience: release managers, developers
 source_paths:
   - scripts/release/release-cut.mjs
@@ -321,7 +321,10 @@ If neither is true, the release stays a draft. A lookup error also keeps it a dr
 Use a hotfix only for an urgent fix to a released version.
 
 1. Create the branch `hotfix/<last v tag>` from the last `v` tag. If that branch exists,
-   use it. All hotfixes for one tag go on one branch.
+   use it. All hotfixes for one tag go on one branch. If the last version was withdrawn (see
+   [Rollback](#rollback)), use the last `v` tag that is still public and not a prerelease. The
+   publish gate counts from that version: from the withdrawn tag, all commits between the two
+   count as hotfix commits, and the gate refuses the release.
 2. Open an issue with the hotfix form. It needs the failure, the impact, the cause PR and
    the affected tag.
 3. Open a PR from a `fix/...` branch into the hotfix branch. `hype-pr` adds the `hotfix`
@@ -341,10 +344,18 @@ documentation and is not tested here yet.
 
 ## In-App Updates
 
-Studio checks the public `hypeproof/hypeproof-studio-releases` stable release 30 seconds
-after activation and every 24 hours after that. It does not install silently. The user
-starts the download and confirms the restart. If the user dismisses a version, its banner
-does not show for seven days. Service and Module deployments do not use this path.
+Studio checks for a newer stable release 30 seconds after activation and every 4 hours after
+that. A user with member access gets it from `hypeproof/hypeproof-studio-releases`. Everybody
+else gets it from the public release of `hypeproof/hypeproof-studio`, while the Service offers
+the free start.
+
+With the setting `hypeproofChat.autoUpdate` on (the default), Studio downloads the release in
+the background. It installs it when the user quits, or when Studio has not been used for 30
+minutes. It downloads and installs nothing while a class seat is the current one. With the
+setting off, only the banner and the update commands install a release. A release that was
+downloaded before the setting was switched off is still installed at the next quit. If the user
+dismisses a version, its banner does not show for seven days. Service and Module deployments do
+not use this path.
 
 The updater supports macOS arm64 and Windows x64. Release assets must carry the GitHub
 SHA-256 digest and the expected byte size. A failed check does not prove that the installed
@@ -482,14 +493,46 @@ is not proof that an account has no incremental charge.
 
 If a public release is broken:
 
-1. In the GitHub release of `hypeproof/hypeproof-studio` and of the public mirror, change
-   the broken version to a draft or a prerelease. New downloads then stop. The updater
-   reads only the latest stable release.
-2. Revert the cause on `main` with a PR.
-3. Release the fix through the [hotfix](#hotfix) process with the next version number.
+1. Open an issue with the label `release-blocker` in `hypeproof/hypeproof-studio`. It stops
+   the next automatic release, which can contain the same fault.
+2. Mark the broken version as a prerelease, first in `hypeproof/hypeproof-studio`, then in the
+   mirror `hypeproof/hypeproof-studio-releases`:
 
-Do not make an older version the latest release again. Users who already updated may not
-go back to it, because the updater installs only a higher version.
+   ```bash
+   gh release edit <v tag> --repo hypeproof/hypeproof-studio --prerelease
+   gh release edit <v tag> --repo hypeproof/hypeproof-studio-releases --prerelease
+   ```
+
+   Do not change it to a draft. `verify-unified-release.yml` publishes a draft when it runs
+   again for this tag, and `mirror-release.yml` stops at a draft. Do not delete the release or
+   the tag.
+3. Check that both places give the version before:
+
+   ```bash
+   gh api repos/hypeproof/hypeproof-studio/releases/latest --jq .tag_name
+   gh api repos/hypeproof/hypeproof-studio-releases/releases/latest --jq .tag_name
+   ```
+
+   All releases in the mirror have the same creation date, and GitHub uses that date to choose
+   the latest one. So the mirror can give a wrong version. Then set the last public version there:
+
+   ```bash
+   gh release edit <last public v tag> --repo <the place that is wrong> --latest
+   ```
+
+   Read both places again.
+4. Revert the cause on `main` with a PR.
+5. Release the fix with a higher version number: through the [hotfix](#hotfix) process from the
+   last version that is still public, or with the next normal release. Close the
+   `release-blocker` issue when the fix is in. The normal release waits for that.
+
+A withdrawal stops new downloads. A computer that has already downloaded the broken version
+can still install it at the next quit. A Studio version that contains #5471 removes that download
+at its next check (30 seconds after the start, then every 4 hours). A computer that already runs
+the broken version keeps it until the fix arrives.
+
+Do not use `--latest` to bring users back to an older version: the updater installs only a higher
+one. Use it only in step 3, after the broken version is marked as a prerelease.
 
 Keep the previous release artifact until the new release completes at least one workshop
 or rehearsal. If the Service contract changed, the rollback must also keep token and

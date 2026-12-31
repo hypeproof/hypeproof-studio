@@ -1067,7 +1067,8 @@ struct SharedConversationView: View {
                     Button("대화에 공유할 글 만들기") { if model.shareContextDraft() { showContext = false; focused = true } }
                     Text("만들 준비가 되면 컴퓨터의 기존 HP Studio에서 ‘나의 질문’을 열고 ‘만들기로 이어가기’를 선택하세요. 확인한 의도만 새 제작 작업의 초안으로 옮겨요. 보내기와 파일 변경·배포 확인은 컴퓨터에서 해요.").font(.footnote).foregroundStyle(.secondary)
                 }
-                status
+                // The form covers the conversation, so it says itself what went wrong.
+                status(besideResend: false)
             }.accessibilityIdentifier("conversationContextForm")
 #if DEBUG
                 .accessibilityValue(NativeJourneyFixture.enabled ? String(model.contextErrorRefreshes) : "")
@@ -1092,14 +1093,16 @@ struct SharedConversationView: View {
     @ViewBuilder private func problem<Action: View>(@ViewBuilder action: () -> Action) -> some View {
         if let error = model.error { StudioNotice(text: error, identifier: "sharedError", action: action) } else { action() }
     }
-    private var checkAgain: some View {
+    private func checkAgain(besideResend: Bool) -> some View {
         Button { voice.stop(); model.checkAgain() } label: {
             Label("대화 다시 확인", systemImage: "arrow.clockwise")
         }
-        .buttonStyle(.studio(offersResend ? .quiet : .secondary)).padding(.leading, offersResend ? -10 : 0).disabled(model.busy)
+        .buttonStyle(.studio(besideResend ? .quiet : .secondary)).padding(.leading, besideResend ? -10 : 0).disabled(model.busy)
         .accessibilityIdentifier("retryConversationSync")
     }
-    @ViewBuilder private var status: some View {
+    private var status: some View { status(besideResend: offersResend) }
+    /// `besideResend`: "다시 보내기" stands on the same screen and already carries what went wrong.
+    @ViewBuilder private func status(besideResend: Bool) -> some View {
         #if DEBUG
         if model.signedIn && NativeJourneyFixture.approvalPushEnabled {
             Button("Register for test notifications") {
@@ -1112,8 +1115,8 @@ struct SharedConversationView: View {
         // during the read shows progress and is done after it. Removing it moved every row above it by its height each poll, so a
         // tap meant for "다시 보내기" could land on "답변 중지" (#4432, run 45011755448).
         if model.signedIn && model.error != nil && !model.showsSyncProgress && !model.loggingOut {
-            if offersResend { checkAgain } else { problem { checkAgain } }
-        } else if !offersResend, model.error != nil {
+            if besideResend { checkAgain(besideResend: true) } else { problem { checkAgain(besideResend: false) } }
+        } else if !besideResend, model.error != nil {
             problem { EmptyView() }
         }
         if !model.notice.isEmpty { Text(model.notice).font(.subheadline).foregroundStyle(StudioToken.secondaryText).accessibilityIdentifier("sharedStatus") }

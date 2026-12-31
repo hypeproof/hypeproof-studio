@@ -58,6 +58,8 @@ export interface SeatHost {
   now(): number;
   /** Diagnostic line (facts only: a label, never a value). Optional; the host writes it to its channel. */
   log?(line: string): void;
+  /** #5425 — a sentence when this window cannot move to the rehearsal folder at all; the entry then writes no key. */
+  enterRefusal?(): string | undefined;
 }
 
 export class RehearsalSeatError extends Error {}
@@ -86,6 +88,9 @@ async function restoreIssuer(h: SeatHost): Promise<void> {
 export async function enterRehearsal(h: SeatHost, input: { token: string; expiresAt: number; rehearsalId: string; stucks?: unknown }): Promise<void> {
   if (!input.token || !input.rehearsalId || !Number.isFinite(input.expiresAt))
     throw new RehearsalSeatError(ENTER_OPEN_FAILED);
+  // #5425 — before any read or write of a key: a window that cannot move keeps every key as it is.
+  const refusal = h.enterRefusal?.();
+  if (refusal) throw new RehearsalSeatError(refusal);
   // While a rehearsal runs the credential is held aside, so this comes before the question whether there is one.
   if (await h.secrets.get(REHEARSAL_RETURN_KEY)) throw new RehearsalSeatError(ENTER_ALREADY);
   const issuer = await h.secrets.get(ISSUER_TOKEN_KEY);
@@ -400,6 +405,19 @@ export async function leaveFromBand(h: SeatHost, ask: LeaveAsk): Promise<"none" 
   const seat = await readSeat(h);
   const sent = !!seat?.rehearsalId && (await h.secrets.get(REHEARSAL_REPORT_SENT_KEY)) === seat.rehearsalId;
   return sent ? leaveAfterReport(h, ask) : leaveWithoutReport(h, ask);
+}
+
+/**
+ * #5485 — the band button in the panel. A sent report: return at once (no question). No report yet: "confirm", and the
+ * panel asks once in itself (LEAVE_WITHOUT_TEXT with 돌아가기 / 취소); its 돌아가기 comes back confirmed. No notification.
+ * Outside the seat: "none". The palette item keeps leaveFromBand.
+ */
+export async function leaveFromBandInPanel(h: SeatHost, confirmed: boolean): Promise<"none" | "confirm" | "reloading" | "done" | "failed"> {
+  if (!(await rehearsalSeatActiveFor(h.secrets, h.currentRoot()))) return "none";
+  const seat = await readSeat(h);
+  const sent = !!seat?.rehearsalId && (await h.secrets.get(REHEARSAL_REPORT_SENT_KEY)) === seat.rehearsalId;
+  if (!sent && !confirmed) return "confirm";
+  return endRehearsal(h) as Promise<"reloading" | "done" | "failed">;
 }
 
 /** Is a credential held for a return (the seat is running or was interrupted)? Used by the chalk side. */

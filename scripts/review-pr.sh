@@ -19,8 +19,15 @@
 # --no-chalk       do not install Chalk into the Dev app. --with-chalk: a missing checkout fails.
 #                  Use for automated pre-flight checks (set_inputs → save_plan flow) without a GUI.
 # --ops            (needs --student-session) review instructor ops surfaces: the instructor token carries
-#                  classroom operations scopes, the local D1 gets the classroom migrations, and a class run
-#                  with two synthetic seats is configured on the review session (#5355). Local only.
+#                  classroom operations scopes, the local .dev.vars enables classroom operations and lesson
+#                  bindings, and a class run with two synthetic seats is configured on the review session
+#                  (#5355). Local only. The migrations newer than schema.sql are applied with or without it.
+# --instructor-can-open-classes [days]
+#                  (needs --ops) the instructor token also carries can_open_classes with an end date `days` from now
+#                  (1..90, default 7) and lives at least that long, so the reviewer can open a class (#5499).
+# --seed-ended-class
+#                  (needs --instructor-can-open-classes) print the command that ends a class the reviewer opened, in
+#                  the local D1 only, so the "class has ended" refusal can be seen (#5499).
 set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -40,9 +47,11 @@ CHALK_WT=""
 DEV_APP_PID=""
 STUDENT_SESSION=0
 OPS=0
+CAN_OPEN_DAYS=""
+SEED_ENDED_CLASS=0
 
 if [[ -z "$INPUT" ]]; then
-  echo "Usage: bash scripts/review-pr.sh <PR-number-or-branch> [--provider claude|codex|service] [--vault <path>] [--profile <id>] [--cohort <id>] [--no-app] [--student-session] [--chalk-ref <branch> | --chalk-pr <N>] [--with-chalk | --no-chalk]" >&2
+  echo "Usage: bash scripts/review-pr.sh <PR-number-or-branch> [--provider claude|codex|service] [--vault <path>] [--profile <id>] [--cohort <id>] [--no-app] [--student-session] [--ops [--instructor-can-open-classes [days] [--seed-ended-class]]] [--chalk-ref <branch> | --chalk-pr <N>] [--with-chalk | --no-chalk]" >&2
   exit 1
 fi
 shift
@@ -56,6 +65,9 @@ while [[ $# -gt 0 ]]; do
     --after) AFTER_SCRIPT="$2"; shift 2 ;;
     --student-session) STUDENT_SESSION=1; shift ;;
     --ops) OPS=1; shift ;;
+    --instructor-can-open-classes)
+      if [[ $# -ge 2 && "$2" =~ ^[0-9]+$ ]]; then CAN_OPEN_DAYS="$2"; shift 2; else CAN_OPEN_DAYS=7; shift; fi ;;
+    --seed-ended-class) SEED_ENDED_CLASS=1; shift ;;
     --chalk-ref) CHALK_REF_ARG="$2"; shift 2 ;;
     --chalk-pr)
       [[ "$2" =~ ^[0-9]+$ ]] || { echo "--chalk-pr needs a PR number: $2" >&2; exit 1; }
@@ -68,6 +80,18 @@ done
 
 if [[ "$OPS" -eq 1 ]] && [[ "$STUDENT_SESSION" -ne 1 ]]; then
   echo "ERROR: --ops needs --student-session: the class run is configured on the review session." >&2
+  exit 1
+fi
+if [[ -n "$CAN_OPEN_DAYS" ]] && [[ "$OPS" -eq 0 ]]; then
+  echo "ERROR: --instructor-can-open-classes needs --ops: it extends the --ops instructor token." >&2
+  exit 1
+fi
+if [[ -n "$CAN_OPEN_DAYS" ]] && { [[ "$CAN_OPEN_DAYS" -lt 1 ]] || [[ "$CAN_OPEN_DAYS" -gt 90 ]]; }; then
+  echo "ERROR: --instructor-can-open-classes days must be 1..90 (got $CAN_OPEN_DAYS)." >&2
+  exit 1
+fi
+if [[ "$SEED_ENDED_CLASS" -eq 1 ]] && [[ -z "$CAN_OPEN_DAYS" ]]; then
+  echo "ERROR: --seed-ended-class needs --instructor-can-open-classes: only an instructor-opened class can be ended." >&2
   exit 1
 fi
 
@@ -320,42 +344,40 @@ fi
 # Init D1 (idempotent: schema uses CREATE TABLE IF NOT EXISTS)
 echo "Initialising local D1..."
 (cd "$WORKER_DIR" && npx wrangler d1 execute hypeproof-studio --local --file schema.sql 2>&1 | grep -v "^$\|Reading\|Executing" || true)
-if [[ "$OPS" -eq 1 ]]; then
-  # The classroom migrations newer than schema.sql, as the Service test harness lists them. The local D1 keeps a
-  # record of the ones applied here, and only unrecorded ones are applied, so a re-run on the same D1 succeeds even
-  # for a migration that cannot be applied twice (ALTER TABLE ... ADD COLUMN; #5402).
-  _MIG_NODE=(node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings "$REPO/scripts/review-pr-ops.mjs")
-  _mig_d1() { (cd "$WORKER_DIR" && npx wrangler d1 execute hypeproof-studio --local "$@"); }
-  if ! _mig_d1 --command "$("${_MIG_NODE[@]}" ledger-sql create)" >/dev/null 2>&1; then
-    echo "ERROR: --ops: could not create the migration record in the local D1" >&2
-    exit 1
-  fi
-  _MIG_APPLIED_JSON="$(mktemp "$WORKTREE_DIR/.mig-record-XXXXXX")"
-  if ! _mig_d1 --json --command "$("${_MIG_NODE[@]}" ledger-sql select)" >"$_MIG_APPLIED_JSON" 2>/dev/null; then
-    echo "ERROR: --ops: could not read the migration record from the local D1" >&2
-    exit 1
-  fi
-  OPS_MIGRATIONS="$("${_MIG_NODE[@]}" pending "$WORKER_DIR" "$_MIG_APPLIED_JSON")"
-  rm -f "$_MIG_APPLIED_JSON"
-  [[ -n "$OPS_MIGRATIONS" ]] || echo "--ops: classroom migrations already applied to this local D1"
-  while IFS= read -r _MIGRATION; do
-    [[ -n "$_MIGRATION" ]] || continue
-    _NAME="$(basename "$_MIGRATION" .sql)"
-    if ! _mig_d1 --file "$_MIGRATION" >/dev/null 2>&1; then
-      echo "ERROR: --ops: classroom migration failed: ${_NAME}.sql (not recorded)" >&2
-      exit 1
-    fi
-    if ! _mig_d1 --command "$("${_MIG_NODE[@]}" ledger-sql record "$_NAME")" >/dev/null 2>&1; then
-      echo "ERROR: --ops: classroom migration ${_NAME}.sql applied but could not be recorded" >&2
-      exit 1
-    fi
-    echo "--ops: applied ${_NAME}.sql"
-  done <<< "$OPS_MIGRATIONS"
+# schema.sql is not the whole schema: it stops before the migrations that the testkit lists in
+# CLASSROOM_MIGRATIONS_AFTER_SCHEMA (test/harness/classroom-ops.mjs). The Service applies that list after schema.sql
+# on every test database, with or without classroom operations, so apply it here too, with or without --ops.
+# The list is read from the pinned testkit, never written here. Without it a plain --student-session review
+# fails the rehearsal turn (chalk_turns has no tools_offered_json column, migration 0113; #5497).
+# The local D1 keeps a record of the ones applied here, and only unrecorded ones are applied, so a re-run on the
+# same D1 succeeds even for a migration that cannot be applied twice (ALTER TABLE ... ADD COLUMN; #5402).
+_MIG_NODE=(node --import "$WORKER_DIR/test/harness/loader.mjs" --experimental-strip-types --no-warnings "$REPO/scripts/review-pr-ops.mjs")
+_mig_d1() { (cd "$WORKER_DIR" && npx wrangler d1 execute hypeproof-studio --local "$@"); }
+if ! _mig_d1 --command "$("${_MIG_NODE[@]}" ledger-sql create)" >/dev/null 2>&1; then
+  echo "ERROR: migrations: could not create the migration record in the local D1" >&2
+  exit 1
 fi
-
-# Migrations are NOT applied here: schema.sql is the cumulative snapshot and
-# AT-33 asserts schema.sql == applying all migrations in order (same DDL).
-# Running migrations on a fresh local DB would produce duplicate-object errors.
+_MIG_APPLIED_JSON="$(mktemp "$WORKTREE_DIR/.mig-record-XXXXXX")"
+if ! _mig_d1 --json --command "$("${_MIG_NODE[@]}" ledger-sql select)" >"$_MIG_APPLIED_JSON" 2>/dev/null; then
+  echo "ERROR: migrations: could not read the migration record from the local D1" >&2
+  exit 1
+fi
+PENDING_MIGRATIONS="$("${_MIG_NODE[@]}" pending "$WORKER_DIR" "$_MIG_APPLIED_JSON")"
+rm -f "$_MIG_APPLIED_JSON"
+[[ -n "$PENDING_MIGRATIONS" ]] || echo "migrations: already applied to this local D1"
+while IFS= read -r _MIGRATION; do
+  [[ -n "$_MIGRATION" ]] || continue
+  _NAME="$(basename "$_MIGRATION" .sql)"
+  if ! _mig_d1 --file "$_MIGRATION" >/dev/null 2>&1; then
+    echo "ERROR: migrations: classroom migration failed: ${_NAME}.sql (not recorded)" >&2
+    exit 1
+  fi
+  if ! _mig_d1 --command "$("${_MIG_NODE[@]}" ledger-sql record "$_NAME")" >/dev/null 2>&1; then
+    echo "ERROR: migrations: classroom migration ${_NAME}.sql applied but could not be recorded" >&2
+    exit 1
+  fi
+  echo "migrations: applied ${_NAME}.sql"
+done <<< "$PENDING_MIGRATIONS"
 
 # ── Step 3.5: Chalk knowledge import ─────────────────────────────────────────
 IMPORT_SCRIPT="$WORKTREE_DIR/scripts/chalk-knowledge-import/index.ts"
@@ -507,6 +529,10 @@ fi
 if [[ "$OPS" -eq 1 ]]; then
   _ISSUE_ARGS+=(--review-ops)
 fi
+if [[ -n "$CAN_OPEN_DAYS" ]]; then
+  # Read only by the Studio ops issuer (--review-ops above); the checks before step 1 make sure --ops is set.
+  _ISSUE_ARGS+=(--can-open-classes-days "$CAN_OPEN_DAYS")
+fi
 TOKEN_JSON_TMP="$(umask 077; mktemp "$WORKTREE_DIR/.issuer-token-XXXXXX")"
 TOKEN_ERR_TMP="$(umask 077; mktemp "$WORKTREE_DIR/.issuer-token-err-XXXXXX")"
 # The helper comes from this checkout ($REPO), not the PR worktree: older PR branches lack it.
@@ -528,6 +554,15 @@ if [[ -z "$TOKEN" ]]; then
   echo "$TOKEN_JSON" | sed -E 's/("token":[[:space:]]*")[^"]+/\1***/' >&2
 else
   echo "Token issued."
+  if [[ -n "$CAN_OPEN_DAYS" ]]; then
+    # Only the end date is read back; the token value is never printed.
+    _CAN_OPEN_UNTIL="$(echo "$TOKEN_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("can_open_classes_until","") if d.get("can_open_classes") is True else "")' 2>/dev/null || true)"
+    if [[ -z "$_CAN_OPEN_UNTIL" ]]; then
+      echo "ERROR: --instructor-can-open-classes: the instructor token has no class-opening permission." >&2
+      exit 1
+    fi
+    echo "Instructor may open classes until ${_CAN_OPEN_UNTIL} (${CAN_OPEN_DAYS} days)."
+  fi
   # Write token to file for HPS_DEV_ISSUER_TOKEN_FILE auto-seed in Dev app.
   # Cleanup trap removes the file. Never print the token value in logs.
   ISSUER_TOKEN_FILE="$WORKTREE_DIR/issuer-token.txt"
@@ -582,6 +617,14 @@ if [[ "$OPS" -eq 1 ]]; then
   if [[ -s "${WORKTREE_DIR}/student-token.txt" ]]; then
     echo "[+] Student token written to ${WORKTREE_DIR}/student-token.txt"
   fi
+fi
+
+if [[ "$SEED_ENDED_CLASS" -eq 1 ]]; then
+  # The marker lets scripts/review-pr-end-class.sh touch this review's local D1 and no other (#5499).
+  : > "$WORKTREE_DIR/.seed-ended-class"
+  echo ""
+  echo "Seed (--seed-ended-class): open a class in the Dev app, then end it in the local D1 with:"
+  echo "  bash \"$REPO/scripts/review-pr-end-class.sh\" \"$WORKTREE_DIR\" <class-id>"
 fi
 
 # ── Step 5: Dev app (skipped when --no-app) ───────────────────────────────────
