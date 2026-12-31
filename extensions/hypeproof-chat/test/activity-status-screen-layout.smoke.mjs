@@ -30,7 +30,8 @@ const css = cssBundle.outputFiles.find((o) => o.path.endsWith('.css')).text;
 const jsBundle = await build({
   stdin: {
     contents: `import React from 'react'; import {renderToStaticMarkup} from 'react-dom/server'; import {ActivityStatus} from './ActivityStatus';
-const noop=()=>{}; export const render=(cause,audience)=>renderToStaticMarkup(<ActivityStatus status={{cause,audience}} onOpen={noop} onExport={noop} onRecover={noop} onSupport={noop} onToken={noop} onTakeaway={noop}/>);`,
+const noop=()=>{}; const BACK={'back-free':{reopens:'midnight'},'back-day':{reopens:'midnight',account:true},'back-month':{reopens:'next_month',account:true}};
+export const render=(cause,audience)=>renderToStaticMarkup(<ActivityStatus status={BACK[cause]?{cause:'exhausted',audience,...BACK[cause]}:{cause,audience}} onOpen={noop} onExport={noop} onRecover={noop} onSupport={noop} onToken={noop} onTakeaway={noop}/>);`,
     resolveDir: SRC, loader: 'tsx', sourcefile: 'entry.tsx',
   },
   bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic', logLevel: 'silent',
@@ -42,7 +43,7 @@ const { render } = mod.exports;
 
 
 // The panel column is the width under test (740 = the design's "headline one line" width, 320 = narrowest).
-const CAUSES = ['auth', 'expired', 'ended', 'paused', 'exhausted', 'forbidden', 'not_started', 'outage', 'limited', 'unknown', 'revoked'];
+const CAUSES = ['auth', 'expired', 'ended', 'paused', 'exhausted', 'forbidden', 'not_started', 'outage', 'limited', 'unknown', 'revoked', 'back-free', 'back-day', 'back-month']; // back-*: #3302, a used-up amount with a known time
 const page = (cause, audience, width, dark) => `<!doctype html><html><head><meta name="viewport" content="width=${width}"><style>${css}</style></head><body style="margin:0;background:${dark ? '#1e1e1e' : '#fff'};color:${dark ? '#ddd' : '#222'}"><footer class="hps-input-area" style="box-sizing:border-box;width:${width}px;padding:0 16px">${render(cause, audience)}</footer></body></html>`;
 const probe = `(() => { const box = document.querySelector('.hps-activity-status'); const h = box.querySelector('h3'); const hs = getComputedStyle(h);
   const lh = parseFloat(hs.lineHeight) || parseFloat(hs.fontSize) * 1.5; const range = document.createRange(); range.selectNodeContents(h);

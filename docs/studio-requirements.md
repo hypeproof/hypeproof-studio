@@ -1120,8 +1120,8 @@ never colour alone: `응답 준비 중` (sent, stream not open yet), `작업 중
 streaming), `승인 기다리는 중` (the host raised a tool approval modal and it is still open), `멈춤`
 (the learner or the instructor stopped the turn), `이용권 확인 필요` (a typed exhausted/expired
 availability reason or trial-end card ended the turn, #2442; neutral ticket icon, never inferred
-from error-message text), `오늘 이용 끝남` (the same, when the host knows that this free seat opens again
-at midnight; neutral clock icon, the notice in the conversation says when; a class seat has no pass, so
+from error-message text), `오늘 이용 끝남` (the same, when the host knows that this free, invited or super seat
+opens again at midnight, #3302; neutral clock icon, the notice in the conversation says when; a class seat has no pass, so
 neither of these two states is ever shown there: an exhausted or expired class seat keeps `오류` here and
 문제가 생겼어요 in the header, and the notice in the conversation says what to do), `오류` (a genuine failure rather than an allowance ending, including a stream that
 closed normally with a failed result, #751 U4, and still after the error banner is dismissed),
@@ -5024,7 +5024,13 @@ per cause, one line in a 740px panel), the evidenced cause sentence, "아직 할
 as a list with one enabled button per local action (내 파일 열기, 내 파일 내보내기, and
 when they apply 내 작업 가져가기 and 참여 코드 확인), and a "다시 쓰려면" contact line
 naming the instructor on class seats and HypeProof support on solo seats, followed by
-상태 다시 확인 and HypeProof 지원 문의. Class seats never get a purchase or pass action;
+상태 다시 확인 and HypeProof 지원 문의. When a personal seat's used-up amount comes back at a
+known time (#3302: a free seat's day, an invited or super seat's day or month), the headline
+names what is used up, the sentence says when it is back in Korean time, and "다시 쓰려면" says
+to reopen Studio then; no support, price or purchase is named there. For an invited or super
+seat the message box comes back by itself once that time has passed, with the draft and
+nothing sent; the seat's next credential carries the new amount. On a free seat 상태 다시 확인
+asks the start page to claim the new day once it has begun. Class seats never get a purchase or pass action;
 the solo trial card stays inside the screen. A polite live region, empty at mount and
 filled after, announces the headline when the screen appears; focus that was in the
 hidden composer (or nowhere) moves to the headline. Own-file buttons are at
@@ -8562,7 +8568,7 @@ controls stay on one row and the page never scrolls sideways.
 The state is derived in the webview (`src/coachRunState.ts`, pure) from what it already holds, with
 this precedence: any open approval → 확인이 필요해요; a streaming turn or a running product test
 (내 제품 테스트) → its current activity; a send that has not opened its stream yet → 생각 중; a
-typed exhausted/expired access ending outside a class → 이용권 확인 필요, or 오늘 이용 끝남 when free use reopens at midnight (neutral ticket or clock, matching the task rail, #2442); an
+typed exhausted/expired access ending outside a class → 이용권 확인 필요, or 오늘 이용 끝남 when free, invited or super use reopens at midnight (neutral ticket or clock, matching the task rail, #2442); an
 error banner, a last turn that failed, or a coach that cannot take a request now (offline, or the
 activity unavailable, frozen or unverified) → 문제가 생겼어요, never 준비됨; a last turn the learner or instructor stopped → 멈춤; otherwise 준비됨 (no turn yet,
 or the last turn finished). "Any open approval" is the host's `approvalWait` (REQ-E1, both

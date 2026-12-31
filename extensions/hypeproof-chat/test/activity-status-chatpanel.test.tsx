@@ -8,7 +8,7 @@ import React from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ChatPanel } from "../webview-ui/src/ChatPanel";
 import { App } from "../webview-ui/src/App";
-import { ACTIVITY_CAUSE_COPY, ACTIVITY_CAUSE_HEADLINE, type ActivityCause, type ActivityUnavailable } from "../src/activityAvailability";
+import { ACTIVITY_CAUSE_COPY, ACTIVITY_CAUSE_HEADLINE, REOPENS_COPY, type ActivityCause, type ActivityUnavailable } from "../src/activityAvailability";
 import { TURN_DELAY_END_TEXT, TURN_DELAY_TEXT } from "../src/turnDelay";
 import type { ChatConfig, TrialEndCardView } from "../src/protocol";
 
@@ -149,6 +149,50 @@ t("상태 다시 확인 clears the error and asks the host to re-read access; no
   eq(h.calls.dismiss, 1, "the error is dismissed");
   eq(h.sent.length, 0, "recover never sends");
   eq(h.draft(), "남겨 둘 글", "draft untouched");
+});
+
+t("#3302: a used-up amount that comes back says when, without support in the line; class seats keep theirs", async () => {
+  const seats: [ActivityUnavailable, keyof typeof REOPENS_COPY][] = [
+    [{ cause: "exhausted", audience: "solo", reopens: "midnight" }, "free"],
+    [{ cause: "exhausted", audience: "solo", reopens: "midnight", account: true }, "day"],
+    [{ cause: "exhausted", audience: "solo", reopens: "next_month", account: true }, "month"],
+  ];
+  for (const [activityUnavailable, key] of seats) {
+    const h = await harness(personal, { activityUnavailable, error: "x" }), copy = REOPENS_COPY[key];
+    eq(h.status().findAll((e) => e.localName === "h3")[0].textContent, copy.headline, key);
+    ok([...copy.headline].length <= 20, `${key}: one line`);
+    ok(h.status().textContent.includes(copy.body), `${key}: when it comes back`);
+    const line = h.status().findAll((e) => cls(e).includes("hps-activity-status-contact"))[0].textContent;
+    eq(line, `다시 쓰려면 ${copy.again}`, key);
+    ok(!/구매|결제|이용권|US\$/.test(h.status().textContent), `${key}: no price and no purchase`);
+    ok(h.button("내 파일 열기") && h.button("상태 다시 확인") && h.button("HypeProof 지원 문의"), `${key}: the buttons stay`);
+  }
+  const unknown = await harness(personal, { activityUnavailable: status("exhausted"), error: "x" });
+  ok(unknown.text().includes("HypeProof 지원팀에 이용 상태를 문의해 주세요."), "no known time: support, as before");
+  const inClass = await harness(classroom, { activityUnavailable: { ...seats[0][0], audience: "classroom" }, error: "x" });
+  eq(inClass.status().findAll((e) => e.localName === "h3")[0].textContent, ACTIVITY_CAUSE_HEADLINE.exhausted, "class seat unchanged");
+});
+
+t("#3302: when the time has passed the message box comes back by itself, once, and nothing is sent", async () => {
+  const realNow = Date.now, realInterval = globalThis.setInterval;
+  const ticks: (() => void)[] = [];
+  const at = realNow() + 60_000;
+  try {
+    (globalThis as { setInterval: unknown }).setInterval = (fn: () => void, ms: number) => { if (ms === 15_000) ticks.push(fn); return realInterval(() => {}, 1e8).unref(); };
+    const h = await harness(personal, { activityUnavailable: { cause: "exhausted", audience: "solo", reopens: "midnight", account: true, reopensAt: at }, error: "x" });
+    await h.type("남겨 둘 글");
+    posted.length = 0;
+    await act(async () => { ticks.forEach((f) => f()); });
+    eq(h.calls.dismiss, 0, "not before the time");
+    Date.now = () => at + 59_000;
+    await act(async () => { ticks.forEach((f) => f()); });
+    eq(h.calls.dismiss, 0, "a clock that runs a little ahead does not ask too early");
+    Date.now = () => at + 60_000;
+    await act(async () => { ticks.forEach((f) => f()); ticks.forEach((f) => f()); });
+    eq(h.calls.dismiss, 1, "the card goes once");
+    ok(posted.some((m) => m.type === "refreshAccess"), "the host reads the state again");
+    eq(h.sent.length, 0, "nothing is sent"); eq(h.draft(), "남겨 둘 글", "the draft stays");
+  } finally { Date.now = realNow; globalThis.setInterval = realInterval; }
 });
 
 t("the file buttons ask the host, the token button only on auth and expired, support opens the report", async () => {
