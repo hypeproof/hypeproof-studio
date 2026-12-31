@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import type { SafetyNoticeView } from "../../src/safetyNotice";
 
 /**
@@ -19,10 +20,12 @@ export function SafetyNotice({ view, onDismiss }: { view: SafetyNoticeView; onDi
               <li key={line.number}>
                 <span className="hps-safety-line-label">{line.label}</span>{" "}
                 <span className="hps-safety-number">{line.number}</span>
+                {line.notes?.map((note, i, all) => (
+                  <Fragment key={note}>{" "}<span className="hps-safety-note">{`${i === 0 ? "(" : ""}${note}${i === all.length - 1 ? ")" : ","}`}</span></Fragment>
+                ))}
               </li>
             ))}
           </ul>
-          <p className="hps-safety-adult">{view.help.adultLine}</p>
         </div>
       )}
       <button type="button" className="hps-safety-dismiss" onClick={onDismiss}>닫기</button>

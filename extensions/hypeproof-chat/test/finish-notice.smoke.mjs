@@ -229,7 +229,7 @@ const hidden = (status, seat = personal, extra = {}) => ({ status, chatVisible: 
   const call = src.indexOf("this.finishNotifier.turnEnded(", finalAt);
   assert.ok(call > finalAt && call - finalAt < 600, "turnEnded called right after the turn's final status");
   const callLine = src.slice(call, src.indexOf("\n", call));
-  assert.match(callLine, /status: finalSpoolStatus/);
+  assert.match(callLine, /status: safetyStop \? "aborted" : finalSpoolStatus/);
   assert.match(callLine, /chatVisible: chatVisible\(/);
   assert.match(callLine, /instructor: this\._instructorMode\?\.isInstructor === true/);
   assert.match(callLine, /seat: profile,/, "the seat is the turn's own profile, not the cached one");

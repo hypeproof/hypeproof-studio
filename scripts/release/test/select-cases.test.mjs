@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {CASEBOOK_DIR, appliesToTarget, caseTargets, loadCasebook, parseYaml, validateCasebook} from '../casebook.mjs';
-import {appChanged, decide} from '../daily-gate.mjs';
+import {RETRY_CRONS, appChanged, cutStopped, decide} from '../daily-gate.mjs';
 import {idsFromDiff, isRecentEscape, linkedTouched, parseCliArgs, parseReleasePrBody, rangeForPr, renderJson, renderMarkdown, requirementIds, run, selectCases} from '../select-cases.mjs';
 import {lastPublishedRelease, publishedBaseline} from '../published-baseline.mjs';
 import {CLEAR, HOLD, extractRun, validateRun} from '../validate-blackbox-run.mjs';
@@ -417,6 +417,52 @@ test('decide: create only on schedule with an app change and no live class; ever
   assert.equal(decide({event: ''}).mode, 'dry-run');
 });
 
+test('a second try cuts only after a cut that stopped, with every check of the first try', () => {
+  const app = ['extensions/hypeproof-chat/src/a.ts'];
+  const cron = [...RETRY_CRONS][0];
+  const retry = over => decide({event: 'schedule', appFiles: app, live: 'proceed', cron, stopped: true, ...over});
+  assert.equal(retry().run, true); assert.equal(retry().mode, 'create');
+  assert.equal(retry({stopped: false}).run, false);
+  // unreadable issues must not switch the second tries off without a sign
+  for (const stopped of [null, undefined]) {
+    const blind = retry({stopped});
+    assert.equal(blind.run, false); assert.equal(blind.alarm, true); assert.match(blind.reason, /could not be read/);
+  }
+  assert.equal(retry({stopped: false}).alarm, undefined);
+  assert.equal(retry({live: 'blocked', liveReason: 'live_session'}).run, false);
+  assert.equal(retry({live: ''}).alarm, true);
+  assert.equal(retry({appFiles: []}).run, false);
+  assert.equal(retry({dailySwitch: 'off'}).run, false);
+  assert.equal(retry({dailySwitch: 'dry-run'}).mode, 'dry-run');
+  // a release PR that was just opened is not replaced, by the daily cut or a second try
+  for (const c of ['0 8 * * *', cron]) assert.equal(retry({cron: c, rcAgeHours: 1.5}).run, false);
+  assert.equal(retry({rcAgeHours: 6}).run, true);
+  // the daily cut itself does not ask
+  assert.equal(decide({event: 'schedule', appFiles: app, live: 'proceed', cron: '0 8 * * *', stopped: false}).run, true);
+});
+
+test('cutStopped: only the cut\'s own open issue, newer than the newest rc tag', () => {
+  const bot = {login: 'app/github-actions'};
+  const issue = (over = {}) => ({title: 'Smoke failed — release v2026.1225.0 stopped', createdAt: '2026-12-24T15:29:59Z', author: bot, ...over});
+  const rc = Date.parse('2026-12-22T15:38:00Z');
+  assert.equal(cutStopped([issue()], rc), true);
+  assert.equal(cutStopped([issue()], null), true);
+  assert.equal(cutStopped([issue()], Date.parse('2026-12-25T00:00:00Z')), false);
+  assert.equal(cutStopped([issue({title: '[P0] Smoke failed — release v2026.1205.0 stopped'})], rc), false);
+  assert.equal(cutStopped([issue({author: {login: 'someone'}})], rc), false);
+  assert.equal(cutStopped([issue({createdAt: 'x'})], rc), false);
+  assert.equal(cutStopped([], rc), false);
+});
+
+test('release-cut.yml: one daily cut, and the second tries the gate knows', () => {
+  const workflow = fs.readFileSync(path.resolve(here, '../../../.github/workflows/release-cut.yml'), 'utf8');
+  const crons = [...workflow.matchAll(/- cron: "([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(crons.filter(c => !RETRY_CRONS.has(c)), ['0 8 * * *']);
+  assert.deepEqual(new Set(crons.filter(c => RETRY_CRONS.has(c))), RETRY_CRONS);
+  assert.match(workflow, /SCHEDULE: \$\{\{ github\.event\.schedule \}\}/);
+  assert.match(workflow, /daily-gate\.mjs --cron "\$\{SCHEDULE:-\}"/);
+});
+
 test('the release PR template puts the rc one-liner first and carries the case checklist', () => {
   const tpl = fs.readFileSync(path.join(here, '../templates/release-pr.md'), 'utf8');
   assert.ok(tpl.indexOf('{{INSTALL_ONELINER}}') < tpl.indexOf('## 1. Candidate'));
@@ -440,6 +486,17 @@ test('published baseline uses the release API and rejects unavailable or invalid
   assert.throws(() => lastPublishedRelease(() => 'bad json'), /refusing a tag fallback/);
   assert.throws(() => publishedBaseline(() => { throw new Error('missing or divergent tag'); }, 'candidate', () => JSON.stringify(valid)),
     /missing locally or is not an ancestor/);
+});
+
+test('the gate job may read the issues that a second try asks for', () => {
+  const workflow = fs.readFileSync(path.resolve(here, '../../../.github/workflows/release-cut.yml'), 'utf8');
+  const [head, jobs] = workflow.split('\njobs:\n');
+  assert.match(head, /^permissions:\n(?: {2}\S.*\n)* {2}issues: read$/m);
+  const gate = jobs.split('\n  alarm:')[0];
+  assert.doesNotMatch(gate, /permissions:/, 'a block of its own would drop issues: read');
+  const decide = gate.slice(gate.indexOf('      - name: Decide'));
+  assert.match(decide, /GH_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.doesNotMatch(decide, /continue-on-error/);
 });
 
 test('scheduled gate receives read authentication for published-release lookup', () => {

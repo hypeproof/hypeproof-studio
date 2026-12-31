@@ -38,7 +38,15 @@ export class NativeObservationRecorder {
   readonly batch: ObservationBatch;
   readonly missing: number[];
   private readonly toolRequests = new Set<string>();
+  private capDropped = false;
+  private otherLoss = false;
   constructor(context: Omit<ObservationBatch, "events">, saved?: unknown) {
+    // The saved loss note sits beside the batch, not in it: the shared validator and the Service never see it.
+    const savedLoss = (saved as { observation_loss?: { cap?: unknown; other?: unknown } } | null | undefined)?.observation_loss;
+    if (saved && typeof saved === "object" && "observation_loss" in saved) {
+      const { observation_loss: _drop, ...rest } = saved as Record<string, unknown>;
+      saved = rest;
+    }
     const marks = new Map<string, Record<string, unknown>>();
     const savedEvents = (saved as { events?: unknown } | null | undefined)?.events;
     if (Array.isArray(savedEvents))
@@ -61,6 +69,10 @@ export class NativeObservationRecorder {
       throw Error("observation_scope_changed");
     this.batch = structuredClone(checked.batch);
     this.missing = checked.missing;
+    this.capDropped = savedLoss?.cap === true;
+    this.otherLoss = savedLoss?.other === true;
+    // A record saved before the loss note existed: a full batch that is incomplete lost events at the cap.
+    if (this.batch.incomplete === true && this.batch.events.length >= OBSERVATION_EVENT_CAP) this.capDropped = true;
     for (const e of this.batch.events) {
       const m = marks.get((e as { id: string }).id);
       if (m) Object.assign(e, m);
@@ -74,7 +86,27 @@ export class NativeObservationRecorder {
       .filter((e) => typeof e.original_length === "number");
     if (!cut.length) return undefined;
     const range = cut.map((e) => `#${e.seq}(${e.original_length}자 중 ${e.kept_length}자)`).join(", ");
+    if (this.lostOtherThanCut)
+      return `기록 한도 ${OBSERVATION_TEXT_LIMIT}자를 넘어 일부가 잘렸습니다: ${range}. 이 회차는 그 밖에도 빠진 기록이 있어 나머지 기록이 온전하다고 할 수 없고, 지금은 관찰을 요청할 수 없습니다. 작업 파일은 보존돼 있습니다.`;
     return `기록 한도 ${OBSERVATION_TEXT_LIMIT}자를 넘어 일부가 잘렸습니다: ${range}. 나머지 기록은 그대로 있습니다. 잘린 내용은 작업 파일에서 복구해 다시 기록하거나, 잘린 범위를 뺀 제한된 범위로 평가를 요청할 수 있습니다.`;
+  }
+  /** True when an event was dropped at the cap or a record/copy failed: more than a cut with a recorded range. */
+  get lostOtherThanCut(): boolean {
+    return this.capDropped || this.otherLoss;
+  }
+  /** A round whose only loss is cut events with recorded ranges may still be sent with the limited scope. */
+  get limitedScopeOnly(): boolean {
+    return this.guidance !== undefined && !this.lostOtherThanCut;
+  }
+  /** A record or artifact copy failed: the round is incomplete for a reason a cut range does not describe. */
+  markIncomplete() {
+    this.batch.incomplete = true;
+    this.otherLoss = true;
+  }
+  /** What the saved record needs to remember about losses; undefined when there is nothing to remember. */
+  get loss(): { cap?: true; other?: true } | undefined {
+    if (!this.capDropped && !this.otherLoss) return undefined;
+    return { ...(this.capDropped ? { cap: true as const } : {}), ...(this.otherLoss ? { other: true as const } : {}) };
   }
   /** Can `n` more events still be recorded? */
   hasRoom(n: number): boolean {
@@ -96,6 +128,7 @@ export class NativeObservationRecorder {
     if (isLearningEventKind(kind)) throw Error("learning_kind_needs_form");
     if (this.batch.events.length >= OBSERVATION_EVENT_CAP) {
       this.batch.incomplete = true;
+      this.capDropped = true;
       throw Error("observation_capacity");
     }
     const safe = scrubSecrets(text);
@@ -130,6 +163,7 @@ export class NativeObservationRecorder {
     if (this.batch.format !== "hps-observation/2") throw Error("observation_format");
     if (this.batch.events.length >= OBSERVATION_EVENT_CAP) {
       this.batch.incomplete = true;
+      this.capDropped = true;
       throw Error("observation_capacity");
     }
     const { kind, student_text, ...rest } = draft;

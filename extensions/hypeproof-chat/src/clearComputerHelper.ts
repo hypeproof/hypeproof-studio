@@ -36,6 +36,8 @@ export interface ClearJob {
   stay?: string[];
   /** Where the result goes. Its name must be on the keep-list of the root it lies in. */
   result: string;
+  /** Studio's settings file, when the automatic update was off on this computer: it is off again afterwards. Nothing else of the old settings stays. */
+  updatesOff?: string;
   reopen?: { command: string; args: string[]; env?: Record<string, string> };
 }
 /**
@@ -251,6 +253,11 @@ export async function clearComputer(job: ClearJob): Promise<ClearResult> {
     if (!root.keep.length) { result.left.push(root.path); continue; }
     for (const name of names) if (!root.keep.some(k => fold(k) === fold(name)) && !MOVED.test(name)) result.left.push(path.join(root.path, name));
   }
+  // 6. A computer that keeps one version for the class keeps it. After the second look, so that the look stays strict.
+  if (job.updatesOff && job.roots.some(r => above(r.path, job.updatesOff!))) try {
+    fs.mkdirSync(path.dirname(job.updatesOff), { recursive: true });
+    fs.writeFileSync(job.updatesOff, '{ "hypeproofChat.autoUpdate": false }\n', { flag: 'wx' });
+  } catch { /* Studio then updates itself, as on a new computer */ }
   result.ms.remove = Date.now() - removing;
   return end(result.left.length ? 'left' : 'done');
 }

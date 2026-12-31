@@ -9,10 +9,10 @@
 
 import type { TaskTurnOutcome } from "./taskRunState.ts";
 
-export type CoachRunState = "ready" | "thinking" | "searching" | "creating" | "approval" | "paused" | "error" | "access" | "access_today";
+export type CoachRunState = "ready" | "thinking" | "searching" | "creating" | "approval" | "paused" | "error" | "access" | "access_today" | "class_closed";
 
 /** The stroke icons (webview ChatIcon kinds) the run state draws. Static, never animated. */
-export type CoachRunIcon = "check" | "thought" | "search" | "pencil" | "hand" | "stop" | "alert" | "ticket" | "clock";
+export type CoachRunIcon = "check" | "thought" | "search" | "pencil" | "hand" | "stop" | "alert" | "ticket" | "clock" | "flag";
 
 /** The fixed set, in the order the requirement lists it. The words are always drawn. */
 export const COACH_RUN_STATES: Record<CoachRunState, { label: string; icon: CoachRunIcon }> = {
@@ -25,6 +25,7 @@ export const COACH_RUN_STATES: Record<CoachRunState, { label: string; icon: Coac
   error: { label: "문제가 생겼어요", icon: "alert" },
   access: { label: "이용권 확인 필요", icon: "ticket" },
   access_today: { label: "오늘 이용 끝남", icon: "clock" },
+  class_closed: { label: "수업 시간이 아니에요", icon: "flag" },
 };
 
 export interface RunStateLine {
@@ -84,6 +85,8 @@ export interface CoachRunInputs {
   error: boolean;
   /** The coach cannot take a request now: offline, or the activity is unavailable, frozen or unverified. */
   unavailable?: boolean;
+  /** The Service said that the class of this seat is over or not open. */
+  classClosed?: boolean;
   /** How this view's last turn ended; `null` when no turn ended in this view yet. */
   lastOutcome: TaskTurnOutcome;
   messages: readonly RunStateLine[];
@@ -96,6 +99,7 @@ export function deriveCoachRunState(input: CoachRunInputs): CoachRunState {
   if (input.preparing) return "thinking";
   // Typed allowance endings carry an access decision even while the refusal banner is visible.
   if (input.lastOutcome === "access" || input.lastOutcome === "access_today") return input.lastOutcome;
+  if (input.classClosed) return "class_closed";
   if (input.error || input.unavailable) return "error";
   if (input.lastOutcome === "error") return "error";
   if (input.lastOutcome === "stopped") return "paused";

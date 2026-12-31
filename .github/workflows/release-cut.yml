@@ -18,6 +18,10 @@ name: release-cut
 on:
   schedule:
     - cron: "0 8 * * *"   # 08:00 UTC = 17:00 KST
+    # Second tries: the gate skips them unless the last cut stopped on smoke (daily-gate.mjs, RETRY_CRONS).
+    - cron: "37 12 * * *"  # 21:37 KST
+    - cron: "37 20 * * *"  # 05:37 KST
+    - cron: "37 2 * * *"   # 11:37 KST
   workflow_dispatch:
     inputs:
       mode:
@@ -89,7 +93,8 @@ jobs:
           DAILY: ${{ vars.RELEASE_CUT_DAILY }}
           LIVE: ${{ steps.live.outputs.decision }}
           LIVE_REASON: ${{ steps.live.outputs.reason }}
-        run: node scripts/release/daily-gate.mjs --event "$EVENT" --mode "${MODE:-dry-run}" --switch "${DAILY:-}" --live "${LIVE:-}" --live-reason "${LIVE_REASON:-}"
+          SCHEDULE: ${{ github.event.schedule }}
+        run: node scripts/release/daily-gate.mjs --cron "${SCHEDULE:-}" --event "$EVENT" --mode "${MODE:-dry-run}" --switch "${DAILY:-}" --live "${LIVE:-}" --live-reason "${LIVE_REASON:-}"
 
   # A skip the gate cannot explain (the live check failed, or app changes have waited too long for an rc
   # tag) must be loud: one open issue that each failing day updates, an optional #alerts post, and a red run.

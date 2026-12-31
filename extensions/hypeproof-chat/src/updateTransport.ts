@@ -289,6 +289,25 @@ export async function fetchLatestUpdateRelease(
   return { release: await fetchPublicLatestRelease(), source: "public" };
 }
 
+/**
+ * REQ-I23: was exactly this version taken back? Only a clear answer counts: its release exists, is no draft and is
+ * marked as a prerelease. Every other answer (not found, refused, rate limited, offline, malformed) is "no".
+ */
+export async function releaseWithdrawn(version: string, source: UpdateSource): Promise<boolean> {
+  if (!/^[0-9]+(?:\.[0-9]+){2}$/.test(version)) return false;
+  const tag = `v${version}`;
+  try {
+    const headers: Record<string, string> = { accept: "application/vnd.github+json" };
+    if (source === "member") headers.authorization = `Bearer ${await releaseToken()}`;
+    const response = await fetch(`https://api.github.com/repos/${source === "member" ? RELEASE_REPO : PUBLIC_RELEASE_REPO}/releases/tags/${tag}`, {
+      headers, redirect: "error", signal: AbortSignal.timeout(15_000),
+    });
+    if (response.status !== 200) return false;
+    const release = await response.json() as { tag_name?: unknown; draft?: unknown; prerelease?: unknown } | null;
+    return release?.tag_name === tag && release.draft === false && release.prerelease === true;
+  } catch { return false; }
+}
+
 /** A GitHub asset digest detects corruption; it is not a code-signing identity. */
 export async function downloadVerifiedUpdate(
   asset: { downloadUrl: string; sizeBytes: number; digest?: string },

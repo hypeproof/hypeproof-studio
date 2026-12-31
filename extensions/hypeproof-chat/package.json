@@ -454,12 +454,16 @@
       ],
       "commandPalette": [
         { "command": "hypeproof-chat.endRehearsalSeat", "when": "hypeproofChat.rehearsalSeat" },
-        { "command": "hypeproof-chat.returnToLearnerSeat", "when": "false" },
+        { "command": "hypeproof-chat.returnToLearnerSeat", "when": "hypeproofChat.instructorSeat" },
         { "command": "hypeproof-chat.personalReflection", "when": "!hypeproof-chat.masDistribution" },
         { "command": "hypeproof-chat.shareConversationWithPhone", "when": "!hypeproof-chat.masDistribution" },
         {
           "command": "hypeproof-chat.skillStore",
           "when": "false"
+        },
+        {
+          "command": "hypeproof-chat.reportProblem",
+          "when": "!hypeproof-chat.reportInstead"
         },
         {
           "command": "hypeproof-chat.runDoctor"

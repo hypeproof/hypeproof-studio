@@ -22,15 +22,23 @@ a real run. In the first three no test ran:
                       holds the "Invalid parameter not satisfying: devicePair" crash (run 49715168513
                       attempt 1, shard 5).
   app-terminate       Tests ran, and every failure of the shard is "Failed to terminate <app>:<pid>: Failed
-                      to terminate <app>:0" for the app under test, at a terminate step the test itself
-                      asked for (runs 51861215049 shard 6 and 49724908988 shard 4, #4863). The log and the
-                      result bundle must name the same failed cases, each with this one failure. The
-                      terminate that `app.launch()` does by itself does not count, and neither does a log
-                      with a test over its time allowance or a restarted test run. An app that really hangs
-                      when it quits fails the retry as well, and the retry's result stands.
+                      to terminate <app>:0" for the app under test (#4863). The terminate step is the
+                      test's own (runs 51861215049 shard 6 and 49724908988 shard 4) or the one that
+                      `app.launch()` starts with to stop the app of the step before (run 52870079941
+                      shards 2, 4 and 6). In shard 6 of that run the simulator's own log shows the app
+                      ended within 2 s of the request, and XCTest still failed more than a minute later. The
+                      log and the result bundle must name the same failed cases, each with this one
+                      failure. A log with a test over its time allowance, a restarted test run or a line
+                      that says our app crashed does not count. An app that hangs every time it quits fails
+                      the retry as well, and the retry's result stands; one that hangs only sometimes can
+                      pass it. So the record lists each case (`terminated`): which terminate it was, the
+                      process, and the longest main-thread stall the app reported during that case. For
+                      'launch' the process comes from an earlier launch, often the test before, so the
+                      cause can lie there and not in the named case. The record holds one run only; a
+                      passed retry in a green run shows in that run's summary and shard artifact.
 
 Anything else is not retried: a failed assertion, a test over its time allowance, a crash outside the
-boot step, a run that hung (no failed step is recorded), an unknown error, xcresulttool failing, or a
+boot step, a run that hung anywhere else (no failed step is recorded), an unknown error, xcresulttool failing, or a
 failure of the retry itself (the workflow has one retry step).
 
 `collect` reads the record each retried shard left (infra-retry.json) for the merge job's summary
@@ -59,17 +67,22 @@ TEST_BEGAN = re.compile(r"^\s*Test (?:Suite|Case) '", re.M)
 SIGNATURES = ('test-runner-launch', 'test-runner-stalled', 'simctl-devicepair', 'app-terminate')
 APP = 'ai.hypeproof.studio.mobile'
 TERMINATE_FAILED = re.compile(rf'Failed to terminate {re.escape(APP)}:([1-9][0-9]*): Failed to terminate {re.escape(APP)}:0')
-# A step of the test's own code has one space after its time; a step inside another one, such as the terminate
-# that `app.launch()` starts with, is indented further.
+# A step of the test's own code has one space after its time; a step inside another one is indented further. The
+# terminate that `app.launch()` starts with is the first step inside "Launch <app>".
 STEP = re.compile(r'^    t = +[0-9]+\.[0-9]+s( +)(.*?)\s*$')
 CASE_LINE = re.compile(r"^Test Case '-\[[\w.]*?(\w+) (\w+)\]' (started|passed|failed|skipped|exceeded)\b")
 CASE_ERROR = re.compile(r'^<unknown>:0: error: -\[[\w.]*?(\w+) (\w+)\] : (.*?)\s*$')
+# "<app> crashed in ...", "HPStudio (123) crashed ..." or "Crash: HPStudio (123): ...", with or without "error:"; not the test runner.
+APP_CRASHED = re.compile(rf'(?:{re.escape(APP)}|\bHPStudio)(?![\w.-])[^\n]{{0,40}}\bcrashed\b'
+                         rf'|\bCrash: (?:{re.escape(APP)}|HPStudio)(?![\w.-])')
+# The app's own report of a main-thread stall (TeamRequestsView.swift), which XCTest logs as a warning of the case.
+STALL = re.compile(r'^<unknown>:0: warning: -\[[\w.]*?(\w+) (\w+)\] : HPStudio main stall(?: \(ongoing\))?: ([0-9]+) ms ')
 RESTARTED = 'Restarting after unexpected exit, crash, or test timeout'
 RECORD = 'infra-retry.json'
 
 
-def verdict(retry, signature, reason):
-    return {'retry': retry, 'signature': signature, 'reason': reason}
+def verdict(retry, signature, reason, **more):
+    return {'retry': retry, 'signature': signature, 'reason': reason, **more}
 
 
 def no_retry(reason):
@@ -137,12 +150,22 @@ def runner_stalled(log, values, failures, tree):
         for suite, node in tree if node.get('result') is not None)
 
 
-def terminate_failures_in_log(log):
-    """{'Class/test()': pid} of the cases that failed only because the app could not be terminated at the test's
-    own terminate step; None if the log holds any other failure."""
-    if RESTARTED in log:
+def terminate_place(before, step, pid):
+    """Which terminate of the app the step is: the 'test' asked for it, or 'launch' did as its first step."""
+    if not step or step[2] != f'Terminate {APP}:{pid}':
         return None
-    case, step, errors, failed = None, None, {}, []
+    if step[1] == ' ':
+        return 'test'
+    return 'launch' if before and before[2] == f'Launch {APP}' and len(before[1]) + 4 == len(step[1]) else None
+
+
+def terminate_failures_in_log(log):
+    """{'Class/test()': (pid, 'test' or 'launch')} of the cases that failed only because the app could not be
+    terminated, at the test's own terminate step or at the one inside `app.launch()`; None if the log holds any
+    other failure."""
+    if RESTARTED in log or APP_CRASHED.search(log):
+        return None
+    case, before, step, errors, failed = None, None, None, {}, []
     for line in log.splitlines():
         event = CASE_LINE.match(line)
         if event:
@@ -151,20 +174,31 @@ def terminate_failures_in_log(log):
                 return None
             if event[3] == 'failed':
                 failed.append(name)
-            case, step = (name if event[3] == 'started' else None), None
+            case, before, step = (name if event[3] == 'started' else None), None, None
             continue
         if STEP.match(line):
-            step = STEP.match(line)
+            before, step = step, STEP.match(line)
             continue
         if 'error: ' not in line:
             continue
         error = CASE_ERROR.match(line)
         message = error and TERMINATE_FAILED.fullmatch(error[3])
-        if not (message and f'{error[1]}/{error[2]}()' == case and case not in errors
-                and step and step[1] == ' ' and step[2] == f'Terminate {APP}:{message[1]}'):
+        place = message and terminate_place(before, step, message[1])
+        if not (place and f'{error[1]}/{error[2]}()' == case and case not in errors):
             return None
-        errors[case] = message[1]
+        errors[case] = (message[1], place)
     return errors if errors and sorted(failed) == sorted(errors) else None
+
+
+def longest_stalls(log):
+    """{'Class/test()': ms} of the longest main-thread stall the app reported during each case."""
+    stalls = {}
+    for line in log.splitlines():
+        found = STALL.match(line)
+        if found:
+            case = f'{found[1]}/{found[2]}()'
+            stalls[case] = max(stalls.get(case, 0), int(found[3]))
+    return stalls
 
 
 def terminate_failures(log, values, failures, tree):
@@ -176,7 +210,7 @@ def terminate_failures(log, values, failures, tree):
 
     def expected(case, text):
         message = TERMINATE_FAILED.fullmatch(text) if isinstance(text, str) else None
-        return bool(message) and found.get(case) == message[1]
+        return bool(message) and case in found and found[case][0] == message[1]
 
     if ({row.get('testIdentifierString') for row in failures} != set(found)
             or not all(expected(row['testIdentifierString'], row['failureText']) for row in failures)):
@@ -217,8 +251,11 @@ def with_bundle(log, summary, tests):
         return verdict(True, 'test-runner-stalled', 'the test runner stalled while it prepared to run tests; no test ran')
     terminated = terminate_failures(log, values, failures, tree)
     if terminated:
-        return verdict(True, 'app-terminate', f'the simulator could not terminate the app when the test asked for it '
-                                              f'({", ".join(sorted(terminated))}); no other failure')
+        stalls = longest_stalls(log)
+        rows = [{'case': case, 'step': place, 'pid': int(pid), 'longest_stall_ms': stalls.get(case, 0)}
+                for case, (pid, place) in sorted(terminated.items())]
+        return verdict(True, 'app-terminate', f'the simulator could not terminate the app ({", ".join(sorted(terminated))}); '
+                                              f'no other failure', terminated=rows)
     if failures:
         first = failures[0]
         more = f' and {len(failures) - 1} more' if len(failures) > 1 else ''
@@ -314,6 +351,16 @@ def retry_result(directory: Path):
     return f'the retry failed (exit {text})' if re.fullmatch(r'[0-9]{1,3}', text) else 'the retry failed (unreadable exit)'
 
 
+def terminate_count(record):
+    """'2 tests, 1 inside launch, longest app stall 22.2 s' for an app-terminate record that lists its cases, else ''."""
+    cases = record.get('terminated')
+    if not isinstance(cases, list) or not cases or not all(isinstance(row, dict) for row in cases):
+        return ''
+    stall = max((row['longest_stall_ms'] for row in cases if isinstance(row.get('longest_stall_ms'), int)), default=0)
+    return (f'{len(cases)} test{"s" if len(cases) > 1 else ""}, {sum(row.get("step") == "launch" for row in cases)} inside launch'
+            + (f', longest app stall {stall / 1000:.1f} s' if stall else ''))
+
+
 def collect(root: Path):
     rows = []
     for record_path in sorted(root.glob(f'*/{RECORD}')):
@@ -321,14 +368,16 @@ def collect(root: Path):
         if not isinstance(record, dict) or record.get('signature') not in SIGNATURES or not isinstance(record.get('shard'), int):
             rows.append({'shard': None, 'signature': None, 'result': f'unreadable record in {record_path.parent.name}'})
             continue
-        rows.append({'shard': record['shard'], 'signature': record['signature'], 'result': retry_result(record_path.parent)})
+        rows.append({'shard': record['shard'], 'signature': record['signature'], 'result': retry_result(record_path.parent),
+                     'terminated': terminate_count(record)})
     return sorted(rows, key=lambda row: (row['shard'] is None, row['shard'] or 0))
 
 
 def line(row):
     if row['shard'] is None:
         return f'infra retry: {row["result"]}'
-    return f'Shard {row["shard"]}: infra retry: {row["signature"]}; {row["result"]}'
+    count = f' ({row["terminated"]})' if row['terminated'] else ''
+    return f'Shard {row["shard"]}: infra retry: {row["signature"]}{count}; {row["result"]}'
 
 
 def command_collect(args):

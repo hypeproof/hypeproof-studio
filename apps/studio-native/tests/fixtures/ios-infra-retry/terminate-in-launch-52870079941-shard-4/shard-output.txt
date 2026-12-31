@@ -1,0 +1,73 @@
+native verification: simulator boot
+native verification: simulator warm-up
+native verification: iPhone simulator journeys, shard 4
+Test Suite 'Selected tests' started at 2026-12-31 00:45:04.010.
+Test Suite 'HPStudioUITests.xctest' started at 2026-12-31 00:45:04.015.
+Test Suite 'ShardWarmUpUITests' started at 2026-12-31 00:45:04.016.
+Test Case '-[HPStudioUITests.ShardWarmUpUITests testWarmUpSystemKeyboardAndAccessibility]' started.
+Test Case '-[HPStudioUITests.ShardWarmUpUITests testWarmUpSystemKeyboardAndAccessibility]' passed (101.704 seconds).
+Test Suite 'ShardWarmUpUITests' passed at 2026-12-31 00:46:45.740.
+	 Executed 1 test, with 0 failures (0 unexpected) in 101.704 (101.724) seconds
+Test Suite 'StudioJourneyTests' started at 2026-12-31 00:46:45.745.
+Test Case '-[HPStudioUITests.StudioJourneyTests testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync]' passed (71.175 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testInlineQuestionCardInConversation]' started.
+    t =     0.00s Start Test at 2026-12-31 00:47:56.924
+    t =     0.56s Set Up
+    t =     0.56s     Pressing Home button
+    t =     2.00s     Find the Application 'com.apple.springboard'
+    t =     4.12s     Ignoring failure to get hierarchy for remote element in process 18092 (Error getting main window kAXErrorServerNotFound)
+    t =     4.16s     Ignoring failure to get hierarchy for remote element in process 18092 (Error getting main window kAXErrorServerNotFound)
+    t =     4.59s     Find the Application 'com.apple.springboard'
+    t =     4.75s     Ignoring failure to get hierarchy for remote element in process 18092 (Error getting main window kAXErrorServerNotFound)
+    t =     4.76s     Ignoring failure to get hierarchy for remote element in process 18092 (Error getting main window kAXErrorServerNotFound)
+<unknown>:0: warning: -[HPStudioUITests.StudioJourneyTests testInlineQuestionCardInConversation] : HPStudio main stall (ongoing): 3019 ms since uptime 901205 ms; pid 16926; outstanding ping 1559 ms; 1 slow pings answered; render changes: none; why: none (print window 0 of 0 lines, other 0); log: off (print active)
+    t =    16.46s Open ai.hypeproof.studio.mobile
+    t =    16.46s     Launch ai.hypeproof.studio.mobile
+    t =    16.46s         Terminate ai.hypeproof.studio.mobile:16926
+<unknown>:0: warning: -[HPStudioUITests.StudioJourneyTests testInlineQuestionCardInConversation] : HPStudio main stall: 22165 ms from uptime 901205 ms; 8 slow and 4 fast pings, worst 14943 ms; render changes: none; why: none (print window 0 of 0 lines, other 0); log: off (print active)
+<unknown>:0: error: -[HPStudioUITests.StudioJourneyTests testInlineQuestionCardInConversation] : Failed to terminate ai.hypeproof.studio.mobile:16926: Failed to terminate ai.hypeproof.studio.mobile:0
+    t =    92.71s Tear Down
+Test Case '-[HPStudioUITests.StudioJourneyTests testInlineQuestionCardInConversation]' failed (106.181 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testLongHistoryRestoresLatestAcrossRelaunchConversationAndAccountSwitch]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testLongHistoryRestoresLatestAcrossRelaunchConversationAndAccountSwitch]' passed (64.488 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testOrdinaryAccountDoesNotShowMemberApprovalEntry]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testOrdinaryAccountDoesNotShowMemberApprovalEntry]' passed (25.254 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testPersonalQuestionReadyAndSendWhileDesktopListIsHeld]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testPersonalQuestionReadyAndSendWhileDesktopListIsHeld]' passed (42.618 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testSlowVoiceListEndsPlaybackKeepsReplyAndLateListCannotSpeak]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testSlowVoiceListEndsPlaybackKeepsReplyAndLateListCannotSpeak]' passed (37.814 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch]' passed (47.368 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testWordsAfterAnUnconfirmedAccountDeletionStayUntilThePersonChecksAgain]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testWordsAfterAnUnconfirmedAccountDeletionStayUntilThePersonChecksAgain]' passed (38.393 seconds).
+Test Suite 'StudioJourneyTests' failed at 2026-12-31 00:53:59.053.
+	 Executed 8 tests, with 1 failure (0 unexpected) in 433.291 (433.307) seconds
+Test Suite 'StudioTendenciesTests' started at 2026-12-31 00:53:59.060.
+Test Case '-[HPStudioUITests.StudioTendenciesTests testSecondDeleteFailureShowsErrorWithoutEarlierDeletedMessage]' started.
+Test Case '-[HPStudioUITests.StudioTendenciesTests testSecondDeleteFailureShowsErrorWithoutEarlierDeletedMessage]' passed (60.042 seconds).
+Test Suite 'StudioTendenciesTests' passed at 2026-12-31 00:54:59.104.
+	 Executed 1 test, with 0 failures (0 unexpected) in 60.042 (60.045) seconds
+Test Suite 'TeamEntryUITests' started at 2026-12-31 00:54:59.105.
+Test Case '-[HPStudioUITests.TeamEntryUITests testFeedbackDraftIsolationCancelAndReceiptSurviveReopen]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testFeedbackDraftIsolationCancelAndReceiptSurviveReopen]' passed (132.972 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testHiddenRequestEvidenceAndExplicitReporterReopen]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testHiddenRequestEvidenceAndExplicitReporterReopen]' passed (56.161 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalGitHubCancelSaveAndHistory]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalGitHubCancelSaveAndHistory]' passed (81.469 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testTextHistoryLatestQuestionUnknownRecoveryAndConflictChoice]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testTextHistoryLatestQuestionUnknownRecoveryAndConflictChoice]' passed (91.961 seconds).
+Test Suite 'TeamEntryUITests' passed at 2026-12-31 01:01:01.674.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 362.564 (362.569) seconds
+Test Suite 'HPStudioUITests.xctest' failed at 2026-12-31 01:01:01.675.
+	 Executed 14 tests, with 1 failure (0 unexpected) in 957.601 (957.659) seconds
+Test Suite 'Selected tests' failed at 2026-12-31 01:01:01.676.
+	 Executed 14 tests, with 1 failure (0 unexpected) in 957.601 (957.666) seconds
+Failing tests:
+	StudioJourneyTests.testInlineQuestionCardInConversation()
+** TEST EXECUTE FAILED **
+simulator cleanup: shutdown 336AD5C7-87CF-40CE-A6B2-8DA10B98B4C4 started (limit 30s)
+simulator cleanup: shutdown completed exit=0
+simulator cleanup: delete 336AD5C7-87CF-40CE-A6B2-8DA10B98B4C4 started (limit 30s)
+simulator cleanup: delete completed exit=0
+simulator cleanup: helper exit=0; preserving original exit=65

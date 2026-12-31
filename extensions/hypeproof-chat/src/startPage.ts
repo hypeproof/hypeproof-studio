@@ -1017,6 +1017,8 @@ export class StartPage {
     const childSeat = isChildSeat(p);
     // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build shows no purchase, store, GitHub, update or code entry.
     const mas = masDistribution();
+    // REQ-H17 — a child's seat has no report button; the sentence stands there.
+    const reportInstead = await this.chat.reportInstead?.(p);
     const state: StartState = {
       automationsEnabled: !this.candidate && p?.automations?.enabled === true,
       legacyConnection:await activityConnections(this.context)?.hasLegacyConnection(),
@@ -1047,6 +1049,7 @@ export class StartPage {
       ...(this.look() && !mas ? { github: this.look()!.state } : {}),
       ...(this.joinLink ? { joinLink: { ...this.joinLink } } : {}),
       settings: await this.settingsView(p),
+      ...(reportInstead ? { reportInstead } : {}),
       ...(this.updateView() && !mas ? { update: this.updateView() } : {}),
       ...(p ? { coachName: this.chat.coachDisplayName(p), profile: { kind: p.activity_kind, ...(p.pass ? { pass: p.pass } : {}), ...(p.trial && !p.pass ? { trial: p.trial } : {}), ...(isFreeSeat(p) ? { free: true } : {}), id: p.profile_id, name: p.lesson?.content.title ?? p.display_name,
         // #747 — the row is labelled "AI 이름", so it shows the name the rest of
@@ -1208,7 +1211,7 @@ export class StartPage {
     if (msg.type === "inboxLink") { await this.chat.handleInboxLink(msg); return; }
     if (msg.type === "inboxAnswer") { await this.chat.inboxSource?.inboxAnswer?.(msg.objectId, msg.revision, msg.generation, msg.answer); return; }
     if (msg.type === "openStudioFiles") { await vscode.commands.executeCommand("workbench.view.explorer"); return; }
-    if (msg.type === "reportProblem") { await vscode.commands.executeCommand("hypeproof-chat.reportProblem", "start_page"); return; }
+    if (msg.type === "reportProblem") { if (this.candidate && await this.chat.refuseReport(this.candidate.profile)) return; await vscode.commands.executeCommand("hypeproof-chat.reportProblem", "start_page"); return; }
     if (msg.type === "openSkillStore") { await vscode.commands.executeCommand("hypeproof-chat.skillStore"); return; }
     // CGP-SHELL-R-014 — the start page "설정" opens the learner sheet (webview-side); the VS Code settings
     // editor is reached only through the sheet's "고급 설정", re-checked here: a minor seat never gets it.

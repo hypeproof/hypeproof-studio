@@ -58,7 +58,7 @@ export type AgentStatusEvent =
   | { type: "approvalWait"; waiting: boolean }
   | { type: "streamEnd"; streamId: string; failed?: true }
   | { type: "streamStopped"; streamId: string }
-  | { type: "streamError"; streamId: string }
+  | { type: "streamError"; streamId: string; safetyNotice?: unknown }
   | { type: string; [key: string]: unknown };
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -143,7 +143,7 @@ export function agentStatusTransition(s: AgentStatusState, event: AgentStatusEve
     case "streamError": {
       if (otherStream(s, event.streamId)) return s;
       const seq = s.seq + 1;
-      return { streamId: null, running: [], approval: false, seq, line: runState("error", null, true, seq) };
+      return { streamId: null, running: [], approval: false, seq, line: runState("safetyNotice" in event && event.safetyNotice ? "paused" : "error", null, true, seq) };
     }
     case "streamEnd": {
       if (otherStream(s, event.streamId)) return s;

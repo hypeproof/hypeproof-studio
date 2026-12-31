@@ -11,7 +11,7 @@ async function harness(t) {
 }
 test('host keeps typed failures and classroom identity without auth modal or purchase',async t=>{
  const f=await harness(t); const {ProxyAuthError,ProxyTransportError}=f.internals;
- for(const [status,code,cause] of [[401,undefined,'auth'],[401,'expired','expired'],[403,'session_window','ended'],[403,'cohort_paused','paused'],[429,'budget_exhausted','exhausted'],[429,undefined,'limited'],[503,undefined,'outage']]) {
+ for(const [status,code,cause] of [[401,undefined,'auth'],[401,'expired','expired'],[403,'session_window','class_over'],[403,'cohort_paused','paused'],[429,'budget_exhausted','exhausted'],[429,undefined,'limited'],[503,undefined,'outage']]) {
   const e=status<429?new ProxyAuthError(status===401?'missing':'other','trial_exhausted'):new ProxyTransportError('trial_exhausted'); e.evidence={status,code};
   await f.h.handleSendError(e,'turn',{profile:{activity_kind:'classroom'},proxyUrl:'http://127.0.0.1/v1'});
   const m=f.posts.at(-1);assert.equal(m.type,'streamError'); assert.equal(m.activityUnavailable.cause,cause);assert.equal(m.activityUnavailable.audience,'classroom');assert.equal(m.trialEndCard,undefined);
@@ -99,6 +99,61 @@ test('an ended trial names expired and exhausted apart without a pass card; a fr
  assert.equal(notFree.activityUnavailable.cause,'unknown');
 });
 
+// #3302 — the Service's own sentences for an account seat (invited or super), as the SDK hands them over.
+const refused=s=>new Error(`Claude Code returned an error result: API Error: Request rejected (429) · ${s}`);
+const MONTH='이번 달 이용 한도에 닿았습니다. 다음 달에 다시 쓸 수 있습니다. 만든 파일과 대화는 그대로 남아 있습니다.';
+const DAY='오늘 이용 안전 한도에 닿았습니다. 내일 00시(한국 시간)에 다시 쓸 수 있습니다. 만든 파일과 대화는 그대로 남아 있습니다.';
+const SUPER='오늘 사용 안전 한도(1인당 하루 US$30)에 도달했습니다. 내일 00시(한국 시간)에 다시 열립니다. 만든 파일과 대화는 그대로 남아 있습니다.';
+test('#3302: a used-up account seat says when it opens again, never an error, a price or support',async t=>{
+ const f=await harness(t); const seat={activity_kind:'trial',profile_id:'studio-native-trial',pass:{request_limit:1,requests_used:0}};
+ for(const [sentence,reopens,headline] of [[MONTH,'next_month','이번 달 사용량을 다 썼어요'],[DAY,'midnight','오늘 사용량을 다 썼어요'],[SUPER,'midnight','오늘 사용량을 다 썼어요']]){
+  const m=await fail(f,refused(sentence),seat);
+  assert.equal(m.activityUnavailable.cause,'exhausted'); assert.equal(m.activityUnavailable.reopens,reopens); assert.equal(m.activityUnavailable.account,true); assert.equal(m.retry,false);
+  assert.ok(m.error.startsWith(headline)); assert.doesNotMatch(m.error,/US\$|지원팀|API Error/);
+  // The moment is 00:00 in Korea, still ahead, and the 1st for a month.
+  const at=new Date(m.activityUnavailable.reopensAt+9*3600e3);
+  assert.ok(m.activityUnavailable.reopensAt>Date.now()); assert.equal(at.toISOString().slice(11,19),'00:00:00'); if(reopens==='next_month')assert.equal(at.getUTCDate(),1);
+ }
+ // Class seats keep their own answer; a sentence that only resembles these is not one of them.
+ assert.equal((await fail(f,refused(MONTH),{activity_kind:'classroom'})).activityUnavailable.reopens,undefined);
+ assert.equal((await fail(f,refused('요청 한도에 도달했습니다.'),seat)).activityUnavailable?.reopens,undefined);
+});
+
+test('#3302: after the reset the renewed credential is read and no ended card follows, even when that read fails',async t=>{
+ const f=await harness(t); delete f.h.loadAccess;
+ const asked=[]; const server=http.createServer((req,res)=>{asked.push(`${req.url} ${req.headers.authorization}`);res.writeHead(403,{'content-type':'application/json'});res.end('{"error":{"code":"trial_expired"}}');});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r)); t.after(()=>server.close());
+ const proxyUrl=`http://127.0.0.1:${server.address().port}/v1`;
+ f.vscode.workspace.getConfiguration=()=>({get:(key,fallback)=>key==='proxyUrl'?proxyUrl:fallback});
+ f.h.context={...f.h.context,secrets:{...f.h.context.secrets,get:async()=>'the-new-period'}};
+ f.h.cachedProfile={activity_kind:'trial',profile_id:'studio-native-trial'};
+ await fail(f,refused(DAY),f.h.cachedProfile); f.posts.length=0; f.browserState.commands.length=0;
+ await f.handle(f.scoped({type:'refreshAccess'}));
+ assert.deepEqual(asked,['/v1/access Bearer the-new-period']);
+ assert.equal(f.posts.some(m=>m.type==='streamError'),false); assert.equal(f.h.lastActivityStatus,undefined); assert.equal(f.browserState.commands.includes('hypeproof-chat.start'),false);
+});
+
+test('#3302: the reset moment around month and year ends, whatever this computer\'s time zone',async t=>{
+ const f=await harness(t); const {accountAllowanceEnding}=await import('../src/passPurchase.ts'); assert.ok(f);
+ for(const [now,month,day] of [['2026-12-31T14:59:59Z','2026-12-31T15:00:00.000Z','2026-12-31T15:00:00.000Z'],['2026-12-31T15:00:00Z','2027-01-31T15:00:00.000Z','2027-01-01T15:00:00.000Z'],['2027-02-10T03:00:00Z','2027-02-28T15:00:00.000Z','2027-02-10T15:00:00.000Z']]){
+  assert.equal(new Date(accountAllowanceEnding(new Error(MONTH),Date.parse(now)).reopensAt).toISOString(),month,now);
+  assert.equal(new Date(accountAllowanceEnding(new Error(DAY),Date.parse(now)).reopensAt).toISOString(),day,now);
+ }
+});
+
+test('#3302: 상태 다시 확인 on a free seat claims the new day once it has begun, and only then',async t=>{
+ const f=await harness(t); let seat;
+ f.h.ensureProfile=async()=>{f.h.cachedProfile=seat;return seat;};
+ const free=ahead=>({activity_kind:'trial',profile_id:'studio-open-trial',trial:{state:'exhausted',request_limit:3,requests_used:3,refills_at:Date.now()+ahead}});
+ for(const [ahead,want] of [[3600e3,0],[-1000,1]]){
+  seat=free(ahead); f.h.cachedProfile=seat; f.browserState.commands.length=0;
+  await f.handle(f.scoped({type:'refreshAccess'}));
+  assert.equal(f.browserState.commands.filter(c=>c==='hypeproof-chat.start').length,want,String(ahead));
+ }
+ seat={activity_kind:'classroom'}; f.h.cachedProfile=seat; f.browserState.commands.length=0;
+ await f.handle(f.scoped({type:'refreshAccess'})); assert.equal(f.browserState.commands.includes('hypeproof-chat.start'),false,'a class seat stays where it is');
+});
+
 test('a CLI/SDK refusal carries the Service evidence to the status',async t=>{
  const f=await harness(t);
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'activity-status-sdk-')); t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
@@ -112,16 +167,16 @@ test('a CLI/SDK refusal carries the Service evidence to the status',async t=>{
   try{await runSdkCoach({sdk,binaryResolution:{available:true,reasons:[]},gatewayUrl:'http://127.0.0.1:1/v1',token:'t',model:'m',profile:{},systemPrompt:'',history:[],userText:'q',signal:new AbortController().signal,stallTimeoutMs:0,onDelta:()=>{}});}catch(e){return e;}
   assert.fail('the SDK turn should have failed');
  };
- for(const [status,body,cause] of [[403,'{"error":{"code":"cohort_paused"}}','paused'],[403,'{"error":{"code":"session_window"}}','ended'],[429,'{"error":{"code":"budget_exhausted"}}','exhausted'],[403,'{"error":{"type":"session_inactive"}}','not_started']]){
+ for(const [status,body,cause] of [[403,'{"error":{"code":"cohort_paused"}}','paused'],[403,'{"error":{"code":"session_window"}}','class_over'],[429,'{"error":{"code":"budget_exhausted"}}','exhausted'],[403,'{"error":{"type":"session_inactive"}}','class_closed']]){
   const err=await refusal(status,body);
   assert.equal(err.status,status); assert.equal(err.evidence?.code??err.evidence?.type,body.match(/"(?:code|type)":"(\w+)"/)[1],'evidence is attached to the refusal');
   const m=await fail(f,err,{activity_kind:'classroom'});
-  assert.deepEqual(m.activityUnavailable,{cause,audience:'classroom'},body);
+  const {files,...told}=m.activityUnavailable; assert.deepEqual(told,{cause,audience:'classroom'},body); assert.equal(files,cause.startsWith('class_')?true:undefined,'the folder of this test holds a file');
  }
  // A refusal with no complete JSON body carries a status but no invented code.
  // REQ-B6: a class with a lesson, as the Service answers it: not begun is not over.
  const door=JSON.parse(await (await import('node:fs/promises')).readFile(new URL('./fixtures/class-door-answers.json',import.meta.url),'utf8'));
- for(const [name,cause] of [['lesson_early','not_started'],['lesson_over','ended'],['no_session','not_started']])assert.equal((await fail(f,await refusal(403,JSON.stringify(door[name])),{activity_kind:'classroom'})).activityUnavailable.cause,cause,name);
+ for(const [name,cause] of [['lesson_early','class_closed'],['lesson_over','class_over'],['no_session','class_closed']])assert.equal((await fail(f,await refusal(403,JSON.stringify(door[name])),{activity_kind:'classroom'})).activityUnavailable.cause,cause,name);
  const bare=await refusal(403,'denied');
  assert.deepEqual({...bare.evidence},{status:403,code:undefined,type:undefined});
 });
@@ -171,4 +226,61 @@ test('stale picker: a switch while a dialog is open stops the open and the expor
  // Positive control: nothing switched, the same open runs.
  f.connections.active=f.activity; f.vscode.window.showOpenDialog=async()=>[source];
  await f.handle(f.scoped({type:'activityLocalFile',action:'open'})); assert.equal(f.browserState.commands.at(-1),'vscode.open');
+});
+
+// The agent program unwraps the Service's JSON: only the sentence reaches Studio. The code is asked for once.
+test('a class that is over or not open is told by the Service\'s own code, also when the agent program dropped it',async t=>{
+ const f=await harness(t); const noted=[]; f.h.noteSendFailure=(...a)=>{noted.push(a);};
+ let answer=[200,{activity_id:'a'}],asked=0,hold;
+ const server=http.createServer(async(req,res)=>{assert.equal(req.url,'/v1/activity');asked++;if(hold)await hold;res.writeHead(answer[0],{'content-type':'application/json'});res.end(JSON.stringify(answer[1]));});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r)); t.after(()=>server.close());
+ const proxyUrl=`http://127.0.0.1:${server.address().port}/v1`;
+ const bare=()=>Object.assign(new Error('Failed to authenticate. API Error: 403 수업이 끝났어요.'),{status:403,evidence:{status:403,code:undefined,type:undefined}});
+ const door=JSON.parse(fs.readFileSync(new URL('./fixtures/class-door-answers.json',import.meta.url),'utf8'));
+ const ask=async(status,body,profile={activity_kind:'classroom'},err=bare())=>{answer=[status,body];asked=0;noted.length=0;return (await fail(f,err,profile,{proxyUrl})).activityUnavailable.cause;};
+ for(const [name,body,want='class_over'] of [['clock',door.lesson_over],['session time',door.session_over],['closed by the instructor, or not begun',door.no_session,'class_closed'],['not begun, with its start',door.lesson_early,'class_closed']]){
+  assert.equal(await ask(403,body),want,name); assert.equal(asked,1,`${name}: asked once`); assert.equal(noted.length,0,`${name}: not recorded as a fault`);
+ }
+ // Every other answer leaves the refusal as it was, and it stays recorded.
+ for(const [name,status,body] of [['open',200,{activity_id:'a'}],['not on the list',403,door.roster_chat],['paused',503,{error:{type:'cohort_paused'}}],['no JSON',403,'x'],['outage',503,{}],['code expired',401,{error:{code:'expired'}}]]){
+  assert.equal(await ask(status,body),'forbidden',name); assert.equal(noted.length,1,`${name}: recorded`);
+ }
+ // Not asked: another seat, a refusal with its own code, another status.
+ assert.equal(await ask(403,door.lesson_over,{activity_kind:'personal'}),'forbidden'); assert.equal(asked,0,'a personal seat has no class');
+ assert.equal(await ask(403,door.lesson_over,undefined,transport(f,403,'cohort_paused')),'paused'); assert.equal(asked,0);
+ assert.equal(await ask(403,door.lesson_over,undefined,transport(f,503)),'outage'); assert.equal(asked,0);
+ assert.equal((await fail(f,bare(),{activity_kind:'classroom'})).activityUnavailable.cause,'forbidden','unreachable: unchanged');
+ // The files are named only when the work folder holds some; hidden files and an unreadable folder do not count.
+ answer=[403,door.lesson_early]; assert.ok(door.lesson_early.error.starts_at); assert.equal((await fail(f,bare(),{activity_kind:'classroom'},{proxyUrl})).activityUnavailable.startsAt,door.lesson_early.error.starts_at,'the start goes to the screen');
+ answer=[403,door.no_session]; const files=async()=>(await fail(f,bare(),{activity_kind:'classroom'},{proxyUrl})).activityUnavailable.files;
+ const folder=f.activity.workspace; for(const name of fs.readdirSync(folder))fs.rmSync(path.join(folder,name),{recursive:true,force:true});
+ fs.writeFileSync(path.join(folder,'.hidden'),'x'); assert.equal(await files(),undefined);
+ fs.mkdirSync(path.join(folder,'game')); assert.equal(await files(),undefined,'an empty folder'); fs.writeFileSync(path.join(folder,'game','index.html'),'x'); assert.equal(await files(),true);
+ f.connections.active={...f.activity,workspace:path.join(folder,'gone')}; assert.equal(await files(),undefined,'unreadable'); f.connections.active=f.activity;
+ // Stop while the question is out: nothing is posted afterwards.
+ let release; hold=new Promise(r=>{release=r;}); answer=[403,door.lesson_over]; asked=0; f.posts.length=0;
+ const ctrl=new AbortController(); const run=f.h.handleSendError(bare(),'turn',{profile:{activity_kind:'classroom'},proxyUrl,token:'t',signal:ctrl.signal});
+ while(!asked)await new Promise(r=>setTimeout(r,5)); const stopped=Date.now(); ctrl.abort(); await run; assert.ok(Date.now()-stopped<2000,'Stop ends the question at once'); release();
+ assert.equal(f.posts.filter(m=>m.type==='streamError').length,0);
+});
+
+// The usual way to this screen: Studio asks whether the class is open before every message, and that answer keeps its code.
+test('a message refused before it is sent shows the same screen, the words come back, a new view keeps it and checking again clears it',async t=>{
+ const f=await harness(t); f.h.cachedProfile={activity_kind:'classroom'}; f.h._instructorMode={isInstructor:false};
+ const door=JSON.parse(fs.readFileSync(new URL('./fixtures/class-door-answers.json',import.meta.url),'utf8')); let body,asked=0;
+ const server=http.createServer((req,res)=>{assert.equal(req.url,'/v1/activity');asked++;res.writeHead(403,{'content-type':'application/json'});res.end(JSON.stringify(body));});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r)); t.after(()=>server.close());
+ f.connections.active={...f.activity,service:`http://127.0.0.1:${server.address().port}/v1`,serverId:'a'};
+ f.connections.token=async()=>'t'; f.connections.acquire=()=>()=>{};
+ const folder=f.activity.workspace, mine=path.join(folder,'index.html');
+ for(const [answer,cause] of [[door.no_session,'class_closed'],[door.session_over,'class_over'],[door.lesson_over,'class_over']]) for(const files of [false,true]){
+  body=answer; asked=0; f.posts.length=0; for(const name of fs.readdirSync(folder))if(!name.startsWith('.'))fs.rmSync(path.join(folder,name),{recursive:true,force:true});
+  if(files)fs.writeFileSync(mine,'x');
+  const want={cause,audience:'classroom',...(files?{files:true}:{})};
+  await f.handle(f.scoped({type:'sendMessage',text:'별을 더 크게 해 줘'}));
+  assert.equal(asked,1); assert.deepEqual(lastStream(f)?.activityUnavailable,want);
+  assert.deepEqual(f.posts.filter(m=>m.type==='inputRejected').map(m=>m.text),['별을 더 크게 해 줘']);
+  f.posts.length=0; await f.handle(f.scoped({type:'ready'})); assert.deepEqual(lastStream(f)?.activityUnavailable,want,'a new view');
+  f.posts.length=0; await f.handle(f.scoped({type:'refreshAccess'})); await f.handle(f.scoped({type:'ready'})); assert.equal(lastStream(f),undefined,'checked again');
+ }
 });

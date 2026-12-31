@@ -110,14 +110,25 @@ export class StagedUpdate {
     return script;
   }
 
-  clear(id: string): void {
+  /** What waits for the next quit, to be named in `clear`. */
+  waiting(): { id: string; version: string; script: string } | null {
+    try {
+      const { id, version, script } = JSON.parse(fs.readFileSync(this.pending, 'utf8')) as PreparedUpdate;
+      return [id, version, script].every(x => typeof x === 'string') && path.isAbsolute(script) ? { id, version, script } : null;
+    } catch { return null; }
+  }
+
+  /** Forget exactly this record. False when another one waits by now, or an installer has taken it. */
+  clear(id: string): boolean {
     const claimed = this.pending + '.' + crypto.randomUUID() + '.claimed';
     try { fs.renameSync(this.pending, claimed); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
       throw error;
     }
     try {
-      if (JSON.parse(fs.readFileSync(claimed, 'utf8')).id !== id) this.restore(claimed);
+      if (JSON.parse(fs.readFileSync(claimed, 'utf8')).id === id) return true;
+      this.restore(claimed);
+      return false;
     } finally { fs.rmSync(claimed, { force: true }); }
   }
 

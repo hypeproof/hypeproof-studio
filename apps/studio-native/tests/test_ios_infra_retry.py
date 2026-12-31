@@ -40,7 +40,9 @@ ASSERTION = 'assertion-49696373911-shard-4'
 UNKNOWN = 'coresimulator-405-48497776328-shard-2'
 TERMINATE = 'terminate-own-51861215049-shard-6'
 TERMINATE_OLD = 'terminate-own-49724908988-shard-4'
-TERMINATE_LAUNCH = 'terminate-in-launch-49939483814-shard-2'
+TERMINATE_LAUNCH = 'terminate-in-launch-52870079941-shard-4'
+TERMINATE_LAUNCH_OLD = 'terminate-in-launch-49939483814-shard-2'
+CARD = 'StudioJourneyTests/testInlineQuestionCardInConversation()'
 STOPPED = 'StudioJourneyTests/testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch()'
 SLOW = 'TeamEntryUITests/testIntakeFailedSummarySaveKeepsExportAndBlocksPublication()'
 
@@ -119,15 +121,17 @@ class RealShards(unittest.TestCase):
                 result = judge(*fixture(name))
                 self.assertEqual((result['retry'], result['signature']), (True, 'app-terminate'))
                 self.assertIn(case, result['reason'])
+                self.assertEqual([(row['case'], row['step']) for row in result['terminated']], [(case, 'test')])
 
-    def test_the_same_message_from_the_terminate_inside_launch_is_not_retried(self):
-        # The result bundle alone looks like the retried case: one failure, the same message.
-        log, summary, tests = fixture(TERMINATE_LAUNCH)
-        self.assertEqual(len(summary['testFailures']), 1)
-        self.assertRegex(summary['testFailures'][0]['failureText'], retry.TERMINATE_FAILED)
-        self.assertIn('s         Terminate ai.hypeproof.studio.mobile:25914\n', log)
-        result = judge(log, summary, tests)
-        self.assertEqual((result['retry'], result['signature']), (False, None))
+    def test_the_same_message_from_the_terminate_inside_launch_is_retried(self):
+        for name, pid, stall, case in ((TERMINATE_LAUNCH, 16926, 22165, CARD),
+                                       (TERMINATE_LAUNCH_OLD, 25914, 0, 'StudioTendenciesTests/testFailedDeleteKeepsItemsAndShowsErrorNotDeleted()')):
+            with self.subTest(name=name):
+                log, summary, tests = fixture(name)
+                self.assertIn(f's         Terminate ai.hypeproof.studio.mobile:{pid}\n', log)
+                result = judge(log, summary, tests)
+                self.assertEqual((result['retry'], result['signature']), (True, 'app-terminate'), result['reason'])
+                self.assertEqual(result['terminated'], [{'case': case, 'step': 'launch', 'pid': pid, 'longest_stall_ms': stall}])
 
     def test_negative_controls_an_assertion_and_an_unknown_error_are_not_retried(self):
         result = judge(*fixture(ASSERTION))
@@ -323,6 +327,15 @@ class Controls(unittest.TestCase):
         # Without a result bundle the log alone is not enough.
         self.assertNoRetry(log)
 
+    def test_a_crash_of_the_test_runner_or_a_crash_word_elsewhere_is_not_an_app_crash(self):
+        for text in ('HPStudioUITests-Runner (12007) crashed', 'HPStudioUITests.StudioTests crashed', 'Crash: HPStudioUITests-Runner (12007): x', 'This may cause mysterious crashes.',
+                     'HPStudio main stall: 60000 ms from uptime 1 ms', 'com.apple.Preferences crashed'):
+            with self.subTest(text):
+                self.assertIsNone(retry.APP_CRASHED.search(text))
+        log, summary, tests = fixture(TERMINATE_LAUNCH)
+        other = "<unknown>:0: warning: -[HPStudioUITests.StudioJourneyTests testOther] : HPStudio main stall: 90000 ms from uptime 1 ms; 1 slow\n"
+        self.assertEqual(judge(other + log, summary, tests)['terminated'][0]['longest_stall_ms'], 22165, "another test's stall is not this one's")
+
     def test_two_cases_that_both_could_not_terminate_are_retried_and_one_with_another_cause_is_not(self):
         log, summary, tests = fixture(TERMINATE)
         block = log[log.index("Test Case '-[HPStudioUITests.StudioJourneyTests testStopPending"):]
@@ -338,7 +351,62 @@ class Controls(unittest.TestCase):
         both = dict(summary, failedTests=2, testFailures=[row, other])
         result = judge(log + second, both, tree)
         self.assertEqual((result['retry'], result['signature']), (True, 'app-terminate'), result['reason'])
+        self.assertEqual([row['step'] for row in result['terminated']], ['test', 'test'])
         self.assertNoRetry(log + second.replace('s Terminate', 's     Terminate'), both, tree)
+        # One at the test's own step, one inside app.launch(): both are listed, each with its place.
+        launched = second.replace('s Terminate', 's         Terminate').replace(
+            '    t =    28.57s         Terminate', '    t =    28.57s     Launch ai.hypeproof.studio.mobile\n    t =    28.57s         Terminate')
+        self.assertIn('Launch ai.hypeproof.studio.mobile\n    t =    28.57s         Terminate', launched)
+        result = judge(log + launched, both, tree)
+        self.assertEqual((result['retry'], result['signature']), (True, 'app-terminate'), result['reason'])
+        self.assertEqual([(row['case'], row['step'], row['pid']) for row in result['terminated']],
+                         [('StudioJourneyTests/testSecond()', 'launch', 24300), (STOPPED, 'test', 24200)])
+        # Two cases, one of which also failed an assertion.
+        assertion = '/x/StudioShellTests.swift:9: error: -[HPStudioUITests.StudioJourneyTests testSecond] : XCTAssertTrue failed\n'
+        self.assertNoRetry(log + second.replace("Test Case '-[HPStudioUITests.StudioJourneyTests testSecond]' failed",
+                                                assertion + "Test Case '-[HPStudioUITests.StudioJourneyTests testSecond]' failed"), both, tree)
+
+    def test_controls_for_the_terminate_inside_launch(self):
+        log, summary, tests = fixture(TERMINATE_LAUNCH)
+        error = next(line for line in log.splitlines(keepends=True) if 'error: ' in line)
+        launch = '    t =    16.46s     Launch ai.hypeproof.studio.mobile\n'
+        step = '    t =    16.46s         Terminate ai.hypeproof.studio.mobile:16926\n'
+        for text in (error, launch, step):
+            self.assertEqual(log.count(text), 1)
+        head = error.split(' : ')[0]
+        passed = next(line for line in log.splitlines(keepends=True) if 'testCoachReply' in line and 'passed' in line)
+        assertion = head.replace('<unknown>:0', '/x/StudioShellTests.swift:9') + ' : XCTAssertTrue failed\n'
+        for name, changed in {
+            'an assertion before it': log.replace(launch, assertion + launch),
+            'an assertion after it': log.replace(error, error + assertion),
+            'an assertion in another case': log.replace(passed, assertion.replace('testInlineQuestionCardInConversation', 'testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync') + passed.replace('passed', 'failed')),
+            'the app crashed as well': log.replace(error, error + head + ' : ai.hypeproof.studio.mobile crashed in closure #1\n'),
+            'the app crashed instead': log.replace(error, head + ' : ai.hypeproof.studio.mobile crashed in closure #1\n'),
+            'the test run was restarted after a crash': log + retry.RESTARTED + '; summary will include totals from previous launches.\n',
+            'the app crashed, without "error:"': log + 'ai.hypeproof.studio.mobile crashed with signal 6\n',
+            'the app crashed, by its process name': 'HPStudio (16926) crashed in closure #1\n' + log,
+            'a crash report names the app': log + 'Crash: HPStudio (16926): Fatal error\n',
+            'the app did not answer after launch': log.replace(error, head + ' : Failed to launch ai.hypeproof.studio.mobile: Timed out waiting for launch progress\n'),
+            'a missing answer after the terminate passed': log.replace(error, '    t =    17.00s         Wait for accessibility to load\n' + error),
+            'no launch step around it': log.replace(launch, ''),
+            'the launch of another app': log.replace(launch, launch.replace('ai.hypeproof.studio.mobile', 'com.apple.Preferences')),
+            'another step inside launch came first': log.replace(step, '    t =    16.46s         Setting up\n' + step),
+            'deeper than the first step of launch': log.replace(step, step.replace('s         T', 's             T')),
+            'beside the launch step': log.replace(step, step.replace('s         T', 's     T')),
+            'another process': log.replace(step, step.replace('16926', '16927'))}.items():
+            with self.subTest(name):
+                self.assertNotEqual(changed, log)
+                self.assertNoRetry(changed, summary, tests)
+        # The log is clean, but the result bundle holds an assertion or a crash.
+        row = summary['testFailures'][0]
+        for text in ('XCTAssertTrue failed', 'ai.hypeproof.studio.mobile crashed in closure #1'):
+            with self.subTest(bundle=text):
+                other = dict(row, testIdentifierString='StudioJourneyTests/testX()', failureText=text)
+                self.assertNoRetry(log, dict(summary, failedTests=2, testFailures=[row, other]), tests)
+                changed = copy.deepcopy(tests)
+                node = next(node for node in nodes(changed) if node.get('nodeIdentifier') == CARD)
+                node['children'].append({'name': text, 'nodeType': 'Failure Message'})
+                self.assertNoRetry(log, summary, changed)
 
     def test_devicepair_controls(self):
         log, _, _ = fixture(PAIR_BOOT)
@@ -490,17 +558,29 @@ class Shell(unittest.TestCase):
         self.assertEqual([retry.line(row) for row in retry.collect(shard.parent)],
                          ['Shard 6: infra retry: test-runner-stalled; the retry failed (exit 65)'])
 
-    def test_an_app_that_hangs_again_when_it_quits_keeps_the_shard_red(self):
+    def assertSecondTimeIsRed(self, name, shown):
         evidence = self.native / 'evidence'
-        self.verify(TERMINATE, 65, bundle=True)
+        self.verify(name, 65, bundle=True)
         self.assertEqual(self.run_step('run', '6').returncode, 65)
         self.assertEqual(self.run_step('classify', '6').returncode, 0)
         self.assertIn('retry=yes\nsignature=app-terminate\n', self.out.read_text())
+        first = evidence / 'infra-retry-1'
+        self.assertEqual((first / 'shard-output.log').read_text(), (FIXTURES / name / 'shard-output.txt').read_text())
+        self.assertTrue((first / 'Studio.xcresult').exists())
         # The same case fails the same way on the fresh simulator. The workflow does not judge the retry.
         self.assertEqual(self.run_step('run', '6').returncode, 65)
         shard = self.root / 'artifacts/shard-6'
         shutil.copytree(evidence, shard)
-        self.assertEqual(retry.collect(shard.parent), [{'shard': 6, 'signature': 'app-terminate', 'result': 'the retry failed (exit 65)'}])
+        self.assertEqual([retry.line(row) for row in retry.collect(shard.parent)],
+                         [f'Shard 6: infra retry: app-terminate ({shown}); the retry failed (exit 65)'])
+
+    def test_an_app_that_hangs_again_when_it_quits_keeps_the_shard_red(self):
+        self.assertSecondTimeIsRed(TERMINATE, '1 test, 0 inside launch')
+
+    def test_a_second_failed_terminate_inside_launch_keeps_the_shard_red_and_is_counted(self):
+        self.assertSecondTimeIsRed(TERMINATE_LAUNCH, '1 test, 1 inside launch, longest app stall 22.2 s')
+        record = json.loads((self.native / 'evidence/infra-retry.json').read_text())
+        self.assertEqual(record['terminated'], [{'case': CARD, 'step': 'launch', 'pid': 16926, 'longest_stall_ms': 22165}])
 
     def test_a_test_failure_is_left_exactly_as_it_was(self):
         evidence = self.native / 'evidence'
@@ -593,6 +673,17 @@ class Collect(unittest.TestCase):
         os.environ['NIGHTLY_INFRA_RETRIES'] = value
         text = issue.report('https://example.test/run/1', base.SHA, {'ios': 'failure'})
         self.assertTrue(text.endswith('\n' + '\n'.join(f'- {line}' for line in lines)), text)
+
+    def test_the_line_counts_the_cases_of_a_failed_terminate_and_reaches_the_failure_issue(self):
+        cases = [{'case': 'A/testX()', 'step': 'launch', 'longest_stall_ms': 1500}, {'case': 'A/testY()', 'step': 'test', 'longest_stall_ms': 60000}]
+        self.shard(2, {'shard': 2, 'signature': 'app-terminate', 'terminated': cases}, step_exit=0)
+        self.shard(4, {'shard': 4, 'signature': 'app-terminate'}, step_exit=0)
+        self.shard(6, {'shard': 6, 'signature': 'app-terminate', 'terminated': 'x'}, step_exit=65)
+        lines = [retry.line(row) for row in retry.collect(self.root)]
+        self.assertEqual(lines, ['Shard 2: infra retry: app-terminate (2 tests, 1 inside launch, longest app stall 60.0 s); the retry passed',
+                                 'Shard 4: infra retry: app-terminate; the retry passed',
+                                 'Shard 6: infra retry: app-terminate; the retry failed (exit 65)'])
+        self.assertEqual(issue.infra_retries(json.dumps(lines)), [f'- {line}' for line in lines])
 
     def test_no_retries_leave_an_empty_output_and_no_issue_lines(self):
         self.shard(2, None, step_exit=0)

@@ -19,6 +19,7 @@ import * as path from "path";
 import * as os from "os";
 import * as cp from "child_process";
 import { createHash, randomUUID } from "crypto";
+import { createUpdateDownloadDir, isUpdateDownloadDir, removeUpdateDownloadDir, sweepUpdateDownloads } from "./updateDownloads";
 import { StagedUpdate } from "./stagedUpdate";
 import { MAS_REFUSAL, masDistribution } from "./distribution.ts";
 import {
@@ -38,6 +39,7 @@ import {
 import {
   downloadVerifiedUpdate,
   fetchLatestUpdateRelease,
+  releaseWithdrawn,
   isUpdateAccessError,
   isUpdateDeferredError,
   mirrorRefusalStore,
@@ -167,10 +169,14 @@ export interface UpdateRunnerDeps {
  */
 const inflight = new Map<string, Promise<void>>();
 
-function stagedUpdate(context: vscode.ExtensionContext): StagedUpdate {
+/** This app's identity: its staged-update record folder name and the owner mark of its downloads. */
+function appIdentity(): string {
   const app = detectAppBundle(process.execPath) ?? process.execPath;
-  const identity = createHash("sha256").update(app).digest("hex");
-  return new StagedUpdate(path.join(context.globalStorageUri.fsPath, "updates", identity));
+  return createHash("sha256").update(app).digest("hex");
+}
+
+function stagedUpdate(context: vscode.ExtensionContext): StagedUpdate {
+  return new StagedUpdate(path.join(context.globalStorageUri.fsPath, "updates", appIdentity()));
 }
 
 /** #3411: this window's entry in the per-app registry of open Studio windows. */
@@ -181,7 +187,8 @@ export function windowPresence(context: vscode.ExtensionContext): WindowPresence
 }
 
 /** Learner copy for an explicit restart that did not start the installer. */
-export function refusedRestartNotice(result: "busy" | "held"): string {
+export function refusedRestartNotice(result: "busy" | "held" | "gone"): string {
+  if (result === "gone") return "준비한 업데이트가 그사이 바뀌어서 지금은 재시작하지 않았어요. 새 버전이 있으면 다시 알려 드릴게요.";
   return result === "busy"
     ? "다른 업데이트를 설치하는 중이라 지금은 재시작하지 않았어요. 그 설치가 끝난 뒤 Studio를 끝내면 준비한 업데이트를 설치해요."
     : "대답이나 수업이 진행 중이라 지금은 재시작하지 않았어요. 끝난 뒤 Studio를 끝내면 준비한 업데이트를 설치해요.";
@@ -203,9 +210,35 @@ function stagedIsNewer(version: string): boolean {
 
 /** Removes the temporary folder of a download that will not be installed. */
 function removeUpdateDownload(script: string): void {
-  const dir = path.dirname(script);
-  if (path.dirname(dir) !== os.tmpdir() || !path.basename(dir).startsWith("hps-update-")) return;
-  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+  removeUpdateDownloadDir(path.dirname(script), os.tmpdir());
+}
+
+/**
+ * #5430: at start, remove download folders nothing will install: this app's own older downloads
+ * whose staged record was replaced or lost, and unfinished downloads of older builds. The folder of
+ * the waiting update is kept. Best effort; returns the removed folder names.
+ */
+export function sweepOrphanUpdateDownloads(context: vscode.ExtensionContext, now = Date.now()): string[] {
+  const script = stagedUpdate(context).stagedScript();
+  return sweepUpdateDownloads({ tmp: os.tmpdir(), keep: script ? path.dirname(script) : null, owner: appIdentity(), now });
+}
+
+/** #5430: the folder an installer may delete after success, only when it passes the download guard. */
+function cleanupDirFor(workDir: string): string | undefined {
+  return isUpdateDownloadDir(workDir, os.tmpdir()) ? workDir : undefined;
+}
+
+/**
+ * REQ-I23: a version that waits for the next quit can be taken back meanwhile. Asked only when the newest release is
+ * another one; dropped only on a clear answer about this very version. An installer that has already started keeps it.
+ */
+export async function dropWithdrawnUpdate(context: vscode.ExtensionContext, newest: Pick<UpdateInfo, "version" | "source">): Promise<boolean> {
+  const update = stagedUpdate(context), waiting = update.waiting();
+  if (!waiting || !newest.source || waiting.version === newest.version) return false;
+  if (!(await releaseWithdrawn(waiting.version, newest.source)) || !update.clear(waiting.id)) return false;
+  removeUpdateDownload(waiting.script);
+  console.warn(`[hypeproof-chat/update] ${waiting.version} was taken back; the waiting download is removed`);
+  return true;
 }
 
 /**
@@ -391,7 +424,17 @@ function freeDiskBytes(): number | null {
  * background relaunch). No UI: the explicit path wraps this in a progress notification.
  */
 async function prepareMacUpdate(info: UpdateInfo, context: vscode.ExtensionContext, appPath: string, report: (message: string) => void): Promise<PreparedMac> {
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `hps-update-${info.version}-`));
+  const workDir = createUpdateDownloadDir(os.tmpdir(), info.version, appIdentity());
+  try {
+    return await prepareMacUpdateIn(workDir, info, context, appPath, report);
+  } catch (error) {
+    // #5430: a failed download, unzip or signature check leaves nothing behind.
+    removeUpdateDownloadDir(workDir, os.tmpdir());
+    throw error;
+  }
+}
+
+async function prepareMacUpdateIn(workDir: string, info: UpdateInfo, context: vscode.ExtensionContext, appPath: string, report: (message: string) => void): Promise<PreparedMac> {
   const zipPath = path.join(workDir, "update.zip");
 
   report("다운로드 중…");
@@ -430,7 +473,7 @@ async function prepareMacUpdate(info: UpdateInfo, context: vscode.ExtensionConte
 
   const currentVersion = currentBundleVersion(appPath);
   const scriptInput = { newAppPath, oldAppPath: appPath, expectedBundleId: MAC_UPDATE_BUNDLE_ID,
-    newVersion: info.version, oldVersion: currentVersion, logPath };
+    newVersion: info.version, oldVersion: currentVersion, logPath, cleanupDir: cleanupDirFor(workDir) };
   fs.writeFileSync(installerPath, renderInstallerScript(scriptInput), { mode: 0o755 });
   const quitInstaller = path.join(workDir, "install-on-quit.sh");
   fs.writeFileSync(quitInstaller, renderInstallerScript({ ...scriptInput, relaunch: false }), { mode: 0o700 });
@@ -498,9 +541,11 @@ async function runUpdateMac(info: UpdateInfo, deps: UpdateRunnerDeps): Promise<v
       // pattern for "survive my exit". exec() doesn't support detached;
       // child must inherit nothing from our process to safely outlive us.
       const wrapper = `(sleep 2; bash ${shellQuote(installerPath)}) >${shellQuote(logPath + ".detach")} 2>&1`;
+      let gone = false;
       const scheduled = await stagedUpdate(deps.context).handoff(async () => {
         if (deps.canInstall?.() === false) return undefined;
-        stagedUpdate(deps.context).clear(stageId);
+        // REQ-I23: taken back or replaced while the question was open. Its files may be gone, so Studio must not quit.
+        if (!stagedUpdate(deps.context).clear(stageId)) { gone = true; return undefined; }
         const child = cp.spawn("/bin/bash", ["-c", wrapper], {
           detached: true,
           stdio: "ignore",
@@ -514,7 +559,7 @@ async function runUpdateMac(info: UpdateInfo, deps: UpdateRunnerDeps): Promise<v
       if (scheduled !== "started") {
         // Refused: no installer was launched, so Studio must not quit. The prepared
         // update stays staged for the next eligible quit.
-        vscode.window.showInformationMessage(refusedRestartNotice(scheduled));
+        vscode.window.showInformationMessage(refusedRestartNotice(gone ? "gone" : scheduled));
         return;
       }
       deps.onUpdateScheduled?.();
@@ -583,7 +628,17 @@ function windowsUpdateFailureLog(): string {
  * and the idle wrapper (#3411, Setup relaunches Studio). No UI.
  */
 async function prepareWindowsUpdate(info: UpdateInfo, context: vscode.ExtensionContext, report: (message: string) => void): Promise<{ stageId: string; workDir: string; exePath: string }> {
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `hps-update-${info.version}-`));
+  const workDir = createUpdateDownloadDir(os.tmpdir(), info.version, appIdentity());
+  try {
+    return await prepareWindowsUpdateIn(workDir, info, context, report);
+  } catch (error) {
+    // #5430: a failed download or write leaves nothing behind.
+    removeUpdateDownloadDir(workDir, os.tmpdir());
+    throw error;
+  }
+}
+
+async function prepareWindowsUpdateIn(workDir: string, info: UpdateInfo, context: vscode.ExtensionContext, report: (message: string) => void): Promise<{ stageId: string; workDir: string; exePath: string }> {
   // Preserve the installer's own name (…UserSetup-x64-<ver>.exe) so it's recognizable if the
   // user runs it manually. It comes from the release asset's name: downloadUrl is the REST
   // asset URL (…/assets/<id>), whose basename is a number and has no ".exe" (v2026.1109.0+).
@@ -598,12 +653,14 @@ async function prepareWindowsUpdate(info: UpdateInfo, context: vscode.ExtensionC
     appProcessName: windowsAppProcessName(), installerPath: exePath,
     appExePath: windowsAppExePath(), failureLogPath: windowsUpdateFailureLog(),
     installerArgs: ["/silent", "/norestart", "/mergetasks=!runcode", `/LOG="${path.join(workDir, "update.log")}"`],
+    cleanupDir: cleanupDirFor(workDir),
   }), "utf8");
   const idleInstaller = path.join(workDir, "install-when-idle.ps1");
   fs.writeFileSync(idleInstaller, renderWindowsUpdateWrapper({
     appProcessName: windowsAppProcessName(), installerPath: exePath,
     appExePath: windowsAppExePath(), failureLogPath: windowsUpdateFailureLog(),
     installerArgs: ["/silent", "/mergetasks=runcode", `/LOG="${path.join(workDir, "update-idle.log")}"`],
+    cleanupDir: cleanupDirFor(workDir),
   }), "utf8");
   const stageId = stagedUpdate(context).stage("win32", quitInstaller, [exePath], info.version, idleInstaller);
   return { stageId, workDir, exePath };
@@ -653,26 +710,30 @@ async function runUpdateWindows(info: UpdateInfo, deps: UpdateRunnerDeps): Promi
       // post-install relaunch reliable — see the function-level comment.
       const logPath = path.join(os.tmpdir(), `hps-update-${info.version}.log`);
       const wrapperPath = path.join(workDir, "run-installer.ps1");
-      // utf8 verbatim — renderWindowsUpdateWrapper already prefixes the UTF-8
-      // BOM that Windows PowerShell 5.1 needs to read the baked-in installer
-      // path as UTF-8 instead of CP949. Without it every Korean-username
-      // machine (%TEMP% = C:\Users\<한글>\…) got a mojibake path, the installer
-      // never ran, and the quit below left Studio closed and un-updated.
-      // Do not re-encode or strip the leading \uFEFF here.
-      fs.writeFileSync(
-        wrapperPath,
-        renderWindowsUpdateWrapper({
-          appProcessName: windowsAppProcessName(),
-          installerPath: exePath,
-          appExePath: windowsAppExePath(),
-          failureLogPath: windowsUpdateFailureLog(),
-          installerArgs: ["/silent", "/mergetasks=runcode", `/LOG="${logPath}"`],
-        }),
-        "utf8",
-      );
+      let gone = false;
       const scheduled = await stagedUpdate(deps.context).handoff(async () => {
         if (deps.canInstall?.() === false) return undefined;
-        stagedUpdate(deps.context).clear(stageId);
+        // REQ-I23: taken back or replaced while the question was open. Its folder may be gone, so nothing is written there.
+        if (stagedUpdate(deps.context).waiting()?.id !== stageId) { gone = true; return undefined; }
+        // utf8 verbatim — renderWindowsUpdateWrapper already prefixes the UTF-8
+        // BOM that Windows PowerShell 5.1 needs to read the baked-in installer
+        // path as UTF-8 instead of CP949. Without it every Korean-username
+        // machine (%TEMP% = C:\Users\<한글>\…) got a mojibake path, the installer
+        // never ran, and the quit below left Studio closed and un-updated.
+        // Do not re-encode or strip the leading \uFEFF here.
+        fs.writeFileSync(
+          wrapperPath,
+          renderWindowsUpdateWrapper({
+            appProcessName: windowsAppProcessName(),
+            installerPath: exePath,
+            appExePath: windowsAppExePath(),
+            failureLogPath: windowsUpdateFailureLog(),
+            installerArgs: ["/silent", "/mergetasks=runcode", `/LOG="${logPath}"`],
+            cleanupDir: cleanupDirFor(workDir),
+          }),
+          "utf8",
+        );
+        if (!stagedUpdate(deps.context).clear(stageId)) { gone = true; return undefined; }
         const child = cp.spawn(
           "powershell.exe",
           ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", wrapperPath],
@@ -685,7 +746,7 @@ async function runUpdateWindows(info: UpdateInfo, deps: UpdateRunnerDeps): Promi
       if (scheduled !== "started") {
         // Refused: no installer was launched, so Studio must not quit. The prepared
         // update stays staged for the next eligible quit.
-        vscode.window.showInformationMessage(refusedRestartNotice(scheduled));
+        vscode.window.showInformationMessage(refusedRestartNotice(gone ? "gone" : scheduled));
         return;
       }
       deps.onUpdateScheduled?.();
@@ -806,6 +867,8 @@ export function scheduleUpdateChecks(deps: SchedulerDeps): vscode.Disposable {
       return; // A failed check must not erase a previously confirmed update.
     }
     retries = 0;
+    if (disposed) return;
+    try { await dropWithdrawnUpdate(deps.context, info); } catch (error) { console.warn(`[hypeproof-chat/update] waiting update not checked: ${(error as Error).message}`); }
     if (disposed) return;
     if (!info.available) {
       deps.pushUpdateBanner(null);

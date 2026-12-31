@@ -23,7 +23,9 @@ if (!shell) {
       // Keep the actual wrapper control flow/encoding; mock OS process lookup and
       // the installer launch so CI never installs or closes a real application.
       const prelude = `\uFEFFfunction Get-Process { param($Name, $ErrorAction) ${running ? "return @{Name='Studio'}" : 'return $null'} }\r\nfunction Start-Sleep {}\r\nfunction Start-Process { param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru) $r = @{path=$FilePath;args=$ArgumentList;wait=$Wait.IsPresent;waited=$false}; $r | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath $env:HPS_UPDATE_TEST_OUTPUT; if ($PassThru) { $p = [pscustomobject]@{}; $p | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { $r.waited = $true; $r | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath $env:HPS_UPDATE_TEST_OUTPUT }.GetNewClosure(); return $p } }\r\n`;
-      const wrapper = renderWindowsUpdateWrapper({ appProcessName: 'Studio', installerPath, installerArgs: ['/silent', '/mergetasks=runcode', '/LOG="C:\\한글 사용자\\update.log"'], maxWaitMs: 0 });
+      // #5430: the download folder goes once Setup succeeds, and stays when the install is cancelled.
+      const cleanupDir = join(root, `hps-update-0.1.51-${running}`); mkdirSync(cleanupDir); writeFileSync(join(cleanupDir, 'Setup.exe'), 'placeholder');
+      const wrapper = renderWindowsUpdateWrapper({ appProcessName: 'Studio', installerPath, installerArgs: ['/silent', '/mergetasks=runcode', '/LOG="C:\\한글 사용자\\update.log"'], maxWaitMs: 0, cleanupDir });
       writeFileSync(script, prelude + wrapper.slice(1), 'utf8');
       // 30s, not 10s: PowerShell startup on a loaded GitHub Windows runner has
       // exceeded 10s repeatedly (2026-09-08, twice on one docs-only PR). The
@@ -46,6 +48,7 @@ if (!shell) {
         assert.equal(recorded.waited, true, 'wrapper retains its handoff lease until Setup exits');
       }
       else assert.throws(() => readFileSync(output), { code: 'ENOENT' });
+      assert.equal(existsSync(cleanupDir), running, running ? 'a cancelled install keeps the download' : 'a successful install removes the download');
       console.log(`PASS Windows PowerShell wrapper: running=${running}; no actual installer launched`);
     }
     if (process.platform !== 'win32') {
@@ -104,17 +107,21 @@ if (!shell) {
       // test of the staged *name* is the extensionless placeholder below, which the wrapper must refuse.
       const stubSetup = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe');
       const stubApp = stubSetup;
-      const run = (installerPath, args, log) => {
+      const run = (installerPath, args, log, cleanupDir) => {
         const script = join(root, `real-${Math.random().toString(36).slice(2)}.ps1`);
-        writeFileSync(script, renderWindowsUpdateWrapper({ appProcessName: 'hps-no-such-process-for-ci', installerPath, installerArgs: args, maxWaitMs: 0, appExePath: stubApp, failureLogPath: log }), 'utf8');
+        writeFileSync(script, renderWindowsUpdateWrapper({ appProcessName: 'hps-no-such-process-for-ci', installerPath, installerArgs: args, maxWaitMs: 0, appExePath: stubApp, failureLogPath: log, cleanupDir }), 'utf8');
         return spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], { encoding: 'utf8', timeout: 60_000 });
       };
       const okLog = join(root, 'ok.log');
-      const ok = run(stubSetup, ['/?'], okLog);
+      const okDownload = join(root, 'hps-update-0.1.51-real-ok'); mkdirSync(okDownload); writeFileSync(join(okDownload, 'update.log'), 'x');
+      const ok = run(stubSetup, ['/?'], okLog, okDownload);
       assert.equal(ok.status, 0, `${ok.stdout}\n${ok.stderr}`);
+      assert.equal(existsSync(okDownload), false, '#5430: Setup exit 0 removes the download folder');
       assert.ok(stubSetup.endsWith('.exe') && !existsSync(okLog), 'a staged .exe starts and a successful run records no failure');
       const badLog = join(root, 'bad.log');
-      assert.equal(run(stubSetup, ['/no-such-switch'], badLog).status, 1);
+      const badDownload = join(root, 'hps-update-0.1.51-real-bad'); mkdirSync(badDownload);
+      assert.equal(run(stubSetup, ['/no-such-switch'], badLog, badDownload).status, 1);
+      assert.ok(existsSync(badDownload), '#5430: a failed Setup keeps the download folder');
       assert.match(readFileSync(badLog, 'utf8'), /installer exited with code [1-9]/);
       const bareLog = join(root, 'bare.log');
       assert.equal(run(bare, ['/?'], bareLog).status, 1);
