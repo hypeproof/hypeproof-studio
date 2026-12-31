@@ -50,6 +50,13 @@ const tests = {
     assert.deepEqual(rest(c), [...REST].sort());
     const said = fs.readFileSync(c.job.result, 'utf8'); assert.equal(JSON.parse(said).state, 'done'); assert.ok(!/Class/.test(said), 'the result names no class folder');
   },
+  async 'updates that were off are off again, and no other setting comes back'() {
+    const c = computer(), settings = c.at('AppSupport', 'HypeProof Studio', 'User', 'settings.json'); put(settings, '{"hypeproofChat.autoUpdate":false,"other":"WORD"}');
+    const r = await clearComputer({ ...c.job, updatesOff: settings });
+    assert.equal(r.state, 'done', JSON.stringify(r)); assert.deepEqual(r.left, []); assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), { 'hypeproofChat.autoUpdate': false });
+    assert.deepEqual(fs.readdirSync(c.at('AppSupport', 'HypeProof Studio')), ['User']); assert.deepEqual(fs.readdirSync(path.dirname(settings)), ['settings.json']);
+    const d = computer(), outside = d.at('outside', 'User', 'settings.json'); assert.equal((await clearComputer({ ...d.job, updatesOff: outside })).state, 'done'); assert.ok(!fs.existsSync(outside), 'only inside a place that is cleared');
+  },
   async 'a class folder nobody remembers is named in the result and stays'() {
     const c = computer(); put(c.at('Class-3', 'index.html'), 'OLD'); c.job.stay = [c.at('Class-3')];
     const r = await clearComputer(c.job);

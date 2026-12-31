@@ -14,7 +14,7 @@ if (process.platform === 'win32') {
 } else {
   const root = mkdtempSync(join(tmpdir(), 'hps-installer-'));
   try {
-    for (const scenario of ['success', 'quit-success', 'quit-install-fails', 'running', 'backup-fails', 'install-fails', 'stage-fails', 'wrong-bundle', 'unsigned', 'wrong-team', 'wrong-signing-id', 'bad-notarization', 'non-notarized', 'assessment-disabled', 'spoofed-authority', 'stage-tampered']) {
+    for (const scenario of ['success', 'quit-success', 'quit-install-fails', 'running', 'reopened', 'backup-fails', 'install-fails', 'stage-fails', 'wrong-bundle', 'unsigned', 'wrong-team', 'wrong-signing-id', 'bad-notarization', 'non-notarized', 'assessment-disabled', 'spoofed-authority', 'stage-tampered']) {
       const dir = join(root, scenario);
       const bin = join(dir, 'bin');
       mkdirSync(bin, { recursive: true });
@@ -33,7 +33,8 @@ if (process.platform === 'win32') {
         writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ version: marker === 'old' ? '0.1.50' : '0.1.51' }));
       }
       const commands = {
-        pgrep: '[ "$SCENARIO" = running ]',
+        // reopened: closed at the first look, open again once the new app has been copied beside it.
+        pgrep: '[ "$SCENARIO" = running ] && exit 0\n[ "$SCENARIO" = reopened ] && ls -d "$(dirname "$OLD_TARGET")"/.hps-update.*/next.app >/dev/null 2>&1',
         sleep: 'exit 0',
         // #3210: record what the relaunch would inherit from the extension host.
         open: 'printf "%s|%s|%s|%s\\n" "$1" "${ELECTRON_RUN_AS_NODE-unset}" "${VSCODE_PID-unset}" "${VSCODE_ESM_ENTRYPOINT-unset}" >> "$OPEN_LOG"',
@@ -79,7 +80,11 @@ case "$SCENARIO" in non-notarized) echo 'source=Developer ID';; assessment-disab
         assert.equal(existsSync(env.OPEN_LOG), scenario === 'success');
         if (scenario === 'success') assert.equal(readFileSync(env.OPEN_LOG, 'utf8'), `${oldAppPath}|unset|unset|unset\n`, '#3210: the relaunch inherits no ELECTRON_*/VSCODE_* variable');
       }
-      if (scenario === 'running' || scenario.startsWith('quit-')) assert.equal(existsSync(env.OPEN_LOG), false);
+      if (scenario === 'reopened') {
+        assert.match(diagnostics, /old app no longer running[\s\S]*Studio was opened again; old app unchanged/);
+        assert.deepEqual(readdirSync(dir).filter(n => n.startsWith('.hps-update.')), [], 'the copied app is removed');
+      }
+      if (scenario === 'running' || scenario === 'reopened' || scenario.startsWith('quit-')) assert.equal(existsSync(env.OPEN_LOG), false);
       assert.equal(existsSync(cleanupDir), scenario !== 'success', `${scenario}: the download folder is removed only after a successful install, and only an hps-update-* folder`);
       console.log(`PASS bash swap/rollback fixture with mocked Apple tools: ${scenario}`);
     }
