@@ -3310,12 +3310,15 @@ is no part of the product, on any seat.
   answers `true` for it whatever the user, profile, workspace or folder settings say. The chat
   view, its key binding and icon, and the language model and MCP commands all depend on it. It
   holds from the start of the window, before the Studio extension runs.
+- Links to the built-in chat, its prompts, plugins and MCP servers do nothing: no dialog, no setting
+  written, no message, also when the link starts Studio. All other links work as before. The setup
+  command and the sign-in of the built-in chat do nothing, whoever calls them.
 - The extension removes a changed value from the user and workspace settings, at activation and at
   every change, so the settings page shows the real state again. The editor then closes a
   secondary side bar that held only its chat.
 - A value the extension cannot remove (a read-only or broken settings file) stays without effect.
 
-Tests: `test/native-chat-off.smoke.mjs` (the patched method and the real `activate()`, each with a
+Tests: `test/native-chat-off.smoke.mjs` (the patched code and the real `activate()`, each with a
 control). The built app: NOT RUN until the next build.
 
 ### Automated Mac credential isolation (#728)
