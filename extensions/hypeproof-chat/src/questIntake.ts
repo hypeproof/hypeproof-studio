@@ -184,6 +184,8 @@ const PHASES: readonly QuestIntakePhase[] = ['clarifying', 'offered', 'generatin
 export class QuestIntakeSession {
   private tasks: Record<string, TaskIntake> = {};
   private readonly ports: QuestIntakePorts;
+  /** Each task as it was before its latest guided turn; undefined where the turn made it. */
+  private readonly before = new Map<string, TaskIntake | undefined>();
   constructor(ports: QuestIntakePorts) {
     this.ports = ports;
     const restored = ports.restore?.tasks;
@@ -209,6 +211,7 @@ export class QuestIntakeSession {
   beginTurn(task: string | null, text: string, ctx: { eligible: boolean; firstTurn: boolean; fresh: boolean; edited?: boolean; maxQuestions: number }): string | null {
     if (!task || !ctx.eligible) return null;
     let state = this.tasks[task];
+    this.before.set(task, state && { ...state, answers: [...state.answers] });
     if (!state) {
       if (!ctx.firstTurn || !ctx.fresh) return null;
       state = this.tasks[task] = { phase: 'clarifying', intent: clip(text.trim(), INTENT_MAX), answers: [], questions: 0, max: ctx.maxQuestions, remaining: ctx.maxQuestions };
@@ -235,6 +238,15 @@ export class QuestIntakeSession {
     }
     if (state.phase === 'quest' && state.quest) return questGuidance(state.quest);
     return null;
+  }
+
+  /** REQ-CGP-LEARN-13 — the turn was stopped: what it added to the goal and the answers is taken back. */
+  withdrawTurn(task: string | null): void {
+    if (!task || !this.before.has(task)) return;
+    const before = this.before.get(task);
+    this.before.delete(task);
+    if (before) this.tasks[task] = before; else delete this.tasks[task];
+    this.save();
   }
 
   /** An edited resend of the learner's latest message: the generation prompt uses the edited words. */
