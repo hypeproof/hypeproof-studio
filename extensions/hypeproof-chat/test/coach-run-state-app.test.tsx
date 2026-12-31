@@ -100,8 +100,13 @@ async function main(){
       ['solo exhausted',{cause:'exhausted',audience:'solo'},'access','이용권 확인 필요'],
       ['solo expired',{cause:'expired',audience:'solo'},'access','이용권 확인 필요'],
       ['free day used up',{cause:'exhausted',audience:'solo',reopens:'midnight'},'access_today','오늘 이용 끝남'],
+      ['invited or super day used up',{cause:'exhausted',audience:'solo',account:true,reopens:'midnight',reopensAt:Date.now()+3600e3},'access_today','오늘 이용 끝남'],
+      ['invited month used up',{cause:'exhausted',audience:'solo',account:true,reopens:'next_month',reopensAt:Date.now()+3600e3},'access','이용권 확인 필요'],
+      ['#3302: the amount has come back',{cause:'exhausted',audience:'solo',account:true,reopens:'next_month',reopensAt:Date.now()-120e3},'ready','준비됨'],
       ['class exhausted',{cause:'exhausted',audience:'classroom'},'error','문제가 생겼어요'],
       ['class expired',{cause:'expired',audience:'classroom'},'error','문제가 생겼어요'],
+      ['class over',{cause:'class_over',audience:'classroom'},'class_closed','수업 시간이 아니에요'],
+      ['class not open',{cause:'class_closed',audience:'classroom'},'class_closed','수업 시간이 아니에요'],
     ];
     for(const [where,activityUnavailable,key,text] of ends){
       await send({type:'streamStart',streamId:where,messageId:where});

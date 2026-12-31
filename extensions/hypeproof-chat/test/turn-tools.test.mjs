@@ -364,6 +364,31 @@ test('missing SDK never falls back for explicit search; legacy auto still falls 
   }
 });
 
+test('a class that is not open gives the words back; when it opens again the same seat goes on', async t => {
+  for (const partial of [false, true]) {
+    const f = fixture(t, { resolvedProfile: { ...copy(profile), activity_kind: 'classroom' } }), answer = f.runtime.sdk;
+    const deleted = []; f.h.context.secrets.delete = async key => { deleted.push(key); };
+    f.runtime.sdk = async args => { f.calls.sdk.push(args); if (partial) args.onDelta('반쯤 온 답'); throw Object.assign(new Error('refused'), { status: 403, evidence: { status: 403, type: 'session_inactive' } }); };
+    await f.h.handleMessage({ type: 'sendMessage', text: '점프를 높여 줘', history: [], toolMode: 'auto', userMessageId: 'closed-1' });
+    const back = f.posts.findIndex(event => event.type === 'inputRejected'), screen = f.posts.findIndex(event => event.type === 'streamError');
+    assert.equal(f.posts[screen].activityUnavailable.cause, 'class_closed');
+    // A turn that had begun to answer is kept in the conversation instead.
+    if (partial) { assert.equal(back, -1); assert.ok(f.history.some(item => item.content === '점프를 높여 줘')); continue; }
+    assert.equal(f.posts.filter(event => event.type === 'inputRejected').length, 1); assert.equal(f.posts[back].text, '점프를 높여 줘');
+    assert.equal(f.posts[back].notice, undefined, 'nothing was attached');
+    // An attached file went with the refused message: the words come back with one sentence about it.
+    f.posts.length = 0; f.h.pendingFileAttachment = { preview: { name: 'a.txt' }, modelText: 'file text', root: f.root };
+    f.h.takeFileAttachment = () => { f.h.pendingFileAttachment = null; return 'file text'; };
+    await f.h.handleMessage({ type: 'sendMessage', text: '이 파일 봐 줘', history: [], toolMode: 'auto', userMessageId: 'closed-file' });
+    assert.equal(f.posts.find(event => event.type === 'inputRejected').notice, '함께 붙인 사진이나 파일은 다시 붙여 주세요.');
+    f.runtime.sdk = answer; f.posts.length = 0;
+    await f.h.handleMessage({ type: 'refreshAccess' });
+    await f.h.handleMessage({ type: 'sendMessage', text: '점프를 높여 줘', history: [], toolMode: 'auto', userMessageId: 'closed-2' });
+    assert.ok(f.posts.some(event => event.type === 'streamEnd')); assert.equal(f.posts.some(event => event.type === 'streamError'), false);
+    assert.deepEqual(deleted, [], 'the seat keeps its code'); assert.equal(f.calls.network, 0);
+  }
+});
+
 test('actual provider treats instructor Stop as a stop in both modes, while an ordinary failure stays visible', async t => {
   for (const mode of ['auto', 'web-search']) for (const stopped of [false, true]) {
     const f = fixture(t); f.h.pendingApprovals = new Map();

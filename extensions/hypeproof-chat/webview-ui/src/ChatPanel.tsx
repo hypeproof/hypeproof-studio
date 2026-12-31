@@ -1,5 +1,7 @@
 import { webPhoto } from "./webPhoto";
 import { FEEDBACK_ENTRY_LABEL } from '../../src/problemReport';
+import { AskAdult, useReportInstead } from './reportInstead';
+import { withoutReportHint } from '../../src/childSeatReport';
 import { useMenuTypeahead } from './menuTypeahead';
 import { citationKindLabel } from './citationKind';
 import { elapsedWorkLabel } from '../../src/turnElapsed';
@@ -32,7 +34,7 @@ import { DownloadLine } from "./DownloadLine";
 import { MemoryWriteLine } from "./MemoryWriteLine";
 import { isMemoryWriteId, memoryWriteLineView } from "../../src/memoryWriteLine";
 import { ActivityStatus } from "./ActivityStatus";
-import { ACCOUNT_OR_PASS_CAUSES, accessFailure, type ActivityUnavailable } from "../../src/activityAvailability";
+import { ACCOUNT_OR_PASS_CAUSES, CLASS_CLOSED_CAUSES, accessFailure, type ActivityUnavailable } from "../../src/activityAvailability";
 import { useAttachmentSendPreparation } from "./AttachmentSendPreparation";
 import { AttachmentFailures, AttachmentFailureBadge, AttachmentFailureNotice, useAttachmentFailures } from "./AttachmentFailures";
 import { ATTACHMENT_FAILURE_COPY, attachmentDisplayName, attachmentReadFailure, withAttachmentDeadline } from "../../src/attachmentFailure";
@@ -683,10 +685,13 @@ export function ChatPanel(props: Props) {
   const [lessonSteps, setLessonSteps] = useState<Record<string, 'in_progress' | 'submitted'>>({});
   // #751 G2 — the learner's saved work-surface entries for the current lesson digest, and the rehearsal send result.
   const [lessonWork, setLessonWork] = useState<{ sha256: string; work: Record<string, StepWork> } | null>(null);
+  // #5485 — the band asks once in itself before a return with no report sent.
+  const [rehearsalLeaveAsk, setRehearsalLeaveAsk] = useState(false);
   const [rehearsalResult, setRehearsalResult] = useState<{ state: "sending" | "sent" | "error"; verdict?: string; reasons?: string[]; message?: string } | null>(null);
   useEffect(() => onHostMessage((msg) => {
     if (msg.type === "lessonWorkState") setLessonWork({ sha256: msg.sha256, work: msg.work });
     if (msg.type === "rehearsalState") setRehearsalResult({ state: msg.state, verdict: msg.verdict, reasons: msg.reasons, message: msg.message });
+    if (msg.type === "rehearsalLeaveConfirm") setRehearsalLeaveAsk(true);
   }), []);
   // AE-01 (#554) — the learner's own goal for the served lesson, as the host stored it: the newer, by revision, of the
   // goal the current `config` carries and the goal the host's save answers brought (they reach every chat view). Only
@@ -1871,7 +1876,8 @@ export function ChatPanel(props: Props) {
   // #4052 — the rehearsal band rides in the same slot as the update banner. Without the signal that slot is exactly the
   // one main renders, so no sibling's tree position (and no React useId) moves. A new sibling would shift them.
   const updateBanner = config?.rehearsalSeat ? (
-    <>{updateBannerCore}<RehearsalSeatBand visible onEnd={props.onEndRehearsalSeat ?? (() => undefined)} panel={config.rehearsalPanel} onInsertExpected={insertExpected} folded={classChat} /></>
+    <>{updateBannerCore}<RehearsalSeatBand visible onEnd={props.onEndRehearsalSeat ?? (() => undefined)} panel={config.rehearsalPanel} onInsertExpected={insertExpected} folded={classChat}
+      asking={rehearsalLeaveAsk} onConfirm={() => { setRehearsalLeaveAsk(false); postToHost({ type: "rehearsalSeatEnd", confirmed: true }); }} onCancel={() => setRehearsalLeaveAsk(false)} /></>
   ) : updateBannerCore;
   // #1298 — config null means postConfig not yet received; show loading.
   // #3563 — an instructor verified by the Chalk runtime sees the Chalk tab notice, not the student start screen.
@@ -2268,7 +2274,7 @@ export function ChatPanel(props: Props) {
         {config?.learnerSeatLabel && <span className="hps-learner-seat" data-testid="learner-seat">{config.learnerSeatLabel}</span>}
         {/* CGP-LEARN-R-016: the one coach run state, derived from the timeline and the approval prompts. */}
         <CoachRunState preparing={!!props.sendPending} running={streaming || !!props.verifyRunning} approvalPending={!!props.progressApprovalPending}
-          error={!!error} unavailable={unavailable || !connectivity.online} lastOutcome={props.lastOutcome ?? null} messages={messages} />
+          error={!!error && !props.safetyNotice} unavailable={unavailable || !connectivity.online} classClosed={!!statusScreen && CLASS_CLOSED_CAUSES.includes(statusScreen.cause)} lastOutcome={props.lastOutcome ?? null} messages={messages} />
         {/* US-05 (P0): the work screen's top names the current activity and whether it is a trial or a
             class. Personal chat has no mission header (#1760), so the line that header carried moves
             into this row with the same `현재 활동` label (the a11y contract in MissionHeader.tsx). The
@@ -2354,7 +2360,8 @@ export function ChatPanel(props: Props) {
           {personalWorkspace && config?.access && <button onClick={() => openPreferences(true)} data-hp-tooltip="이용권과 사용량 확인">이용권 · 사용량</button>}
           {/* REQ-STUDIO-FEEDBACK-ENTRY (#3413) — a visible way to send a complaint or a problem: the same in-panel form
               (and the same automatic attachments) as the error card's 문제 보내기, opened as a learner's own report. */}
-          {personalWorkspace && <button type="button" className="tw-feedback-open" onClick={() => props.onReportProblem()} data-hp-tooltip="불편한 점이나 안 되는 것을 운영팀에 알려요">{FEEDBACK_ENTRY_LABEL}</button>}
+          {personalWorkspace && config?.reportInstead && <AskAdult text={config.reportInstead} />}
+          {personalWorkspace && !config?.reportInstead && <button type="button" className="tw-feedback-open" onClick={() => props.onReportProblem()} data-hp-tooltip="불편한 점이나 안 되는 것을 운영팀에 알려요">{FEEDBACK_ENTRY_LABEL}</button>}
           <button onClick={personalWorkspace || compactLayout ? () => openPreferences(false) : props.onSettings} data-hp-tooltip="설정" aria-label="설정">{personalWorkspace ? "설정" : <ChatIcon kind="settings" size={20} />}</button>
         </HeaderActions>
       </header>;
@@ -2584,7 +2591,7 @@ export function ChatPanel(props: Props) {
           ) : delegations.grouped.has(m.id) ? null : isCompactionLine(m) ? (
             <ContextNote text={CONTEXT_COMPACT_NOTE} />
           ) : isDegradedLine(m) ? (
-            m.tool?.label === props.noticeAbove ? null : <ContextNote text={m.tool?.label ?? ""} />
+            m.tool?.label === props.noticeAbove ? null : <ContextNote text={withoutReportHint(m.tool?.label ?? "", config?.reportInstead)} />
           ) : m.role === "tool" && delegations.rows.has(m.id) ? (
             helperGroups.has(m.id) ? <PanelBoundary panel="delegation"><DelegationGroup
               views={helperGroups.get(m.id)!}
@@ -3768,12 +3775,26 @@ export function RehearsalResultLine({ seat, result }: { seat: boolean; result: {
   return <p className="hps-rehearsal-result-line" role="status" data-rehearsal-result-line="">{rehearsalVerdictSentence(result)}</p>;
 }
 
-/** #4048 — the band in a rehearsal seat. Drawn only when the host sent the rehearsal signal; otherwise nothing. */
-export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected, folded = false }: { visible: boolean; onEnd: () => void; panel?: RehearsalPanel; onInsertExpected?: (text: string) => void; /** The route lines and the checklist are one closed row of the band, so the conversation keeps the screen. */ folded?: boolean }) {
+/** #5485 — copies of rehearsalSeat.ts LEAVE_WITHOUT_TEXT and its buttons (test/rehearsal-band-leave.test.tsx pins them). */
+export const BAND_LEAVE_TEXT = "리허설 보고를 보내지 않았습니다. 그래도 강사로 돌아갈까요?";
+export const BAND_LEAVE_GO = "돌아가기";
+export const BAND_LEAVE_CANCEL = "취소";
+
+/** #4048 — the band in a rehearsal seat. Drawn only when the host sent the rehearsal signal; otherwise nothing.
+ * #5485 — `asking`: the host asked to confirm a return with no report sent. The band asks once in itself, in place of its
+ * button (no fading notification): 돌아가기 confirms, 취소 puts the button back. */
+export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected, folded = false, asking = false, onConfirm, onCancel }: { visible: boolean; onEnd: () => void; panel?: RehearsalPanel; onInsertExpected?: (text: string) => void; /** The route lines and the checklist are one closed row of the band, so the conversation keeps the screen. */ folded?: boolean; asking?: boolean; onConfirm?: () => void; onCancel?: () => void }) {
   // Hooks run before the early return so the render stays the same without the signal.
   useSyncExternalStore(subscribeChecklist, checklistVersion, checklistVersion);
   if (!visible) return null;
   const route = panel?.route ? <RehearsalRoute route={panel.route} /> : null, checklist = panel ? <RehearsalChecklist stucks={panel.stucks} onInsert={onInsertExpected} /> : null;
+  const end = asking
+    ? <span className="hps-rehearsal-leave" role="group" aria-label={BAND_LEAVE_TEXT} data-rehearsal-leave-ask="">
+        <span className="hps-rehearsal-leave-text">{BAND_LEAVE_TEXT}</span>
+        <button type="button" className="hp-cta-quiet" data-rehearsal-leave-go="" onClick={onConfirm}>{BAND_LEAVE_GO}</button>
+        <button type="button" className="hp-cta-quiet" data-rehearsal-leave-cancel="" onClick={onCancel}>{BAND_LEAVE_CANCEL}</button>
+      </span>
+    : <button type="button" className="hp-cta-quiet" onClick={onEnd}>끝내고 돌아가기</button>;
   // Folded: one row. Only the label is the live region, so a mark in the opened checklist is not announced as a status. The closed
   // row still says that the class will use another model; what the instructor works with, the checklist, comes first in it.
   if (folded && panel) {
@@ -3782,7 +3803,7 @@ export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected, fol
       <div className="hps-rehearsal-seat">
         <span className="hps-rehearsal-seat-label" role="status">리허설 중</span>
         <details className="hps-rehearsal-notes"><summary>{title}</summary>{checklist}{route}</details>
-        <button type="button" className="hp-cta-quiet" onClick={onEnd}>끝내고 돌아가기</button>
+        {end}
       </div>
     );
   }
@@ -3790,7 +3811,7 @@ export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected, fol
     <>
       <div className="hps-rehearsal-seat" role="status">
         <span className="hps-rehearsal-seat-label">리허설 중</span>
-        <button type="button" className="hp-cta-quiet" onClick={onEnd}>끝내고 돌아가기</button>
+        {end}
       </div>
       {route}
       {checklist}
@@ -3851,6 +3872,7 @@ function ToolGroup({ steps, onReport }: { steps: ChatMessage[]; onReport: () => 
 }
 
 export function ToolLine({ message, onReport }: { message: ChatMessage; onReport: () => void }) {
+  const reportInstead = useReportInstead();
   const t = message.tool;
   if (!t) return null;
   const denial = t.state === "error" ? storedDenialNotice(t.label) : null;
@@ -3860,7 +3882,7 @@ export function ToolLine({ message, onReport }: { message: ChatMessage; onReport
       <ChatIcon kind="lock" size={16} />
       <div><span className="hps-denial-source">{view.label}</span><p>{view.text}</p></div>
       {/* #3586 — a card with no action (the timeout) has no button at all. */}
-      {view.action ? <button type="button" onClick={'settings' in view ? () => postToHost({ type: "openMacPrivacySettings" }) : onReport}>{view.action}</button> : null}
+      {view.action && reportInstead && !('settings' in view) ? <AskAdult text={reportInstead} /> : view.action ? <button type="button" onClick={'settings' in view ? () => postToHost({ type: "openMacPrivacySettings" }) : onReport}>{view.action}</button> : null}
     </div>;
   }
   // CGP-KNOW-D-021 — a Studio-browser download is a quiet secondary line, not a tool row.
@@ -3883,7 +3905,7 @@ export function ToolLine({ message, onReport }: { message: ChatMessage; onReport
           and drops a label's leading copy of it. The state mark has a Korean name: it is the only
           place that says whether the step failed. */}
       <span className="hps-tool-icon" data-glyph={t.icon}><ChatIcon kind={glyphIconKind(t.icon)} size={16} /></span>
-      <span className="hps-tool-label">{stripLeadingGlyph(t.label)}</span>
+      <span className="hps-tool-label">{withoutReportHint(stripLeadingGlyph(t.label), reportInstead)}</span>
       <span className="hps-tool-mark">
         {t.state === "running" ? <ChatIcon kind="dots" size={16} label="처리 중" /> : t.state === "error" ? <ChatIcon kind="alert" size={16} label="실패" /> : <ChatIcon kind="check" size={16} label="완료" />}
       </span>
@@ -4426,6 +4448,7 @@ function ErrorBanner({
   // Free start D4 — a scheduled state (the drained daily cap) is announced politely and offers
   // only 닫기: there is nothing to report, retry or trace.
   const notice = tone === "notice";
+  const reportInstead = useReportInstead();
 
   return (
     <div
@@ -4437,7 +4460,7 @@ function ErrorBanner({
       <div className="hps-error-banner-icon"><ChatIcon kind={glyphIconKind(icon)} size={24} /></div>
       <div className="hps-error-banner-body">
         <div className="hps-error-banner-title">{title}</div>
-        <div className="hps-error-banner-msg">{message}</div>
+        <div className="hps-error-banner-msg">{withoutReportHint(message, reportInstead)}</div>
         {runbookUrl && (
           <div className="hps-error-banner-runbook">
             {/* CGP-ART-R-008: the host decides where a link opens; a raw target=_blank anchor would reach the system browser. */}
@@ -4458,7 +4481,8 @@ function ErrorBanner({
             {waitLeft > 0 ? `다시 보내기 (${waitLeft}초)` : "다시 보내기"}
           </button>
         )}
-        {!notice && (
+        {!notice && reportInstead && <AskAdult text={reportInstead} />}
+        {!notice && !reportInstead && (
           <button
             className="hps-error-banner-report"
             onClick={onReport}

@@ -263,6 +263,25 @@ try {
       assert.equal(head.default,to,`${key}: the decided default`);
       head.default=was.default;
     }
+    // A palette entry an owner decision changed on purpose: exactly this command, this menu, from exactly this value to
+    // exactly this value; anything else about the entry, and every other entry, is compared as before. #5479 (keyboard and
+    // palette access to 학생 모드로 돌아가기; background automation could not press the band's [⋯] item). 승인: chalk-po 2026-12-30.
+    const DECIDED_PALETTE_WHEN={'hypeproof-chat.returnToLearnerSeat':{from:'false',to:'hypeproofChat.instructorSeat'}};
+    for(const [id,{from,to}] of Object.entries(DECIDED_PALETTE_WHEN)){
+      const head=(compared.contributes?.menus?.commandPalette??[]).filter(x=>x.command===id);
+      const was=(baseManifest.contributes?.menus?.commandPalette??[]).filter(x=>x.command===id);
+      if(!was.length||was[0].when===to)continue; // a base that already has the decision compares as it is
+      assert.equal(was.length,1,`${id}: one palette entry on main`);
+      assert.equal(was[0].when,from,`${id}: the palette value on main is the decided starting value`);
+      assert.equal(head.length,1,`${id}: one palette entry`);
+      assert.equal(head[0].when,to,`${id}: the decided palette value`);
+      head[0].when=from;
+    }
+    // REQ-H17: one main command may be hidden on a child's seat. Exactly this one palette entry, and nothing else about it.
+    const HIDDEN_ON_CHILD_SEAT={command:'hypeproof-chat.reportProblem',when:'!hypeproof-chat.reportInstead'};
+    const palette=compared.contributes.menus.commandPalette,hidden=JSON.stringify(HIDDEN_ON_CHILD_SEAT);
+    assert.deepEqual(palette.filter(x=>x.command===HIDDEN_ON_CHILD_SEAT.command),[HIDDEN_ON_CHILD_SEAT]);
+    if(!baseManifest.contributes.menus.commandPalette.some(x=>JSON.stringify(x)===hidden))compared.contributes.menus.commandPalette=palette.filter(x=>JSON.stringify(x)!==hidden);
     const only=m=>JSON.stringify(strip(onlyBaseSettings(m)));
     assert.equal(only(compared),only(baseManifest),'package.json differs from main beyond title/category/description/name/enumItemLabels');
     // Defaults, scopes, enums and ids come through stripping untouched; spot-check the security-relevant ones too.

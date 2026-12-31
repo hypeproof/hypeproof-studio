@@ -1,4 +1,5 @@
 import { FEEDBACK_ENTRY_LABEL } from "../../src/problemReport";
+import { AskAdult } from "./reportInstead";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { StartState } from "../../src/startPageProtocol";
 import { onHostMessage, postToHost } from "./vscode";
@@ -177,7 +178,7 @@ export function StartPage() {
     if (state.personalReflectionPending && choice && !choice.closest('[data-personal-question-flow]') && !choice.hasAttribute('data-personal-question-entry')) postToHost({ type: 'cancelPersonalReflection' });
   }}>
     {approvalsOpen && state.account?.status === "signedIn" && state.memberApprovals?.entryVisible && <MemberApprovalInbox view={state.memberApprovals} post={postToHost} close={() => setApprovalsOpen(false)} />}
-    <header className="studio-top"><Brand/><nav className="studio-nav" aria-label="Studio 탐색">{state.account?.status === "signedIn" && state.memberApprovals?.entryVisible && <button onClick={() => guard(() => { setApprovalsOpen(true); postToHost({type:"memberApprovalRefresh"}); })}>확인 요청</button>}{signedIn && moreButtons}{!cardSignIn && <button disabled={state.checking} onClick={() => guard(() => { if (!state.account) { postToHost({ type: "accountSignIn" }); return; } setEntry("account"); setEditing(true); })}>{signedIn ? "내 계정 · 이용권" : "Google 로그인"}</button>}<button onClick={() => guard(() => postToHost({ type: "reportProblem" }))}>{FEEDBACK_ENTRY_LABEL}</button><button ref={settingsOpener} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>설정</button></nav></header>
+    <header className="studio-top"><Brand/><nav className="studio-nav" aria-label="Studio 탐색">{state.account?.status === "signedIn" && state.memberApprovals?.entryVisible && <button onClick={() => guard(() => { setApprovalsOpen(true); postToHost({type:"memberApprovalRefresh"}); })}>확인 요청</button>}{signedIn && moreButtons}{!cardSignIn && <button disabled={state.checking} onClick={() => guard(() => { if (!state.account) { postToHost({ type: "accountSignIn" }); return; } setEntry("account"); setEditing(true); })}>{signedIn ? "내 계정 · 이용권" : "Google 로그인"}</button>}{state.reportInstead ? <AskAdult text={state.reportInstead} /> : <button onClick={() => guard(() => postToHost({ type: "reportProblem" }))}>{FEEDBACK_ENTRY_LABEL}</button>}<button ref={settingsOpener} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>설정</button></nav></header>
     {leaveAsk && draft && <div role="group" aria-label="쓰던 답 확인" data-personal-question-entry="true"><p className="studio-help" role="alert">쓰던 답은 보내지 않았어요. 이동하면 사라져요.</p>
       <button type="button" className="studio-choice" data-personal-question-entry="true" onClick={confirmLeave}>이동하기</button>
       <button type="button" className="studio-text-button" onClick={dropHeld}>계속 쓰기</button></div>}

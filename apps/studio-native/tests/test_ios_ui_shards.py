@@ -2627,12 +2627,19 @@ class PrebootCache(unittest.TestCase):
         rest = next((i for i in range(first + 1, len(lines)) if re.match(r'^  [A-Za-z0-9_-]+:$', lines[i])), len(lines))
         return '\n'.join(lines[first:rest])
 
-    def test_workflow_restores_before_any_simctl_or_build_and_seeds_only_off_pull_requests(self):
+    def test_workflow_restores_before_any_simctl_or_build_and_seeds_only_on_dispatch_before_the_push_job(self):
         text = (ROOT / '.github/workflows/studio-native-mobile.yml').read_text()
         push_job, seed_job = self.job_block(text, 'approval-push-simulator'), self.job_block(text, 'ios-sim-seed')
         self.assertLess(push_job.index('verify-approval-push-simulator.py restore'), push_job.index('verify-approval-push-simulator.py build'))
         self.assertLess(push_job.index('actions/cache/restore@'), push_job.index('verify-approval-push-simulator.py restore'))
-        self.assertIn("    if: github.event_name != 'pull_request'\n", seed_job + '\n')
+        # The seed's only reader runs on dispatch, so a main run asks for no Mac for it; the reader waits for it,
+        # because without a cache entry the new simulator misses the boot limit, and runs even when the seed failed.
+        self.assertEqual(re.findall(r'^    if: (.+)$', seed_job, re.M), ["github.event_name == 'workflow_dispatch'"])
+        self.assertEqual(re.findall(r'^    needs: (.+)$', push_job, re.M), ['[scope, ios-sim-seed]'])
+        push_if = re.findall(r'^    if: (.+)$', push_job, re.M)
+        self.assertEqual(len(push_if), 1)
+        self.assertIn("!cancelled() && github.event_name == 'workflow_dispatch'", push_if[0])
+        self.assertNotIn('ios-sim-seed', push_if[0])
         # Same runner, Xcode, key command and path, so the seed's entry is the one the push job asks for.
         for line in ('    runs-on: macos-26', '      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer',
                      '        run: python3 apps/studio-native/scripts/verify-approval-push-simulator.py cache-key',

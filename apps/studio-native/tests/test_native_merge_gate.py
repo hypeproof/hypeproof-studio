@@ -230,7 +230,7 @@ class NativeMergeGate(unittest.TestCase):
         start = lines.index('  approval-push-simulator:')
         end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith('  ') and not lines[i].startswith('   ') and lines[i].endswith(':'))
         job = lines[start:end]
-        self.assertIn('    needs: scope', job)
+        self.assertIn('    needs: [scope, ios-sim-seed]', job)
         condition = next(line for line in job if line.startswith('    if: '))
         # Manual dispatch only since 2026-12-03: iOS UI tests no longer run on pull requests.
         for part in ("github.event_name == 'workflow_dispatch'", "needs.scope.result == 'success'", "needs.scope.outputs.run_native != 'false'"):

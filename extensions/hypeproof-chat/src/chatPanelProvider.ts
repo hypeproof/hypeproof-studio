@@ -44,7 +44,7 @@ import { ArtifactHistoryPanel } from './artifactHistoryPanel';
 import { modelRefusalNotifier } from "./modelRefusalNotice";
 import { denialNotice, denialNoticeLabel, denialToolLine, FILE_TOOL_NAMES, macPrivacyBlocked, storedDenialNotice, taggedDenialSource, type DenialNotice } from "./denialNotice";
 import { openMacPrivacySettings } from "./macPrivacySettings";
-import { activityFailure, type FailureEvidence } from "./activityAvailability.ts";
+import { activityFailure, CLASS_CLOSED_CAUSES, reopensCopy, type ActivityUnavailable, type FailureEvidence } from "./activityAvailability.ts";
 import { isRetryableStreamError } from "./streamErrorRetry.ts";
 import { isProviderRateLimit, TURN_DELAY_END_TEXT, TurnDelayError } from "./turnDelay.ts";
 import { activityLocalFile } from "./activityLocalFiles.ts";
@@ -69,7 +69,7 @@ import { learnerRehearsalRuntime, instructorLocalRuntime, releaseGateNotice, rel
 import { decideBrowserOpen } from './browserOpenDecision';
 import { CHALK_EXTENSION_ID, ChalkContractHost, NO_LOCAL_RUNTIME_MESSAGE, connectionFor, contractModels, needsChalkPrompt, syncInstructorSession, type ContractOps, type ContractView, type LocalRunner, type RunTurnInput, type TurnEvent } from './chalkContract';
 import { CHALK_INSTRUCTOR_TAB_COMMAND, chalkInstructorTabField } from "./chalkInstructorTab";
-import { FREE_DAILY_CAP_NOTICE, PENDING_PURCHASE_KEY, freeDailyCapReached, freeProxyEnding, freeRefillPending, passSpentNotice, trialEndNotice, trialEnding } from "./passPurchase";
+import { accountAllowanceEnding, FREE_DAILY_CAP_NOTICE, PENDING_PURCHASE_KEY, freeDailyCapReached, freeProxyEnding, freeRefillPending, passSpentNotice, trialEndNotice, trialEnding } from "./passPurchase";
 import { allowanceEndCardView, endCardAdvertised, notifyOptinOffered } from "./trialEndCard";
 import { openPersonalContinuation } from "./personalContinuationHost";
 import { masDistribution, masRefusal } from "./distribution";
@@ -158,16 +158,16 @@ import {OBSERVATION_FORMATS, validateFindings, validateObservation, asCapability
 import {acceptSubmit, learningEventRequest, learningState, type CompletionItem} from './learningStateHelpers';
 import {FlowSession, flowErrorCode, flowLessonOf, flowNotice, learningTaskIdOf, runTaskFlowOn, runsTaskFlow, screenFlow, taskRecordIdOf, type FlowLesson, type FlowOutcome, type FlowSignal, type ShownFlow} from './taskFlowHelpers';
 import {observationHeaders} from './proxyClientHelpers.ts';
-import { TOKEN_KEY, resolveWorkspaceRoot, leaveRehearsalAfterReport, leaveRehearsalFromBand, markRehearsalReportSent } from "./extension";
+import { TOKEN_KEY, resolveWorkspaceRoot, leaveRehearsalAfterReport, leaveRehearsalFromBandInPanel, markRehearsalReportSent } from "./extension";
 import { rehearsalSeatActiveFor, rehearsalInsideFor, rehearsalStucksAt, checklistForReport, rehearsalRouteFor } from "./rehearsalSeat";
 import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers";
 import { REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY } from "./rehearsalSeat";
 // #4934 — the picked seat and the open verdict (pure; no secret).
 import { type SeatAccountStatus } from "./instructorAccountIssuer";
-import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, decidedSeat, type DecidedSeat, type InstructorOpenVerdict } from "./instructorSeatChoice";
+import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, INSTRUCTOR_SEAT_CONTEXT_KEY, decidedSeat, type DecidedSeat, type InstructorOpenVerdict } from "./instructorSeatChoice";
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
-import { proxyChat, fetchProfileResult, ProxyAuthError, ProxyTransportError } from "./proxyClient";
+import { proxyChat, fetchProfileResult, readSeatRefusal, ProxyAuthError, ProxyTransportError } from "./proxyClient";
 import { helpLinesEnabled, moderationBlockOf, ModerationBlockError, safetyNoticeView } from "./safetyNotice.ts";
 import { TOKEN_MISSING_FRIENDLY, buildProxyHeaders, lessonBindingHeader, paidPassEndNotice, type ProfileFailure } from "./proxyClientHelpers";
 import { resolveSdkBinaryForHost, runSdkCoach, SdkGatewayAuthError, SdkUnavailableError, type BrowserMcpHost } from "./sdkCoach";
@@ -315,6 +315,7 @@ import {
   pageAttachedNotice,
   profileNotReadyNotice,
 } from "./coachIdentity.ts";
+import { freeSeatRefill } from "./freeStart.ts";
 import { isFreeSeat, profileAudience, seatAudience, type SeatAudience } from "./seatVocabulary.ts";
 import { mayBeAccountSeatRecord } from "./reflectionSeat.ts";
 import { classifyDenial, denialCopy, lessonFeatureOff } from "./denialSource.ts";
@@ -365,7 +366,7 @@ import { CapabilityChangeTracker, lessonCapabilityRows, seatAiCapabilities, type
 import { LessonSettingsChangeTracker, lessonSettingsChangeApplies, type LessonSettingsNotice } from "./lessonSettingsChange";
 import { buildPageAttachment, type PageAttachmentPreview } from "./pageContext";
 import { RemovalSlot, validUndoId } from "./removalUndo";
-import { fileAttachAllowed, readWorkspaceTextFile, FILE_REFUSAL_COPY, FILE_RETRY_NOTICE, ASK_ABOUT_FILE_CONTEXT_KEY } from "./fileAttachment";
+import { fileAttachAllowed, readWorkspaceTextFile, FILE_REFUSAL_COPY, FILE_RETRY_NOTICE, ATTACH_AGAIN_NOTICE, ASK_ABOUT_FILE_CONTEXT_KEY } from "./fileAttachment";
 import { acceptMaterialMarks, CONTEXT_EXCLUSION_COPY, rebuiltContext, rememberMaterialMark, replayHistory, sentMaterialIds, withExclusion } from "./contextExclusion";
 import { addMaterialDrop, addMaterialFile, checkMaterialUrl, listMaterialFolder, loadManifest, materialsManifestFile, materialsView, saveManifest, selectedMaterialsText, unavailableSelected, withLearnerItem, withoutItem, MATERIALS_COPY, MATERIALS_MAX_SELECTED, type MaterialsView } from "./activityMaterials";
 import { chatUpdateOffer, classUpdateHold, freezeHoldsUpdate, updateFreeze } from "./updateCheckerHelpers";
@@ -462,6 +463,7 @@ import { sitePublishAllowed, type AccessCheck } from "./publish/publishContract"
 import { nextFreeFolder } from "./publish/githubContinue";
 import type { GithubContinueSource } from "./startPage";
 import { isMinorProfile } from "./sdkCoachHelpers";
+import { LAST_SEAT_CHILD_KEY, reportInsteadFor } from "./childSeatReport";
 import { ActivityMemory, MemoryStoreError, personalMemoryActivity } from "./activityMemory";
 import { MemoryWriteLedger } from "./memoryWrite";
 import { MEMORY_REMEMBER_TURN_CAP, type MemoryRememberHost } from "./memoryRememberTool";
@@ -622,6 +624,42 @@ const ANNOTATION_LEAVE_KEPT = '표시를 그대로 두었어요. 계속 고친 �
 /** CGP-CHAT-R-023 — served lesson step per user message id (lessonStepMarks.ts). */
 const STEP_MARKS_KEY = "hps.lessonStepMarks";
 const MATERIAL_MARKS_KEY = "hps.materialTurnMarks";
+
+/** What the transport or the agent program is known to have said about a failed turn. */
+function sendEvidence(err: unknown): FailureEvidence {
+  return err instanceof ProxyAuthError || err instanceof ProxyTransportError
+    ? { ...err.evidence, ...(err instanceof ProxyAuthError ? { kind: err.kind } : {}) }
+    : err && typeof err === "object" ? { status: (err as FailureEvidence).status, ...(err as { evidence?: FailureEvidence }).evidence } : {};
+}
+
+/**
+ * REQ-KNOW-68 — the Service's own word that the class of this seat is over or not open, or null. The agent program hands on only the
+ * sentence of a refusal, not its code; then the Service is asked once for the code. Any other answer changes nothing.
+ */
+async function classClosedEvidence(err: unknown, profile: ResolvedProfile | null | undefined, current?: { proxyUrl: string; token?: string; signal?: AbortSignal }): Promise<FailureEvidence | null> {
+  if (profile?.activity_kind !== "classroom") return null;
+  let evidence: FailureEvidence | null = sendEvidence(err);
+  if (evidence.status === 403 && !evidence.code && !evidence.type && !evidence.kind && current?.token) evidence = await readSeatRefusal(current.proxyUrl, current.token, current.signal);
+  const cause = evidence && activityFailure(evidence, "classroom")?.cause;
+  return cause && CLASS_CLOSED_CAUSES.includes(cause) ? evidence : null;
+}
+
+/** The screen of a class that is not open says that the made things are still here only when the work folder holds files. */
+function withFiles<T extends ActivityUnavailable | null | undefined>(unavailable: T, root: string | undefined): T {
+  if (!unavailable || !root || !CLASS_CLOSED_CAUSES.includes(unavailable.cause)) return unavailable;
+  const visible = (dir: string) => fs.readdirSync(dir, { withFileTypes: true }).filter(e => !e.name.startsWith(".") && e.name !== "node_modules");
+  try {
+    const top = visible(root);
+    const any = top.some(e => e.isFile()) || top.some(e => e.isDirectory() && visible(path.join(root, e.name)).some(i => i.isFile()));
+    return any ? { ...unavailable, files: true } : unavailable;
+  } catch { return unavailable; }
+}
+
+/** #5479 — the context key of the palette's "HypeProof: 학생 모드로 돌아가기" (instructor seat only). A free function, not a
+ * method: harnesses that build a provider from parts of the prototype reach invalidateProfile without it. */
+function publishInstructorSeatContext(on: boolean): void {
+  void (async () => vscode.commands.executeCommand("setContext", INSTRUCTOR_SEAT_CONTEXT_KEY, on))().catch(() => undefined);
+}
 
 export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private effortNotice?: string;
@@ -1436,7 +1474,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     } catch { this.nativeObservationError='관찰 기록을 연결하지 못했습니다. 기존 작업은 계속할 수 있습니다.'; return null; }
   }
   private persistObservation(recorder: NativeObservationRecorder) {
-    const value=recorder.snapshot(), key=observationKey(value);
+    const snapshot=recorder.snapshot(), key=observationKey(snapshot), loss=recorder.loss;
+    const value=loss?{...snapshot,observation_loss:loss}:snapshot;
     this.observationWrites=this.observationWrites.then(async()=>{await this.context.workspaceState.update(key,value);}).catch(()=>{this.nativeObservationError='관찰 기록 저장에 실패했습니다.';});
   }
   /** Drawer D is open. A view state, so it is never used in a verdict. */
@@ -4217,14 +4256,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   /** REQ-STUDIO-PROBLEM-REPORT — the facts of a failed turn: codes and numbers only, never the error's text. */
   private noteSendFailure(err: unknown, current?: { profile: ResolvedProfile | null }): void {
     // A trial, free allowance or pass that ended is an account state the person was told about, not a fault.
-    if (trialEnding(err, !!current?.profile?.pass) || freeDailyCapReached(err) || passSpentNotice(err) || (isFreeSeat(current?.profile) && freeProxyEnding(err))) return;
-    if (moderationBlockOf(err)) {
-      this.noteProblem({ step: "safety", code: "safety_blocked", requestId: err instanceof ModerationBlockError ? err.requestId : undefined });
-      return;
-    }
-    const evidence: FailureEvidence = err instanceof ProxyAuthError || err instanceof ProxyTransportError
-      ? { ...err.evidence, ...(err instanceof ProxyAuthError ? { kind: err.kind } : {}) }
-      : err && typeof err === "object" ? { status: (err as FailureEvidence).status, ...(err as { evidence?: FailureEvidence }).evidence } : {};
+    if (trialEnding(err, !!current?.profile?.pass) || freeDailyCapReached(err) || passSpentNotice(err) || accountAllowanceEnding(err) || (isFreeSeat(current?.profile) && freeProxyEnding(err))) return;
+    // A safety stop is not a technical fault either: no signal, no repeat count, no report offer (REQ-H10, REQ-H12).
+    if (moderationBlockOf(err)) return;
+    const evidence = sendEvidence(err);
     const requestId = err instanceof ProxyAuthError || err instanceof ProxyTransportError || err instanceof SdkRequiredError ? err.requestId : undefined;
     if (err instanceof SdkRequiredError) { this.noteProblem({ step: "agent", code: "sdk_required", requestId }); return; }
     this.noteProblem({ step: err instanceof SdkGatewayAuthError ? "agent" : evidence.status === 401 || evidence.status === 403 ? "access" : "chat",
@@ -4244,7 +4279,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (note.send && autoProblemReportEnabled(this.context?.globalState)) {
       void postAutoReport(vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1"), diagnostic);
     }
-    if (note.offer) void this.post({ type: "problemReportOffer", offer: { reason: "repeat" } });
+    if (note.offer) void this.offerProblemReport("repeat");
     this.doctor?.noteFailure();
   }
 
@@ -4265,10 +4300,37 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   }
 
   /**
+   * REQ-H17 — the sentence a child's seat shows in place of the report form, or null where the form stays. Without a
+   * loaded profile this seat's saved copy decides, as it does for links (REQ-N11); without a code, this computer's last seat.
+   */
+  async reportInstead(profile: ResolvedProfile | null | undefined = this.cachedProfile): Promise<string | null> {
+    if (profile) return reportInsteadFor(profile);
+    const token = await this.context?.secrets?.get(TOKEN_KEY);
+    const minor = token ? savedLinkSafetyFor(this.context?.globalState?.get(SAVED_LINK_SAFETY_KEY), linkSeatKey(token))?.minor
+      : this.context?.globalState?.get(LAST_SEAT_CHILD_KEY) === true;
+    // The profile may have loaded while the credential was read; it decides then.
+    return reportInsteadFor(this.cachedProfile, minor);
+  }
+
+  /** REQ-H17 — true when this seat has no report form; the sentence is shown instead. */
+  async refuseReport(profile?: ResolvedProfile | null): Promise<boolean> {
+    const line = await this.reportInstead(profile ?? undefined);
+    if (line) void vscode.window.showInformationMessage(line);
+    return line !== null;
+  }
+
+  /** Level 3 — the quiet offer line; on a child's seat the same place holds the sentence and no way to send. */
+  private async offerProblemReport(reason: "repeat" | "frustration"): Promise<void> {
+    const line = await this.reportInstead();
+    await this.post({ type: "problemReportOffer", offer: { reason, ...(line ? { instead: line } : {}) } });
+  }
+
+  /**
    * Level 2 — the in-panel report form. Returns false when no chat panel can show it (the caller falls back to the
    * command's input boxes). Submitting goes through the same REQ-KNOW-09 confirmation as before; closing sends nothing.
    */
   async openProblemReport(reason: ProblemFormReason, entry: ProblemReportEntry = reason === "error" ? "error_card" : reason === "crash" ? "crash_screen" : reason === "manual" ? "command" : "offer"): Promise<boolean> {
+    if (await this.refuseReport()) return true;
     if (this.problemForm) return true;
     if (!(this.editorChat?.visible || this.view?.visible)) {
       await vscode.commands.executeCommand("hypeproof-chat.panel.focus").then(undefined, () => undefined);
@@ -4304,6 +4366,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       } }).then(shown => { if (shown === false) this.problemForm?.finish(null); });
     });
     if (!answer) return true;
+    // The seat may have changed while the form was open (another code, a profile that loaded late).
+    if (await this.refuseReport()) return true;
     // REQ-STUDIO-DOCTOR — run before the report leaves, so the attachment describes this moment.
     const doctor = answer.includeDoctor && this.doctor ? await this.doctor.run().then(doctorAttachment, () => undefined) : undefined;
     const token = await this.context.secrets.get(TOKEN_KEY);
@@ -4316,6 +4380,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
     const frozen = await confirmProblemReport(proxyUrl, body, confirmOutbound);
     if (frozen === null) return true;
+    if (await this.refuseReport()) return true; // and once more, right before it leaves
     const result = await postProblemReport(proxyUrl, frozen, token);
     // Sent crash records are not sent again with the next report.
     if (result.ok && webviewErrors.length) await this.context.globalState.update(WEBVIEW_ERRORS_KEY, undefined);
@@ -4426,6 +4491,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const seat = linkSeatKey(token);
     if (!seat) return;
     try { await this.context.globalState.update(SAVED_LINK_SAFETY_KEY, savedLinkSafetyFrom(profile, seat, Date.now())); } catch { /* best-effort */ }
+    // REQ-H17 — outlives a disconnect; only the next served profile changes it.
+    try { await this.context.globalState.update(LAST_SEAT_CHILD_KEY, profile.minor_cohort === true ? true : undefined); } catch { /* best-effort */ }
   }
   /**
    * REQ-N11 (Jay 2026-11-07) — put a locked seat's hardened-session settings back to what the served profile set
@@ -6485,6 +6552,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.instructorSeatGen = (this.instructorSeatGen ?? 0) + 1;
     this.instructorSeat = false;
     this.decidedSeat = "undecided";
+    publishInstructorSeatContext(false);
     // #1298 — re-check instructor status + brief after token change.
     this._instructorMode.reset();
     // REQ-N11 — sign-out or another seat drops the saved link safety.
@@ -9823,14 +9891,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if(!recorder||recorder.batch.scope!==msg.scope){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:null,error:'수업 연결이 바뀌었습니다. 기록을 다시 확인하세요.'});return;}
         if(msg.type==='observationCorrect'){
           if(typeof msg.text==='string'&&msg.text.trim()&&msg.text.length<=2000){recorder.record(crypto.randomUUID(),'correction',msg.text);this.persistObservation(recorder);await this.observationWrites;}
-          await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:recorder.snapshot(),error:null});return;
+          await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:recorder.snapshot(),error:null});return;
         }
         const snapshot=recorder.snapshot();
-        // A cut event is marked with its range, so the rest of the round can still be assessed with a limited scope.
-        if((snapshot.incomplete&&!recorder.guidance)||recorder.missing.length){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'빠진 기록이 있어 관찰을 요청할 수 없습니다. 작업 파일은 보존돼 있습니다.'});return;}
-        if(this.observationAssessment){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'이미 관찰 중입니다. 완료하거나 취소한 뒤 다시 요청하세요.'});return;}
-        if(JSON.stringify(msg.eventIds)!==JSON.stringify(snapshot.events.map(e=>e.id))){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'새 작업 기록이 추가됐습니다. 보낼 내용을 다시 확인해 주세요.'});return;}
-        if(aiConsentRequired()&&!await ensureAiConsent()){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:AI_CONSENT_REFUSED});return;}
+        // Only a round whose sole loss is cut events with recorded ranges can still be assessed with a limited scope;
+        // events dropped at the cap (or a failed record/copy) refuse it even when a cut event is also present.
+        if((snapshot.incomplete&&!recorder.limitedScopeOnly)||recorder.lostOtherThanCut||recorder.missing.length){await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:snapshot,error:'빠진 기록이 있어 관찰을 요청할 수 없습니다. 작업 파일은 보존돼 있습니다.'});return;}
+        if(this.observationAssessment){await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:snapshot,error:'이미 관찰 중입니다. 완료하거나 취소한 뒤 다시 요청하세요.'});return;}
+        if(JSON.stringify(msg.eventIds)!==JSON.stringify(snapshot.events.map(e=>e.id))){await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:snapshot,error:'새 작업 기록이 추가됐습니다. 보낼 내용을 다시 확인해 주세요.'});return;}
+        if(aiConsentRequired()&&!await ensureAiConsent()){await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:snapshot,error:AI_CONSENT_REFUSED});return;}
         const controller=new AbortController();this.observationAssessment=controller;
         try{
           const scope = this.writeApprovalScope();
@@ -9838,7 +9907,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           // REQ-KNOW-09: the ticked box in the panel is the learner's choice; the host still lists recipient, items and sizes
           // for exactly this body and sends nothing on Cancel. `snapshot` is a structuredClone and assessmentBatch is pure,
           // so the confirmed items and the body below are the same bytes (CR-10 pins the body expression literally).
-          if(!await confirmOutbound({recipient:`관찰 평가 API (원문은 저장하지 않음) · ${new URL(proxy).host}`,items:observationOutboundItems(assessmentBatch(snapshot).events)})||await this.context.secrets.get(TOKEN_KEY)!==token){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'보내지 않았습니다. 기록은 그대로 있습니다.'});return;}
+          if(!await confirmOutbound({recipient:`관찰 평가 API (원문은 저장하지 않음) · ${new URL(proxy).host}`,items:observationOutboundItems(assessmentBatch(snapshot).events)})||await this.context.secrets.get(TOKEN_KEY)!==token){await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:snapshot,error:'보내지 않았습니다. 기록은 그대로 있습니다.'});return;}
           if (controller.signal.aborted || scope !== this.writeApprovalScope()
               || proxy !== vscode.workspace.getConfiguration('hypeproofChat').get<string>('proxyUrl','https://api.hypeproof-ai.xyz/v1')
               || frozen !== JSON.stringify(this.nativeObservation?.snapshot()) || frozen !== JSON.stringify(recorder.snapshot())) {
@@ -9856,8 +9925,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           const findings=validateFindings(result.findings,snapshot,asCapabilityModel(result.capability_model));
           if(this.nativeObservation?.batch.scope!==snapshot.scope || await this.context.secrets.get(TOKEN_KEY)!==token)return;
           await this.context.workspaceState.update('hps.observation.result.'+snapshot.scope+'.'+snapshot.program,{...result,at:Date.now(),event_ids:snapshot.events.map(e=>e.id)});
-          await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:null,findings,capabilityModel:asCapabilityModel(result.capability_model),assessedEventCount:snapshot.events.length});
-        }catch(error){const code=error instanceof Error&&/^[a-z_0-9]{1,80}$/.test(error.message)?error.message:'assessment_failed';if(await this.context.secrets.get(TOKEN_KEY)===token)await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:controller.signal.aborted?'관찰을 취소했습니다. 작업과 기록은 보존돼 있습니다.':'관찰 결과를 확인하지 못했습니다. 작업과 기록은 보존돼 있습니다. ('+code+')'});}finally{if(this.observationAssessment===controller)this.observationAssessment=null;}
+          await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:snapshot,error:null,findings,capabilityModel:asCapabilityModel(result.capability_model),assessedEventCount:snapshot.events.length});
+        }catch(error){const code=error instanceof Error&&/^[a-z_0-9]{1,80}$/.test(error.message)?error.message:'assessment_failed';if(await this.context.secrets.get(TOKEN_KEY)===token)await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder.guidance,batch:snapshot,error:controller.signal.aborted?'관찰을 취소했습니다. 작업과 기록은 보존돼 있습니다.':'관찰 결과를 확인하지 못했습니다. 작업과 기록은 보존돼 있습니다. ('+code+')'});}finally{if(this.observationAssessment===controller)this.observationAssessment=null;}
         return;
       }
       case 'observationOpen': {
@@ -9866,7 +9935,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         const recorder=await this.prepareObservation(proxy,token,await this.ensureProfile());
         const saved=recorder?this.context.workspaceState.get<{findings:unknown;event_ids:string[];capability_model?:unknown}>('hps.observation.result.'+recorder.batch.scope+'.'+recorder.batch.program):undefined;
         let findings;try{if(saved&&recorder&&saved.event_ids.every(id=>recorder.batch.events.some(e=>e.id===id)))findings=validateFindings(saved.findings,recorder.batch,asCapabilityModel(saved.capability_model));}catch{this.nativeObservationError='이전 관찰 근거를 확인하지 못했습니다.';}
-        await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:recorder?.snapshot()??null,error:this.nativeObservationError,findings,capabilityModel:asCapabilityModel(saved?.capability_model),assessedEventCount:saved?.event_ids.length});
+        await this.post({type:'observationState',learningPath:this.nativeLearningPath,guidance:recorder?.guidance,batch:recorder?.snapshot()??null,error:this.nativeObservationError,findings,capabilityModel:asCapabilityModel(saved?.capability_model),assessedEventCount:saved?.event_ids.length});
         return;
       }
       case 'learningEvent': {
@@ -10109,6 +10178,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
       case 'refreshAccess':
         this.lastActivityStatus = undefined;
+        // #3302 — a free seat whose next day has begun: the start page claims it, once (REQ-STUDIO-FREE-DAILY-REFILL).
+        if (isFreeSeat(this.cachedProfile) || this.lastProfileFailure?.refillsAt !== undefined) {
+          const seat = await this.ensureProfile(true);
+          const refill = freeSeatRefill(seat ? { seat: isFreeSeat(seat) && !seat.pass ? seat.trial : undefined } : { failure: this.lastProfileFailure });
+          if (refill?.state === 'due') { await vscode.commands.executeCommand('hypeproof-chat.start'); return; }
+        }
         await this.loadAccess(true);await this.postConfig();return;
       case 'carryoverDecision':
         await this.decideCarryover(msg.decision);
@@ -10170,7 +10245,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "sendMessage":
         if (this.reflectionBinding()) { await this.sendPersonalReflection(msg); return; }
         // REQ-STUDIO-PROBLEM-REPORT level 3 — a frustrated message offers the report form; it sends nothing.
-        if (typeof msg.text === "string" && this.problemTracker?.frustration(msg.text)) void this.post({ type: "problemReportOffer", offer: { reason: "frustration" } });
+        if (typeof msg.text === "string" && this.problemTracker?.frustration(msg.text)) void this.offerProblemReport("frustration");
         // REQ-STUDIO-MISSING-TASK-FOLDER — no turn starts in a folder that is gone; the draft stays. Other seats
         // pass without an await, so their send still reaches its first await exactly as before.
         if (this.missingFolderApplies() && await this.missingTaskFolderPath()) { await this.holdSendForMissingFolder(msg.text, msg.images, requestedMode); return; }
@@ -10698,9 +10773,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
 
-      // #4048 — the band's button asks first (the host confirms and leaves only on the chosen button).
+      // #4048 / #5485 — the band's button: a sent report returns at once; otherwise the panel asks once in itself (no
+      // fading notification), and only its 돌아가기 (confirmed) leaves.
       case "rehearsalSeatEnd": {
-        await leaveRehearsalFromBand();
+        if (await leaveRehearsalFromBandInPanel(msg.confirmed === true) === "confirm") await this.post({ type: "rehearsalLeaveConfirm" });
         return;
       }
 
@@ -11204,7 +11280,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const recordObservation = (kind: import('./nativeObservationContract').ObservationKind, value: string, extra: Partial<import('./nativeObservationContract').ObservationEvent> = {}) => {
       if (!observation) return;
       try { observation.record(streamId,kind,value,extra);this.persistObservation(observation); }
-      catch { observation.batch.incomplete=true;this.persistObservation(observation);this.nativeObservationError='관찰 기록이 불완전합니다. 이 기록으로 수행 능력을 판단하지 않습니다.'; }
+      catch { observation.markIncomplete();this.persistObservation(observation);this.nativeObservationError='관찰 기록이 불완전합니다. 이 기록으로 수행 능력을 판단하지 않습니다.'; }
     };
     recordObservation('user',text);
     const observationFiles = new Map<string,string>();
@@ -11342,6 +11418,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     let spoolRuntime: "proxy" | "agent-sdk" | null = null;
     let spoolStatus: "ok" | "error" = "ok";
     let spoolErrorKind: string | undefined;
+    // A safety stop ends the turn without a fault: the class board and the finish notice read it like a stop by a person.
+    let safetyStop = false;
     // Why a holder: TS's CFA cannot see the reassignment inside the callback, so a
     // plain let is narrowed to null by the time finally runs.
     let opsSdkFallback = false;
@@ -11518,7 +11596,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if (a.kind==='tool_use') this.crSdkResults.onToolUse(a.id, a.name, this.isCurriculumRuntimeEnabled());
         if (observation && (a.kind==='tool_use' || a.kind==='approval')) {
           try { observation.toolRequest(streamId,a.id,`${a.name}(${summarizeToolInput(a.name,a.input,300,this.resolveCoachCwd())})`); this.persistObservation(observation); }
-          catch { observation.batch.incomplete=true;this.persistObservation(observation);this.nativeObservationError='도구 요청 기록이 불완전합니다.'; }
+          catch { observation.markIncomplete();this.persistObservation(observation);this.nativeObservationError='도구 요청 기록이 불완전합니다.'; }
           const file=(a.input as {file_path?:unknown})?.file_path;
           if (['Write','Edit','MultiEdit'].includes(a.name) && typeof file==='string') {
             const absolute=path.resolve(this.resolveCoachCwd()??'',file);
@@ -11543,7 +11621,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
               if(stat.size>FILE_COPY_LIMIT_BYTES) {const rec=omittedRecord(name,stat.size);recordObservation('tool_result',omissionText(rec),{tool_id:toolId,outcome:'success',file_record:rec} as never);return;}
               const bytes=await fs.promises.readFile(file);
               recordObservation('artifact',artifactText(name,bytes.toString('utf8'),OBSERVATION_TEXT_LIMIT),{sha256:createHash('sha256').update(bytes).digest('hex'),file_record:capturedRecord(name,stat.size)} as never);
-            }catch {if(observation){observation.batch.incomplete=true;this.persistObservation(observation);}this.nativeObservationError='산출물 사본을 확인하지 못했습니다.';}
+            }catch {if(observation){observation.markIncomplete();this.persistObservation(observation);}this.nativeObservationError='산출물 사본을 확인하지 못했습니다.';}
           })());
         }
         const log = (id: string, icon: string, label: string, state: "running" | "done" | "error", kind?: "tool") =>
@@ -12104,6 +12182,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           assistantText,
           assistantCitations,
           effectiveCoachName,
+          (spoolStatus as "ok" | "error") === "error" ? undefined : "done",
         );
         await this.appendHistory([userLine(historyText), ...finishedItems]);
         // #4810 — the "not finished" note is saved: nothing is left for the next start to report.
@@ -12147,6 +12226,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
       spoolStatus = "error";
       spoolErrorKind = classifyTurnError(err);
+      safetyStop = moderationBlockOf(err) !== null;
       { const e = err as { status?: unknown; kind?: unknown; requestId?: unknown }; opsFailure = { ...(typeof e?.status === "number" ? { status: e.status } : {}), ...(typeof e?.kind === "string" ? { code: e.kind } : {}), ...(typeof e?.requestId === "string" ? { requestId: e.requestId } : {}) }; }
       // #751 — a stop (the learner's or the instructor's) is judged by THIS turn's abort signal, not by the shape of what
       // the runtime threw while dying: the SDK can surface an abort as a transport-looking error, and the learner then
@@ -12159,6 +12239,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // Preserve it through the existing durable recovery path before reporting the error.
         if (mode === 'web-search' || (versionOf && assistantText.length === 0)) await this.post({ type: 'inputRejected', text, images, toolMode: mode });
         await this.handleSendError(err, streamId, { profile, proxyUrl, token, signal: ctrl.signal });
+      }
+      // No class is open: the request was never taken up, so its words go back into the input (the two cases above did that already).
+      if (this.classClosedTurn === streamId && !ctrl.signal.aborted && !failedPartial && assistantText.length === 0 && mode !== 'web-search' && !versionOf) {
+        // A photo already saved to the work folder and an attached file do not come back with the words: say so.
+        const attached = attachmentNames.length > 0 || this.fileTurnIds?.has(userId) || this.materialTurnIds?.has(userId);
+        await this.post({ type: 'inputRejected', text, images, toolMode: mode, ...(attached ? { notice: ATTACH_AGAIN_NOTICE } : {}) });
       }
       // #1298 — revert model choice if a direct-entry model caused this turn to fail.
       await this._instructorMode.revertModelOnTurnError(c => Promise.resolve(this.context.workspaceState.update('hps.modelChoice', c)));
@@ -12192,10 +12278,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       // catch, so the signal is checked first. When there is an SDK turn total it is
       // carried along — the control against the sum of the per-request usage records.
       // #751 F4 — what actually happened to this turn, from the real runtime path. No text leaves here.
-      this.opsObserver?.turnResult({ ok: spoolStatus === "ok", aborted: ctrl.signal.aborted, runtime: spoolRuntime === "agent-sdk" ? "agent-sdk" : "proxy", sdkFallback: opsSdkFallback, ...(spoolErrorKind ? { errorKind: spoolErrorKind } : {}), ...opsFailure });
+      this.opsObserver?.turnResult({ ok: spoolStatus === "ok", aborted: ctrl.signal.aborted || safetyStop, runtime: spoolRuntime === "agent-sdk" ? "agent-sdk" : "proxy", sdkFallback: opsSdkFallback, ...(spoolErrorKind ? { errorKind: spoolErrorKind } : {}), ...opsFailure });
       const total = sdkTurnTotal.current;
       const finalSpoolStatus = ctrl.signal.aborted ? "aborted" : spoolStatus;
-      this.finishNotifier.turnEnded({ scope: accuracyScope, status: finalSpoolStatus, chatVisible: chatVisible({ view: () => this.view, editor: () => this.editorChat }), seat: profile, instructor: this._instructorMode?.isInstructor === true });
+      this.finishNotifier.turnEnded({ scope: accuracyScope, status: safetyStop ? "aborted" : finalSpoolStatus, chatVisible: chatVisible({ view: () => this.view, editor: () => this.editorChat }), seat: profile, instructor: this._instructorMode?.isInstructor === true });
       // #1298 — clear pending model revert when the turn succeeded.
       if (finalSpoolStatus === "ok") this._instructorMode.onTurnSuccess();
       // The "not finished" note is the app's, not an AI reply: the first reply is still to come.
@@ -12269,7 +12355,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         this.syncCoachEditing();
         this.turnTimelines.delete(responseStreamId);
       }
-      const activityUnavailable: import("./activityAvailability").ActivityUnavailable | undefined = error instanceof ProxyTransportError ? activityFailure(error.evidence ?? {},profileAudience(this.cachedProfile)) ?? {cause:"unknown",audience:profileAudience(this.cachedProfile)} : undefined;
+      const activityUnavailable: import("./activityAvailability").ActivityUnavailable | undefined = error instanceof ProxyTransportError ? withFiles(activityFailure(error.evidence ?? {},profileAudience(this.cachedProfile)),this.workFolder?.()) ?? {cause:"unknown",audience:profileAudience(this.cachedProfile)} : undefined;
       // A pre-stream storage/profile failure still owns a pending UI request.
       // Restore its captured input before propagating an unexpected host error.
       await this.post({type:"inputRejected",text,images,toolMode:mode,...(attachmentNames.length ? {photos:attachmentNames} : {})});
@@ -12336,8 +12422,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     assistantText: string,
     citations: import("./protocol").Citation[],
     assistantName?: string,
+    outcome?: "done",
   ): ChatMessage[] {
-    return this.taskActivity.attach(streamId, this.finishTurnTimeline(streamId, messageId, assistantText, citations, assistantName), messageId);
+    return this.taskActivity.attach(streamId, this.finishTurnTimeline(streamId, messageId, assistantText, citations, assistantName, outcome), messageId);
   }
 
   private finishTurnTimeline(
@@ -12346,6 +12433,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     assistantText: string,
     citations: import("./protocol").Citation[],
     assistantName?: string,
+    /** Given for a turn that ended well: a thinking row still open (a child's seat never gets its end) is stored as done, as on screen. */
+    outcome?: "done",
   ): ChatMessage[] {
     const stamp = (items: ChatMessage[]): ChatMessage[] =>
       assistantName
@@ -12362,7 +12451,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       },
     ];
     if (!t) return stamp(fallback);
-    const items = stamp(timelineEnd(t, Date.now()).items);
+    const items = stamp(timelineEnd(t, Date.now(), outcome).items);
     if (items.length === 0) return assistantText ? stamp(fallback) : [];
     if (citations.length === 0) return items;
     let lastAssistant = -1;
@@ -12618,6 +12707,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     return reply("subscribed");
   }
 
+  /** The last turn that was refused because no class is open. */
+  private classClosedTurn?: string;
+
+  /** The folder of the current activity, or the open one. */
+  private workFolder(): string | undefined {
+    return activityConnections(this.context)?.current?.workspace ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  }
+
   /**
    * Turn raw errors into kid-friendly messages and recovery actions. The kid
    * must never see raw JSON. Expired/missing token → auto-reopen the token
@@ -12633,8 +12730,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // transport can also throw AbortError (for example on timeout), and still
     // needs a terminal error so the user can recover instead of waiting forever.
     if (current?.signal?.aborted) return;
+    const over = await classClosedEvidence(err, current?.profile ?? this.cachedProfile, current);
+    if (current?.signal?.aborted) return;
     // Optional call: tests drive handleSendError with a bare `this` that has no problem reporting.
-    this.noteSendFailure?.(err, current);
+    // A class that is over or not open is no fault: nothing is recorded and no report is offered.
+    if (!over) this.noteSendFailure?.(err, current);
+    else this.classClosedTurn = streamId;
     // REQ-CGP-LEARN-13 — a moderation block (either runtime) is drawn as a calm inline notice, not the
     // red card: the Service's own sentence, no retry, no OS notification or sound. The 109/1388 help
     // lines join it only for a self_harm block on a seat whose profile turned them on (DEC-LEARN-13a).
@@ -12644,16 +12745,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const requestId = err instanceof ModerationBlockError ? err.requestId : undefined;
       if (requestId) this.lastRequestId = requestId;
       const safetyNotice = safetyNoticeView(block, { helpLines: helpLinesEnabled(profile), audience: profileAudience(profile) });
-      await this.post({ type: "streamError", streamId, error: block.message, safetyNotice, retry: false, ...(requestId ? { requestId } : {}) });
+      await this.post({ type: "streamError", streamId, error: safetyNotice.message, safetyNotice, retry: false, ...(requestId ? { requestId } : {}) });
       return;
     }
     // REQ-KNOW-68: classify evidence before prose-only legacy notices. Preserve the seat
     // before expired-code cleanup can remove its profile. All runtimes enter here.
     const statusProfile = current?.profile ?? this.cachedProfile;
     const audience = statusProfile?.activity_kind === "classroom" ? "classroom" : profileAudience(statusProfile);
-    const evidence = err instanceof ProxyAuthError || err instanceof ProxyTransportError
-      ? { ...err.evidence, ...(err instanceof ProxyAuthError ? { kind: err.kind } : {}) }
-      : err && typeof err === 'object' ? {status:(err as FailureEvidence).status,...(err as {evidence?:FailureEvidence}).evidence} : {};
+    const evidence = over ?? sendEvidence(err);
     // REQ-STUDIO-MAS-FREE-START — a free seat that ended over the proxy reads the same calm notices as on the agent SDK path below.
     const freeOver = isFreeSeat(statusProfile) ? freeProxyEnding(err) : null;
     if (freeOver) {
@@ -12663,9 +12762,16 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         activityUnavailable: { cause: freeOver === "daily_cap" ? "exhausted" : freeOver, audience, ...(freeOver === "daily_cap" || freeRefillPending(statusProfile?.trial?.refills_at) ? { reopens: "midnight" as const } : {}) }, requestId, retry: false });
       return;
     }
+    // #3302 — an account seat's month or day is used up: not a broken turn. Class seats keep their own answer.
+    const accountOver = audience === "solo" ? accountAllowanceEnding(err) : null;
+    if (accountOver) {
+      const activityUnavailable = { cause: "exhausted" as const, audience, account: true as const, ...accountOver }, copy = reopensCopy(activityUnavailable)!;
+      await this.post({ type: "streamError", streamId, error: `${copy.headline}. ${copy.body}`, activityUnavailable, retry: false });
+      return;
+    }
     // #5316 — "not now": the 90 s end, or in a class the AI provider's own rate limit over the proxy path. Neither is a limit of the seat.
     const notNow = err instanceof TurnDelayError || (statusProfile?.activity_kind === "classroom" && isProviderRateLimit(evidence));
-    const unavailable = err instanceof SdkGatewayAuthError && current?.profile?.pass ? null : notNow ? { cause: "outage" as const, audience } : activityFailure(evidence, audience);
+    const unavailable = err instanceof SdkGatewayAuthError && current?.profile?.pass ? null : notNow ? { cause: "outage" as const, audience } : withFiles(activityFailure(evidence, audience), this.workFolder?.());
     // UX W4 — an overloaded (529), timed-out or stalled turn may be sent again; account and pass errors may not.
     const retryable = notNow || (!(err instanceof ProxyAuthError) && isRetryableStreamError(err, evidence, unavailable));
     const named = retryable && err instanceof ProxyTransportError && err.retryAfterSeconds !== undefined ? { retryAfterSeconds: err.retryAfterSeconds } : {};
@@ -13456,6 +13562,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.instructorSeat = instructorSeat;
       this.onCoachSurfaceChanged?.();
     }
+    // #5479 — the palette's return command follows this decision. Here, not in postConfig: a start with a stored issuer
+    // decides the seat with no chat view (decideInstructorSeatWithoutView), and the palette must have it there too.
+    if (seatGen === this.instructorSeatGen) publishInstructorSeatContext(instructorSeat);
     this.doctor?.syncSeat?.();
     // #3597 — the release app's instructor CLI gate (re-checked only when its inputs change).
     await refreshReleaseGate(this as unknown as ReleaseGateHost, isInstructor, panelMode);
@@ -13499,13 +13608,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   /**
    * The instructor decision once, with no chat view (#4548 return, chalk#193 start with a stored issuer). The Chalk
    * contract activates only when the decision is the instructor seat. It posts nothing to the webview.
+   * Returns whether the decision is the instructor seat.
    */
-  async decideInstructorSeatWithoutView(): Promise<void> {
+  async decideInstructorSeatWithoutView(): Promise<boolean> {
     const seatGen = this.instructorSeatGen = (this.instructorSeatGen ?? 0) + 1;
     const token = await this.context.secrets.get(TOKEN_KEY);
     const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
     const issuerToken = await resolveInstructorTokenFromSecrets(this.context.secrets);
-    await this.refreshInstructorSeat({ token, issuerToken, profile: this.cachedProfile ?? null, seatGen, proxyUrl });
+    return (await this.refreshInstructorSeat({ token, issuerToken, profile: this.cachedProfile ?? null, seatGen, proxyUrl })).instructorSeat;
   }
 
   private async postConfig(): Promise<void> {
@@ -13554,7 +13664,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
     }
     // #4936 — the learner-mode header: local state only (the stored choice), never a Lab call.
-    const learnerSeatLabel = learnerSeatLabelFor({ studentSeat: panelMode === "student", storedChoice: readSeatChoice(this.context.globalState, this.accountIdSource?.()) });
+    // The 학생 모드 · 이용권 header names an account pass: a choice made with no account (#5424) does not draw it.
+    const seatAccount = this.accountIdSource?.();
+    const learnerSeatLabel = learnerSeatLabelFor({ studentSeat: panelMode === "student", storedChoice: seatAccount ? readSeatChoice(this.context.globalState, seatAccount) : undefined });
     await this.prepareTaskWorkspace?.(isInstructor);
     if (scope !== activityConnections(this.context)?.scope) return;
     const taskStore = this.currentTaskStore?.();
@@ -13598,6 +13710,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.currentClassNoticeId = visibleClassWindow?.noticeId;
     // #4048 — the rehearsal band and its palette item follow the same signal: a rehearsal seat only.
     const seatBand = await this.rehearsalSeatBand();
+    // REQ-H17 — a child's seat: the sentence for the screens, and no report command in the palette.
+    const reportInstead = await this.reportInstead(profile);
+    if (reportInstead) this.problemForm?.finish(null); // a form opened before the seat was known sends nothing
+    void (async () => vscode.commands.executeCommand("setContext", "hypeproof-chat.reportInstead", reportInstead !== null))().catch(() => undefined);
     void (async () => vscode.commands.executeCommand("setContext", "hypeproofChat.rehearsalSeat", seatBand))().catch(() => undefined);
     // #4501 — a subscription rehearsal seat in a window with no rehearsal code: say so once (uploads and the report need the code).
     const codeInWindow = !!(await this.context.secrets.get(TOKEN_KEY).then(v => v, () => undefined));
@@ -13625,6 +13741,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         hasToken: !!token,
         workTakeawayEnabled: vscode.workspace.getConfiguration('hypeproofChat').get<boolean>('workTakeawayEnabled', false),
         // GRD-24 — the always-visible guardian notice on a child seat.
+        ...(reportInstead ? { reportInstead } : {}),
         ...(childGuardianNotice(profile) ? { guardianNotice: childGuardianNotice(profile) } : {}),
         ...(taskView ? { taskWorkspace: taskView } : {}),
         // CGP-KNOW-R-029 — whether this seat may open a "기록 없이 묻기" task (fail closed: adult personal seats only).
@@ -13635,7 +13752,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           activityDraft:taskStore && !taskView?.error ? taskStore.getDraft() : this.context.workspaceState.get('hps.activity.draft.'+activity.id,emptyActivityDraft())} : {}),
         // AE-01 (#554) — every mount and reconnect starts from the goal stored for THIS lesson revision and activity.
         studentGoal: goalViewOf(profile?.lesson, scope ?? null, this.context.workspaceState.get<unknown>(STUDENT_GOAL_KEY)),
-        activityUnavailable: this.opsHold ? {cause:this.opsHold === 'paused' ? 'paused' : 'forbidden',audience:'classroom'} : this.lastProfileFailure ? activityFailure(this.lastProfileFailure, activity ? seatAudience(activity) : profileAudience(profile)) ?? (this.lastProfileFailure.reason === 'network' ? {cause:'outage',audience:activity ? seatAudience(activity) : profileAudience(profile)} : undefined) : undefined,
+        activityUnavailable: this.opsHold ? {cause:this.opsHold === 'paused' ? 'paused' : 'forbidden',audience:'classroom'} : this.lastProfileFailure ? withFiles(activityFailure(this.lastProfileFailure, activity ? seatAudience(activity) : profileAudience(profile)), this.workFolder?.()) ?? (this.lastProfileFailure.reason === 'network' ? {cause:'outage',audience:activity ? seatAudience(activity) : profileAudience(profile)} : undefined) : undefined,
         access:this.accessState,
         localSubscription:!!local,
         cohortSettings: !local && !isInstructor && profile &&

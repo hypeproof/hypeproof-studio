@@ -96,7 +96,7 @@ t("the steer stops through the existing Stop path (App.cancel â†’ cancelStream â
   // exercise the actual handler, rather than requiring one exact first line.
   const cancel = host.slice(host.indexOf('case "cancelStream":'), host.indexOf('case "cancelStream":') + 400);
   ok(cancel.includes('this.activeStreams.get(msg.streamId)?.abort();'), "host aborts the ordinary stream");
-  ok(/const finalSpoolStatus = ctrl\.signal\.aborted \? "aborted" : spoolStatus;\s*this\.finishNotifier\.turnEnded\(\{[^}]*?\bstatus: finalSpoolStatus/.test(host), "finish notice reads the abort");
+  ok(/const finalSpoolStatus = ctrl\.signal\.aborted \? "aborted" : spoolStatus;\s*this\.finishNotifier\.turnEnded\(\{[^}]*?\bstatus: safetyStop \? "aborted" : finalSpoolStatus/.test(host), "finish notice reads the abort");
   const panel = readFileSync("webview-ui/src/ChatPanel.tsx", "utf8");
   ok(/steerPress\(/.test(panel) && /props\.onCancel\(\)/.test(panel.slice(panel.indexOf("steerPress("), panel.indexOf("steerPress(") + 900)), "the steer press calls the panel's onCancel");
   ok(!/postToHost\(\{\s*type:\s*["']sendMessage/.test(panel), "ChatPanel never posts a turn itself");

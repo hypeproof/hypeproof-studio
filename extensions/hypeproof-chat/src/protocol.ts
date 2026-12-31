@@ -248,6 +248,8 @@ export interface ChatConfig {
   workTakeawayEnabled?: boolean;
   /** GRD-24 — host-computed (childProfile.ts): the always-visible guardian notice on a child seat. */
   guardianNotice?: string;
+  /** REQ-H17 — host-computed (childSeatReport.ts): the sentence a child's seat shows where a report button would stand. */
+  reportInstead?: string;
   coach: CoachInfo;
   profile: ResolvedProfile | null;
   update?: UpdateOffer | null;             // #72 — auto-update banner state
@@ -968,7 +970,7 @@ export type WebviewMessage = (
   | { type: "materialReport"; stepId: string; reason: import("./lessonFocus").MaterialReportReason }
   // #751 G2 — rehearsal only: what the panel DREW for each step, read back from the rendered DOM. The host adds App identity and sends it.
   | { type: "rehearsalSend"; steps: import("./lessonFocus").RenderedStep[]; mission?: import("./lessonFocus").RenderedMission; checklist?: unknown }
-  | { type: "rehearsalSeatEnd" }
+  | { type: "rehearsalSeatEnd"; confirmed?: boolean }
   // AE-01 (#554) — the learner saves their own goal and completion criteria for the lesson revision `lesson` (sha256),
   // starting from revision `base`; `requestId` is the sending view's id for the save. Only these fields are read; the
   // lesson's own criteria are never part of it.
@@ -1092,7 +1094,7 @@ export type HostMessage = (
   | {type:'writeApprovalPrompt';prompt:import('./writeApprovalPrompt').WriteApprovalPrompt|null}
   | {type:'folderConsentPrompt';prompt:import('./folderConsentPrompt').FolderConsentPrompt|null}
   | { type: "problemReportForm"; form: import("./problemReport").ProblemReportFormView | null }
-  | { type: "problemReportOffer"; offer: { reason: import("./problemReport").OfferReason } | null }
+  | { type: "problemReportOffer"; offer: { reason: import("./problemReport").OfferReason; /** REQ-H17 — a child's seat: this sentence, and nothing to send. */ instead?: string } | null }
   /** REQ-STUDIO-DOCTOR — one quiet line for a failing check (null hides it). */
   | { type: "doctorNotice"; notice: import("./studioDoctor").DoctorNotice | null }
   | {type:'outboundPrompt';prompt:import('./outboundApproval').AnyOutboundPrompt|null}
@@ -1130,7 +1132,7 @@ export type HostMessage = (
   | { type: 'probeVoiceCapability'; probeId: string }
   // `capabilityModel` travels WITH the findings: the screen labels each key in
   // the model that key belongs to, and a stored record may be either one.
-  | { type: 'observationState'; capabilityModel?: string; assessedEventCount?: number; learningPath?: {title:string;url:string;reason:string} | null; batch: import('./nativeObservationContract').ObservationBatch | null; error: string | null; findings?: import('./nativeObservationContract').ObservationFinding[] }
+  | { type: 'observationState'; guidance?: string; capabilityModel?: string; assessedEventCount?: number; learningPath?: {title:string;url:string;reason:string} | null; batch: import('./nativeObservationContract').ObservationBatch | null; error: string | null; findings?: import('./nativeObservationContract').ObservationFinding[] }
   /**
    * SX-14·15·17 — the learning state the host computed. **The webview does not
    * recompute it** (design §정보 구조 "호스트·웹뷰·워커의 경계"). The disabled
@@ -1142,6 +1144,7 @@ export type HostMessage = (
   | { type: "config"; config: ChatConfig }
   /** #751 G2 — the learner's saved work-surface entries for the lesson `sha256` (read from this device), and the rehearsal result. */
   | { type: "lessonWorkState"; sha256: string; work: Record<string, import("./lessonFocus").StepWork> }
+  | { type: "rehearsalLeaveConfirm" }
   | { type: "rehearsalState"; state: "sending" | "sent" | "error"; verdict?: string; reasons?: string[]; message?: string }
   /**
    * CGP-LEARN-R-011 — what the Service did with a material report: `sent` (accepted), `already` (it already holds this
