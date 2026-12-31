@@ -118,6 +118,14 @@ try {
     await assert.rejects(install(), /changed/); assert.equal(launched.length, count);
     fs.writeFileSync(file, before);
   }
+  // REQ-I24: the setting can be switched off while the files are being checked, up to the start of the installer.
+  for (const [asked, answers, starts] of [[false, [true, false], false], [false, [true, true], true], [true, [false, false], true]]) {
+    fs.rmSync(path.join(root, 'state/handoff/installer-pid.json'), { force: true });
+    store.stage('darwin', script, [app], '0.1.51', undefined, asked); const before = launched.length, left = [...answers];
+    const result = await store.install(() => true, () => true, async (...args) => { launched.push(args); return 2147483647; }, { automatic: () => left.shift() ?? answers.at(-1) });
+    assert.equal(result, starts); assert.equal(launched.length - before, starts ? 1 : 0);
+    assert.equal(store.waiting() !== null, !starts, 'a version that was not installed is kept');
+  }
   stage(); fs.symlinkSync('version', path.join(app, 'link')); // new entry invalidates the fingerprint
   await assert.rejects(install(), /changed/);
   stage(); fs.unlinkSync(path.join(app, 'link')); fs.symlinkSync('other', path.join(app, 'link'));
