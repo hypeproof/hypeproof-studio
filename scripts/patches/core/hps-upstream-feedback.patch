@@ -1,0 +1,152 @@
+Studio REQ-I25: the editor's upstream report form is off; Studio has its own report form.
+product.json carries no .reportIssueUrl (scripts/apply-product-overrides.sh), so the editor registers no menu or command-list entry for the form. This patch closes the callers that open it directly: the troubleshooting flow, the running-extensions list, the signature-check dialog, the extension bisect and the quick access entry. The command ids stay registered without an effect, so their callers go on.
+Hand-maintained: edit by applying to scripts/patches/core/upstream, then write git diff back under this header.
+
+diff --git a/src/vs/workbench/contrib/extensions/browser/extensionsActions.ts b/src/vs/workbench/contrib/extensions/browser/extensionsActions.ts
+index 68d862c0..b91dadd4 100644
+--- a/src/vs/workbench/contrib/extensions/browser/extensionsActions.ts
++++ b/src/vs/workbench/contrib/extensions/browser/extensionsActions.ts
+@@ -190,13 +190,13 @@ export class PromptExtensionInstallFailureAction extends Action {
+ 				buttons: [{
+ 					label: localize('learn more', "Learn More"),
+ 					run: () => this.openerService.open('https://code.visualstudio.com/docs/editor/extension-marketplace#_the-extension-signature-cannot-be-verified-by-vs-code')
+-				}, {
++				}, ...(this.productService.reportIssueUrl ? [{
+ 					label: localize('report issue', "Report Issue"),
+ 					run: () => this.workbenchIssueService.openReporter({
+ 						issueTitle: localize('report issue title', "Extension Signature Verification Failed: {0}", this.extension.displayName),
+ 						issueBody: localize('report issue body', "Please include following log `F1 > Open View... > Shared` below.\n\n")
+ 					})
+-				}, {
++				}] : []), {
+ 					label: localize('install donot verify', "Install Anyway (Don't Verify Signature)"),
+ 					run: () => {
+ 						const installAction = this.instantiationService.createInstance(InstallAction, { ...this.options, donotVerifySignature: true, });
+diff --git a/src/vs/workbench/contrib/extensions/electron-browser/runtimeExtensionsEditor.ts b/src/vs/workbench/contrib/extensions/electron-browser/runtimeExtensionsEditor.ts
+index ac1b7ad2..092103ba 100644
+--- a/src/vs/workbench/contrib/extensions/electron-browser/runtimeExtensionsEditor.ts
++++ b/src/vs/workbench/contrib/extensions/electron-browser/runtimeExtensionsEditor.ts
+@@ -24,6 +24,7 @@ import { IInstantiationService, ServicesAccessor, createDecorator } from '../../
+ import { ILabelService } from '../../../../platform/label/common/label.js';
+ import { INotificationService } from '../../../../platform/notification/common/notification.js';
+ import { IV8Profile, Utils } from '../../../../platform/profiling/common/profiling.js';
++import product from '../../../../platform/product/common/product.js';
+ import { IStorageService } from '../../../../platform/storage/common/storage.js';
+ import { ITelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
+ import { IThemeService } from '../../../../platform/theme/common/themeService.js';
+@@ -116,14 +117,14 @@ export class RuntimeExtensionsEditor extends AbstractRuntimeExtensionsEditor {
+ 	}
+ 
+ 	protected _createSlowExtensionAction(element: IRuntimeExtension): Action | null {
+-		if (element.unresponsiveProfile) {
++		if (product.reportIssueUrl && element.unresponsiveProfile) {
+ 			return this._instantiationService.createInstance(SlowExtensionAction, element.description, element.unresponsiveProfile);
+ 		}
+ 		return null;
+ 	}
+ 
+ 	protected _createReportExtensionIssueAction(element: IRuntimeExtension): Action | null {
+-		if (element.marketplaceInfo) {
++		if (product.reportIssueUrl && element.marketplaceInfo) {
+ 			return this._instantiationService.createInstance(ReportExtensionIssueAction, element.description);
+ 		}
+ 		return null;
+diff --git a/src/vs/workbench/contrib/issue/browser/issueTroubleshoot.ts b/src/vs/workbench/contrib/issue/browser/issueTroubleshoot.ts
+index 5b019f38..7e84fe06 100644
+--- a/src/vs/workbench/contrib/issue/browser/issueTroubleshoot.ts
++++ b/src/vs/workbench/contrib/issue/browser/issueTroubleshoot.ts
+@@ -6,6 +6,7 @@
+ import { localize, localize2 } from '../../../../nls.js';
+ import { IExtensionManagementService } from '../../../../platform/extensionManagement/common/extensionManagement.js';
+ import { ExtensionType } from '../../../../platform/extensions/common/extensions.js';
++import product from '../../../../platform/product/common/product.js';
+ import { IProductService } from '../../../../platform/product/common/productService.js';
+ import { IWorkbenchIssueService } from '../common/issue.js';
+ import { Disposable } from '../../../../base/common/lifecycle.js';
+@@ -345,7 +346,8 @@ class IssueTroubleshootUi extends Disposable {
+ 
+ Registry.as<IWorkbenchContributionsRegistry>(Extensions.Workbench).registerWorkbenchContribution(IssueTroubleshootUi, LifecyclePhase.Restored);
+ 
+-registerAction2(class TroubleshootIssueAction extends Action2 {
++// HypeProof Studio: this flow ends in the upstream report form, so it goes with it.
++product.reportIssueUrl && registerAction2(class TroubleshootIssueAction extends Action2 {
+ 	constructor() {
+ 		super({
+ 			id: 'workbench.action.troubleshootIssue.start',
+diff --git a/src/vs/workbench/contrib/issue/common/issue.contribution.ts b/src/vs/workbench/contrib/issue/common/issue.contribution.ts
+index 0c1effb4..c2b9cf96 100644
+--- a/src/vs/workbench/contrib/issue/common/issue.contribution.ts
++++ b/src/vs/workbench/contrib/issue/common/issue.contribution.ts
+@@ -79,6 +79,10 @@ export class BaseIssueContribution extends Disposable implements IWorkbenchContr
+ 		}
+ 
+ 		if (!productService.reportIssueUrl) {
++			// HypeProof Studio: no upstream report form. Callers of the command go on without it.
++			for (const id of [OpenIssueReporterActionId, OpenIssueReporterApiId]) {
++				this._register(CommandsRegistry.registerCommand({ id, handler: () => { } }));
++			}
+ 			return;
+ 		}
+ 
+diff --git a/src/vs/workbench/contrib/issue/electron-browser/issue.contribution.ts b/src/vs/workbench/contrib/issue/electron-browser/issue.contribution.ts
+index 391b9333..6f49db27 100644
+--- a/src/vs/workbench/contrib/issue/electron-browser/issue.contribution.ts
++++ b/src/vs/workbench/contrib/issue/electron-browser/issue.contribution.ts
+@@ -42,6 +42,8 @@ class NativeIssueContribution extends BaseIssueContribution {
+ 
+ 		if (productService.reportIssueUrl) {
+ 			this._register(registerAction2(ReportPerformanceIssueUsingReporterAction));
++		} else {
++			return; // HypeProof Studio: no upstream report form, so no quick access entry for it either
+ 		}
+ 
+ 		let disposable: IDisposable | undefined;
+diff --git a/src/vs/workbench/contrib/issue/electron-browser/issueService.ts b/src/vs/workbench/contrib/issue/electron-browser/issueService.ts
+index 7587d24a..146ab08a 100644
+--- a/src/vs/workbench/contrib/issue/electron-browser/issueService.ts
++++ b/src/vs/workbench/contrib/issue/electron-browser/issueService.ts
+@@ -9,6 +9,7 @@ import { IExtensionManagementService } from '../../../../platform/extensionManag
+ import { ExtensionType } from '../../../../platform/extensions/common/extensions.js';
+ import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
+ import { buttonBackground, buttonForeground, buttonHoverBackground, foreground, inputActiveOptionBorder, inputBackground, inputBorder, inputForeground, inputValidationErrorBackground, inputValidationErrorBorder, inputValidationErrorForeground, scrollbarSliderActiveBackground, scrollbarSliderHoverBackground, textLinkActiveForeground, textLinkForeground } from '../../../../platform/theme/common/colorRegistry.js';
++import product from '../../../../platform/product/common/product.js';
+ import { IColorTheme, IThemeService } from '../../../../platform/theme/common/themeService.js';
+ import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
+ import { SIDE_BAR_BACKGROUND } from '../../../common/theme.js';
+@@ -33,6 +34,9 @@ export class NativeIssueService implements IWorkbenchIssueService {
+ 	) { }
+ 
+ 	async openReporter(dataOverrides: Partial<IssueReporterData> = {}): Promise<void> {
++		if (!product.reportIssueUrl) {
++			return; // HypeProof Studio: no upstream report form
++		}
+ 		const extensionData: IssueReporterExtensionData[] = [];
+ 		try {
+ 			const extensions = await this.extensionManagementService.getInstalled();
+diff --git a/src/vs/workbench/services/extensionManagement/browser/extensionBisect.ts b/src/vs/workbench/services/extensionManagement/browser/extensionBisect.ts
+index 940a4e0c..7dea9ac1 100644
+--- a/src/vs/workbench/services/extensionManagement/browser/extensionBisect.ts
++++ b/src/vs/workbench/services/extensionManagement/browser/extensionBisect.ts
+@@ -302,18 +302,19 @@ registerAction2(class extends Action2 {
+ 
+ 		} else {
+ 			// DONE and identified extension
++			const canReport = !!productService.reportIssueUrl; // HypeProof Studio: no upstream report form
+ 			const res = await dialogService.confirm({
+ 				type: Severity.Info,
+ 				message: localize('done.msg', "Extension Bisect"),
+-				primaryButton: localize({ key: 'report', comment: ['&& denotes a mnemonic'] }, "&&Report Issue & Continue"),
+-				cancelButton: localize('continue', "Continue"),
++				primaryButton: !canReport ? localize('continue', "Continue") : localize({ key: 'report', comment: ['&& denotes a mnemonic'] }, "&&Report Issue & Continue"),
++				cancelButton: canReport ? localize('continue', "Continue") : undefined,
+ 				detail: localize('done.detail', "Extension Bisect is done and has identified {0} as the extension causing the problem.", done.id),
+ 				checkbox: { label: localize('done.disbale', "Keep this extension disabled"), checked: true }
+ 			});
+ 			if (res.checkboxChecked) {
+ 				await extensionEnablementService.disableExtension({ id: done.id }, undefined);
+ 			}
+-			if (res.confirmed) {
++			if (res.confirmed && canReport) {
+ 				await commandService.executeCommand('workbench.action.openIssueReporter', done.id);
+ 			}
+ 		}
