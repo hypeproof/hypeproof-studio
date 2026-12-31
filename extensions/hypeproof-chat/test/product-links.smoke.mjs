@@ -67,7 +67,7 @@ const REL = {
   service: "src/vs/workbench/contrib/issue/electron-browser/issueService.ts",
   troubleshoot: "src/vs/workbench/contrib/issue/browser/issueTroubleshoot.ts",
   running: "src/vs/workbench/contrib/extensions/electron-browser/runtimeExtensionsEditor.ts",
-  install: "src/vs/workbench/contrib/extensions/browser/extensionsActions.ts",
+  slow: "src/vs/workbench/contrib/extensions/electron-browser/extensionsSlowActions.ts",
   bisect: "src/vs/workbench/services/extensionManagement/browser/extensionBisect.ts",
 };
 
@@ -78,14 +78,14 @@ async function ways(root, product) {
   const settings = { getValue: () => true, onDidChangeConfiguration: (f) => { settings.changed = f; } };
   const accessorOf = (stand, services) => ({ get: (id) => Object.entries(services).find(([name]) => stand(name) === id)?.[1] ?? assert.fail("a service this test does not know") });
 
+  const commands = new Map();
   { // menu, command list and the command itself
-    const menus = [], commands = new Map();
+    const menus = [];
     const { BaseIssueContribution } = load(root, REL.common, { ...text, MenuRegistry: { appendMenuItem: (menu, item) => menus.push(item) }, CommandsRegistry: { registerCommand: (c) => commands.set(c.id, c.handler) } });
     new BaseIssueContribution(product, { getValue: () => true });
     if (menus.length) open.push("menu and command list");
     const command = commands.get("workbench.action.openIssueReporter");
-    if (!command) open.push("callers of the command fail");
-    else command({ get: () => ({ openReporter: () => open.push("command") }) });
+    command?.({ get: () => ({ openReporter: () => open.push("command") }) });
   }
   { // performance report and quick access
     const actions = [];
@@ -115,28 +115,28 @@ async function ways(root, product) {
     if (editor._createReportExtensionIssueAction({ marketplaceInfo: {} })) open.push("running extensions: report");
     if (editor._createSlowExtensionAction({ unresponsiveProfile: {} })) open.push("running extensions: slow");
   }
-  { // the dialog of a failed signature check
-    const code = new Proxy({}, { get: (_, p) => p });
-    const { PromptExtensionInstallFailureAction } = load(root, REL.install, { ...text, ExtensionManagementErrorCode: code, isCancellationError: () => false, isWeb: false, isNative: true, getErrorMessage: String });
-    let buttons;
-    const action = Object.assign(Object.create(PromptExtensionInstallFailureAction.prototype), { productService: product, extension: { displayName: "x" }, error: { name: "SignatureVerificationInternal" }, logService: { error() {} }, dialogService: { prompt: async (d) => { buttons = d.buttons.map((b) => b.label); } } });
-    await action.run();
-    assert.deepEqual(buttons.filter((b) => b !== "Report Issue"), ["Learn More", "Install Anyway (Don't Verify Signature)"], "the other choices stay");
-    if (buttons.includes("Report Issue")) open.push("signature check");
+  { // an extension that blocks the editor: the lookup of its issue page, and the button
+    let requests = 0;
+    const { createSlowExtensionAction, stand } = load(root, REL.slow, { ...text, product, URI: { parse: (u) => ({ with: () => ({ toString: () => new URL(u).origin }) }) }, CancellationToken: {}, asText: async () => '{"total_count":0}' });
+    const accessor = accessorOf(stand, { IRequestService: { request: async () => { requests++; return {}; } }, IInstantiationService: { createInstance: () => ({}) } });
+    const action = await createSlowExtensionAction(accessor, { bugs: { url: "https://github.com/o/r/issues" } }, {});
+    if (requests) open.push("slow extension: request");
+    if (action) open.push("slow extension: button");
   }
-  { // the end of the extension bisect
+  { // the end of the extension bisect, with the command as registered above
     const actions = [];
     const { stand } = load(root, REL.bisect, { ...text, registerAction2: (a) => actions.push(a) });
-    let dialog, reset = 0;
+    let disabled, reset = 0;
     const accessor = accessorOf(stand, {
-      IHostService: { reload() {} }, IDialogService: { confirm: async (d) => { dialog = d; return { confirmed: true, checkboxChecked: false }; } }, IProductService: product,
-      "createDecorator()": { isActive: true, next: async () => ({ id: "a.b", bad: false }), reset: async () => { reset++; } }, IWorkbenchExtensionEnablementService: {},
-      ICommandService: { executeCommand: async () => { open.push("bisect"); } }, IExtensionEnablementService: {}, IGlobalExtensionEnablementService: {},
+      IHostService: { reload() {} }, IDialogService: { confirm: async () => ({ confirmed: true, checkboxChecked: true }) }, IProductService: product,
+      "createDecorator()": { isActive: true, next: async () => ({ id: "a.b", bad: false }), reset: async () => { reset++; } }, 
+      ICommandService: { executeCommand: async (id) => { if (!commands.has(id)) throw new Error(`command '${id}' not found`); } },
+      IGlobalExtensionEnablementService: { disableExtension: async (e) => { disabled = e.id; } },
     });
     const next = Object.create(actions.map((A) => A.prototype).find((p) => typeof p._checkForBad === "function"));
-    await next.run(accessor, false);
-    assert.equal(reset, 1, "the bisect ends");
-    if (/Report/.test(dialog.primaryButton)) open.push("bisect button");
+    await next.run(accessor, false).catch(() => {});
+    assert.equal(disabled, "a.b", "the extension it found is switched off");
+    if (reset !== 1) open.push("bisect does not end");
   }
   return open;
 }
@@ -167,10 +167,10 @@ try {
   execFileSync("git", ["init", "-q"], { cwd: patched });
   execFileSync("git", ["apply", "--ignore-whitespace", path.join(repo, "scripts/patches/core/hps-upstream-feedback.patch")], { cwd: patched, stdio: "pipe" });
   const with_ = { nameLong: "Studio", nameShort: "Studio", reportIssueUrl: "https://example.invalid/new" }, without = { nameLong: "Studio", nameShort: "Studio" };
-  const all = ["menu and command list", "command", "performance report", "quick access", "form", "troubleshooting", "running extensions: report", "running extensions: slow", "signature check", "bisect", "bisect button"];
+  const all = ["menu and command list", "command", "performance report", "quick access", "form", "troubleshooting", "running extensions: report", "running extensions: slow", "slow extension: request", "slow extension: button"];
   assert.deepEqual(await ways(patched, without), [], "no way to the form is open");
   assert.deepEqual(await ways(patched, with_), all, "control: with an address the patched code is as before");
-  assert.deepEqual(await ways(upstream, without), ["callers of the command fail", "quick access", "form", "troubleshooting", "running extensions: report", "running extensions: slow", "signature check", "bisect", "bisect button"], "control: without the patch these stay open");
+  assert.deepEqual(await ways(upstream, without), ["quick access", "form", "troubleshooting", "running extensions: report", "running extensions: slow", "slow extension: request", "slow extension: button", "bisect does not end"], "control: without the patch these stay open");
   console.log("product-links: OK");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
