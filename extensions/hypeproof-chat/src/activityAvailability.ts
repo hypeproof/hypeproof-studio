@@ -11,8 +11,12 @@ export const ACCOUNT_OR_PASS_CAUSES: readonly ActivityCause[] = ['auth', 'expire
 export const CLASS_CLOSED_CAUSES: readonly ActivityCause[] = ['class_over', 'class_closed'];
 /** The way on when no class is open: the same class can open again, and this seat then goes on without a new code. */
 export const CLASS_REOPENS_COPY = "수업이 다시 열리면 '상태 다시 확인'을 눌러 주세요.";
-/** `reopens` — set only when the host knows that this seat's free use opens again at midnight (#2442). */
-export interface ActivityUnavailable { cause: ActivityCause; audience: 'solo' | 'classroom'; reopens?: 'midnight'; /** The work folder holds files: only then the screen says that they are still here. */ files?: true }
+/**
+ * `reopens` — set only when the host knows when this seat opens again: a free seat at midnight (#2442), or an account
+ * seat (`account`, invited or super) at midnight or on the 1st (#3302). `reopensAt` (epoch ms) is that moment for an
+ * account seat, whose next credential already carries the new amount: the screen gives the message box back then.
+ */
+export interface ActivityUnavailable { cause: ActivityCause; audience: 'solo' | 'classroom'; reopens?: 'midnight' | 'next_month'; account?: true; reopensAt?: number; /** The work folder holds files: only then the screen says that they are still here. */ files?: true }
 export interface FailureEvidence { status?: number; code?: string; type?: string; kind?: string }
 export function responseEvidence(status: number, body: string): FailureEvidence {
   let error: unknown;
@@ -89,3 +93,18 @@ export const ACTIVITY_CAUSE_HEADLINE: Record<ActivityCause, string> = {
   outage: '서비스에 연결하지 못했습니다',
   limited: 'AI 요청이 잠시 제한되었습니다',
 };
+/** #3302: a used-up amount that comes back by itself says when, and names no support. Personal seats only. */
+/** The box comes back a little after the reset, so that a computer clock running ahead does not ask for the old amount. */
+export const REOPEN_GRACE_MS = 60_000;
+export interface ReopensCopy { headline: string; body: string; again: string }
+const KEPT = '만든 파일과 대화는 그대로 있어요.';
+const AFTER_MIDNIGHT = '밤 12시가 지난 뒤 Studio를 다시 열어 주세요.';
+export const REOPENS_COPY: Record<'free' | 'day' | 'month', ReopensCopy> = {
+  free: { headline: '오늘 무료 사용량을 다 썼어요', body: `밤 12시(한국 시간)에 다시 채워져요. ${KEPT}`, again: AFTER_MIDNIGHT },
+  day: { headline: '오늘 사용량을 다 썼어요', body: `밤 12시(한국 시간)부터 다시 쓸 수 있어요. ${KEPT}`, again: AFTER_MIDNIGHT },
+  month: { headline: '이번 달 사용량을 다 썼어요', body: `다음 달 1일 0시(한국 시간)부터 다시 쓸 수 있어요. ${KEPT}`, again: '다음 달 1일에 Studio를 다시 열어 주세요.' },
+};
+export function reopensCopy(status: ActivityUnavailable): ReopensCopy | null {
+  if (status.audience !== 'solo' || !status.reopens) return null;
+  return status.reopens === 'next_month' ? REOPENS_COPY.month : status.account ? REOPENS_COPY.day : REOPENS_COPY.free;
+}

@@ -331,7 +331,8 @@ function reducer(state: State, action: Action): State {
         errorRunbookUrl: null,
         trialEndCard: null,
         safetyNotice: null,
-        lastOutcome: action.dismissed ? state.lastOutcome : action.failed ? "error" : "done",
+        // #3302: once the used-up amount has come back, the header stops saying that it is used up.
+        lastOutcome: action.dismissed ? (Date.now() >= (state.activityUnavailable?.reopensAt ?? Infinity) ? null : state.lastOutcome) : action.failed ? "error" : "done",
       };
     case "streamStopped":
       // #497 — 턴이 완주한 게 아니라 사용자가 끊은 것. streamEnd 와 같은 상태

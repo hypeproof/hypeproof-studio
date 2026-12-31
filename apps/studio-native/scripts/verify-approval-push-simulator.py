@@ -9,9 +9,9 @@ Steps, each a separate CI step so the log shows where time goes and where a hang
 No argument runs all four in order, for local use.
 
 Two more steps cache a simulator that has already booted once (#4432):
-  seed     (separate CI job on main) create, boot, wait until the first-boot work has
-           stopped, time one speechVoices() call on it (ios-speech-probe.swift; recorded
-           only), shut down, and archive the device folder for actions/cache
+  seed     (separate CI job, before the approval push job) create, boot, wait until the
+           first-boot work has stopped, time one speechVoices() call on it
+           (ios-speech-probe.swift; recorded only), shut down, and archive the device folder for actions/cache
   restore  (approval push job, before any simctl call) unpack a cached device into the
            CoreSimulator device set. The boot step uses it only when CoreSimulatorService
            lists it as an available, shut-down device; otherwise it records why and

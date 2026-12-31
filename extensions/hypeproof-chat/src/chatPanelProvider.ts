@@ -44,7 +44,7 @@ import { ArtifactHistoryPanel } from './artifactHistoryPanel';
 import { modelRefusalNotifier } from "./modelRefusalNotice";
 import { denialNotice, denialNoticeLabel, denialToolLine, FILE_TOOL_NAMES, macPrivacyBlocked, storedDenialNotice, taggedDenialSource, type DenialNotice } from "./denialNotice";
 import { openMacPrivacySettings } from "./macPrivacySettings";
-import { activityFailure, CLASS_CLOSED_CAUSES, type ActivityUnavailable, type FailureEvidence } from "./activityAvailability.ts";
+import { activityFailure, CLASS_CLOSED_CAUSES, reopensCopy, type ActivityUnavailable, type FailureEvidence } from "./activityAvailability.ts";
 import { isRetryableStreamError } from "./streamErrorRetry.ts";
 import { isProviderRateLimit, TURN_DELAY_END_TEXT, TurnDelayError } from "./turnDelay.ts";
 import { activityLocalFile } from "./activityLocalFiles.ts";
@@ -69,7 +69,7 @@ import { learnerRehearsalRuntime, instructorLocalRuntime, releaseGateNotice, rel
 import { decideBrowserOpen } from './browserOpenDecision';
 import { CHALK_EXTENSION_ID, ChalkContractHost, NO_LOCAL_RUNTIME_MESSAGE, connectionFor, contractModels, needsChalkPrompt, syncInstructorSession, type ContractOps, type ContractView, type LocalRunner, type RunTurnInput, type TurnEvent } from './chalkContract';
 import { CHALK_INSTRUCTOR_TAB_COMMAND, chalkInstructorTabField } from "./chalkInstructorTab";
-import { FREE_DAILY_CAP_NOTICE, PENDING_PURCHASE_KEY, freeDailyCapReached, freeProxyEnding, freeRefillPending, passSpentNotice, trialEndNotice, trialEnding } from "./passPurchase";
+import { accountAllowanceEnding, FREE_DAILY_CAP_NOTICE, PENDING_PURCHASE_KEY, freeDailyCapReached, freeProxyEnding, freeRefillPending, passSpentNotice, trialEndNotice, trialEnding } from "./passPurchase";
 import { allowanceEndCardView, endCardAdvertised, notifyOptinOffered } from "./trialEndCard";
 import { openPersonalContinuation } from "./personalContinuationHost";
 import { masDistribution, masRefusal } from "./distribution";
@@ -315,6 +315,7 @@ import {
   pageAttachedNotice,
   profileNotReadyNotice,
 } from "./coachIdentity.ts";
+import { freeSeatRefill } from "./freeStart.ts";
 import { isFreeSeat, profileAudience, seatAudience, type SeatAudience } from "./seatVocabulary.ts";
 import { mayBeAccountSeatRecord } from "./reflectionSeat.ts";
 import { classifyDenial, denialCopy, lessonFeatureOff } from "./denialSource.ts";
@@ -4254,7 +4255,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   /** REQ-STUDIO-PROBLEM-REPORT — the facts of a failed turn: codes and numbers only, never the error's text. */
   private noteSendFailure(err: unknown, current?: { profile: ResolvedProfile | null }): void {
     // A trial, free allowance or pass that ended is an account state the person was told about, not a fault.
-    if (trialEnding(err, !!current?.profile?.pass) || freeDailyCapReached(err) || passSpentNotice(err) || (isFreeSeat(current?.profile) && freeProxyEnding(err))) return;
+    if (trialEnding(err, !!current?.profile?.pass) || freeDailyCapReached(err) || passSpentNotice(err) || accountAllowanceEnding(err) || (isFreeSeat(current?.profile) && freeProxyEnding(err))) return;
     if (moderationBlockOf(err)) {
       this.noteProblem({ step: "safety", code: "safety_blocked", requestId: err instanceof ModerationBlockError ? err.requestId : undefined });
       return;
@@ -10146,6 +10147,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
       case 'refreshAccess':
         this.lastActivityStatus = undefined;
+        // #3302 — a free seat whose next day has begun: the start page claims it, once (REQ-STUDIO-FREE-DAILY-REFILL).
+        if (isFreeSeat(this.cachedProfile) || this.lastProfileFailure?.refillsAt !== undefined) {
+          const seat = await this.ensureProfile(true);
+          const refill = freeSeatRefill(seat ? { seat: isFreeSeat(seat) && !seat.pass ? seat.trial : undefined } : { failure: this.lastProfileFailure });
+          if (refill?.state === 'due') { await vscode.commands.executeCommand('hypeproof-chat.start'); return; }
+        }
         await this.loadAccess(true);await this.postConfig();return;
       case 'carryoverDecision':
         await this.decideCarryover(msg.decision);
@@ -12715,6 +12722,13 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if (requestId) this.lastRequestId = requestId;
       await this.post({ type: "streamError", streamId, error: freeOver === "daily_cap" ? FREE_DAILY_CAP_NOTICE : trialEndNotice(freeOver, true, freeRefillPending(statusProfile?.trial?.refills_at)),
         activityUnavailable: { cause: freeOver === "daily_cap" ? "exhausted" : freeOver, audience, ...(freeOver === "daily_cap" || freeRefillPending(statusProfile?.trial?.refills_at) ? { reopens: "midnight" as const } : {}) }, requestId, retry: false });
+      return;
+    }
+    // #3302 — an account seat's month or day is used up: not a broken turn. Class seats keep their own answer.
+    const accountOver = audience === "solo" ? accountAllowanceEnding(err) : null;
+    if (accountOver) {
+      const activityUnavailable = { cause: "exhausted" as const, audience, account: true as const, ...accountOver }, copy = reopensCopy(activityUnavailable)!;
+      await this.post({ type: "streamError", streamId, error: `${copy.headline}. ${copy.body}`, activityUnavailable, retry: false });
       return;
     }
     // #5316 — "not now": the 90 s end, or in a class the AI provider's own rate limit over the proxy path. Neither is a limit of the seat.

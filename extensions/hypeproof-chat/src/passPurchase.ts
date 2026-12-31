@@ -268,6 +268,20 @@ export function trialEnding(err: unknown, onPass = false): TrialEnding | null {
 }
 
 /**
+ * #3302 — the amount of an account seat (invited or super) is used up. The SDK surfaces only the Service's
+ * sentence (`trial_cost_exhausted`, 429; invites.ts and super-access.ts in the Service), and the sentence says
+ * which amount it was. `reopensAt` is the next 00:00 in Korea, or 00:00 on the 1st of the next month there.
+ */
+export function accountAllowanceEnding(err: unknown, now = Date.now()): { reopens: "midnight" | "next_month"; reopensAt: number } | null {
+  const m = (err as { message?: unknown } | null)?.message;
+  if (typeof m !== "string") return null;
+  const KST = 9 * 3600_000, d = new Date(now + KST);
+  if (/이번 달 이용 한도에 닿았습니다/.test(m)) return { reopens: "next_month", reopensAt: Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) - KST };
+  if (/오늘 이용 안전 한도에 닿았습니다|오늘 사용 안전 한도\([^)]*\)에 도달했습니다/.test(m)) return { reopens: "midnight", reopensAt: Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - KST };
+  return null;
+}
+
+/**
  * The Service's sentences for a free grant (SPEC iteration 4 §1.3). Matched as whole phrases,
  * never a bare 무료 (a one-token Korean match also hits unrelated sentences).
  */
