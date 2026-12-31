@@ -5036,7 +5036,17 @@ expiry, class ending, pause, exhaustion and outage. Unknown causes stay unknown.
 files can be opened or explicitly exported to a new filename without an AI token. No
 remote authorization is granted. Classroom status names the instructor and HypeProof
 support and has no purchase action. A remounted panel restores the current activity/task
-refusal; a new turn or explicit recovery clears it. Cancelled or stale file pickers do
+refusal; a new turn or explicit recovery clears it. In a class seat "no class now" is
+an ordinary state, not a fault, and only the Service's codes say it: `session_window` and
+`opening_expired` (over by the clock, cause `class_over`, "수업이 끝났어요") and `session_inactive`
+or `opening_not_started` (not begun or closed by the instructor, cause `class_closed`, "지금은 수업이 열려 있지 않아요").
+The screen adds "만든 것은 이 컴퓨터에 그대로 있어요." only when the work folder holds files, keeps the
+own-file buttons and 상태 다시 확인, and has no list heading, contact line or support button. For
+`class_closed` alone it also says "수업이 다시 열리면 '상태 다시 확인'을 눌러 주세요.", or, when
+the Service named the start, "수업은 오전 10시에 시작해요. 그때 '상태 다시 확인'을 눌러 주세요.". The
+header says "수업 시간이 아니에요", no problem is recorded, and the words just sent go back into the
+input. When the agent program passes on a 403 without a code, the host asks `GET /activity` once
+per refusal (5 s); any other answer changes nothing. Cancelled or stale file pickers do
 nothing, and exporting never silently overwrites a destination.
 
 Status screen (CGP-KNOW-D-036 / DES-KNOW-68, ADAPT, extends US-12). The status is one

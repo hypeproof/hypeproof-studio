@@ -12,6 +12,7 @@ import {ChatErrorBoundary} from '../webview-ui/src/ChatErrorBoundary';
 import {ReportInstead} from '../webview-ui/src/reportInstead';
 import {TRANSPORT_FAILURE_SOLO,degradedRemedy} from '../src/seatVocabulary';
 import {denialCopy} from '../src/denialSource';
+import {activityFailure} from '../src/activityAvailability';
 import {withoutReportHint} from '../src/childSeatReport';
 import {denialNotice,denialNoticeLabel} from '../src/denialNotice';
 for(const name of ['Node','Element','HTMLElement'])(globalThis as any)[name]??=(globalThis.window as any).Element;
@@ -60,6 +61,14 @@ async function main(){
     assert.equal(/문제 신고하기/.test(within(<ToolLine message={{id:'f',role:'tool',content:'',tool:{icon:'🔒',label:solo,state:'error'}} as any} onReport={()=>{}}/>)),!child,'step line');
     assert.equal(/문제 신고하기/.test(withoutReportHint(degradedRemedy('solo'),child?LINE:undefined)),!child,'fallback note');
     check('AI status screen',within(<ActivityStatus status={{cause:'unknown',audience:'classroom'} as any} onOpen={()=>{}} onExport={()=>{}} onRecover={()=>{}} onSupport={()=>{}}/>),child);
+    // On purpose: a class that is over, not open or not begun is no failure, so its calm screen has neither the button nor the sentence. A whole class would raise its hands at once.
+    for(const code of ['class_ended','session_inactive','opening_not_started']){
+      const status=activityFailure({status:403,type:code==='opening_not_started'?'session_window':code,code},'classroom')!;
+      const calm=within(<ActivityStatus status={status} onOpen={()=>{}} onExport={()=>{}} onRecover={()=>{}} onSupport={()=>{}}/>);
+      assert.match(calm,/상태 다시 확인/,`${code}: the calm screen is drawn`);
+      assert.equal(calm.includes(LINE),false,`${code}: no call for a grown-up`);
+      assert.equal(REPORT.test(calm),false,`${code}: no report words`);
+    }
     const crash=new ChatErrorBoundary({children:null});(crash as any).context=child?LINE:undefined;(crash as any).state={err:new Error('x')};
     check('crash card',renderToStaticMarkup(<>{crash.render()}</>),child);
   }

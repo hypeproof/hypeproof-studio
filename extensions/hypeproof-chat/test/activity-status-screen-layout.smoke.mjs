@@ -43,7 +43,7 @@ const { render } = mod.exports;
 
 
 // The panel column is the width under test (740 = the design's "headline one line" width, 320 = narrowest).
-const CAUSES = ['auth', 'expired', 'ended', 'paused', 'exhausted', 'forbidden', 'not_started', 'outage', 'limited', 'unknown', 'revoked', 'back-free', 'back-day', 'back-month']; // back-*: #3302, a used-up amount with a known time
+const CAUSES = ['auth', 'expired', 'ended', 'class_over', 'class_closed', 'paused', 'exhausted', 'forbidden', 'not_started', 'outage', 'limited', 'unknown', 'revoked', 'back-free', 'back-day', 'back-month']; // back-*: #3302, a used-up amount with a known time
 const page = (cause, audience, width, dark) => `<!doctype html><html><head><meta name="viewport" content="width=${width}"><style>${css}</style></head><body style="margin:0;background:${dark ? '#1e1e1e' : '#fff'};color:${dark ? '#ddd' : '#222'}"><footer class="hps-input-area" style="box-sizing:border-box;width:${width}px;padding:0 16px">${render(cause, audience)}</footer></body></html>`;
 const probe = `(() => { const box = document.querySelector('.hps-activity-status'); const h = box.querySelector('h3'); const hs = getComputedStyle(h);
   const lh = parseFloat(hs.lineHeight) || parseFloat(hs.fontSize) * 1.5; const range = document.createRange(); range.selectNodeContents(h);
@@ -73,7 +73,7 @@ try {
   // The composer card next to the screen is hidden on the CASCADE in every layout that sets its own display
   // (plain, personal shell, file context, folder missing, both); the same card without [hidden] is drawn (control).
   const card = (attrs) => `<div class="hps-input" ${attrs}><textarea></textarea></div>`;
-  for (const shell of ['hps-shell', 'hps-shell" data-chat-detail="personal']) for (const extra of ['', 'data-file-context="true"', 'data-folder-missing="true"', 'data-file-context="true" data-folder-missing="true"']) {
+  for (const shell of ['hps-shell', 'hps-shell" data-chat-detail="personal', 'hps-shell" data-coach-layout="compact', 'hps-shell" data-class-chat="', 'hps-shell" data-class-chat="" data-coach-layout="compact']) for (const extra of ['', 'data-file-context="true"', 'data-folder-missing="true"', 'data-file-context="true" data-folder-missing="true"']) {
     const html = (hidden) => `<!doctype html><html><head><style>${css}</style></head><body><div class="${shell}"><footer class="hps-input-area">${render('ended', 'solo')}${card(`${extra}${hidden ? ' data-activity-status="true" hidden' : ''}`)}</footer></div></body></html>`;
     const display = `getComputedStyle(document.querySelector('.hps-input')).display`;
     await browser.load(html(true), { width: 740, height: 900 });
@@ -86,4 +86,4 @@ try {
   await browser.load(page('forbidden', 'solo', 120, true), { width: 120, height: 900, dark: true });
   assert.ok(JSON.parse(await browser.evaluate(probe)).lines > 1, 'negative control: a 120px column wraps the headline');
 } finally { await browser.close(); }
-console.log(`activity-status-screen-layout: ${cases} computed cases (one-line headline at 740, 44px enabled own-file buttons, no overflow at 320, dark and light, both seats, composer card hidden in 8 layouts) PASS`);
+console.log(`activity-status-screen-layout: ${cases} computed cases (one-line headline at 740, 44px enabled own-file buttons, no overflow at 320, dark and light, both seats, composer card hidden in 20 layouts) PASS`);

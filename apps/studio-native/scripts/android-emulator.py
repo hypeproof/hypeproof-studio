@@ -11,6 +11,7 @@ retries only if that log still meets the rule. A partial loss, a failure with an
 a crashed or failed instrumentation run, or a second loss is never retried.
 """
 import argparse
+import errno
 import hashlib
 import importlib.util
 import json
@@ -83,6 +84,23 @@ def adb_listener(pid, port):
     if len(listeners) != 1 or listeners[0][:2] != ("tcp", "0100007F") or f"socket:[{listeners[0][2]}]" not in sockets:
         raise Stopped("adb_listener_not_owned_loopback")
     return {"address": "127.0.0.1", "port": port, "pid": pid, "socket_inode": listeners[0][2]}
+
+
+def port_holders(port):
+    """TCP states of the sockets on a local port (Linux procfs). Diagnostics only."""
+    names = {"01": "ESTABLISHED", "04": "FIN_WAIT1", "05": "FIN_WAIT2", "06": "TIME_WAIT", "08": "CLOSE_WAIT",
+             "0A": "LISTEN"}
+    states = set()
+    for family in ("tcp", "tcp6"):
+        try:
+            lines = Path("/proc/net", family).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            if int(fields[1].rsplit(":", 1)[1], 16) == port:
+                states.add(names.get(fields[3], fields[3]))
+    return sorted(states)
 
 
 class Bootstrap:
@@ -275,7 +293,39 @@ class Bootstrap:
         if code or mode != "persistent":
             raise Stopped("device_config_sync_not_disabled")
 
-    def start(self):
+    def reserve_ports(self, wait):
+        """Fail if either emulator port is occupied, after at most `wait` seconds.
+
+        The first emulator gets no wait: a busy port belongs to somebody else. The second one
+        follows an emulator this run has just stopped, whose port can stay taken for a while
+        (Linux keeps a closed connection for 60 s). A port is never taken over.
+        """
+        began = time.monotonic()
+        busy = {}
+        while True:
+            sockets = []
+            try:
+                for port in (self.args.port, self.args.port + 1):
+                    sock = socket.socket(); sockets.append(sock)
+                    sock.bind(("127.0.0.1", port))
+                break
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE:
+                    raise
+                busy.setdefault(str(port), port_holders(port))
+                if time.monotonic() - began >= wait:
+                    self.receipt["busy_ports"] = busy
+                    raise Stopped(f"emulator_port_{port}_busy_after_{wait:g}_s")
+            finally:
+                for sock in sockets:
+                    sock.close()
+            time.sleep(.25)
+        if busy:
+            seconds = round(time.monotonic() - began, 1)
+            self.receipt["infra_retry"]["port_wait"] = {"seconds": seconds, "busy_ports": busy}
+            print(f"android infra retry: waited {seconds} s for the first emulator's port: {json.dumps(busy)}", flush=True)
+
+    def start(self, port_wait=0):
         if self.before_device is None:
             self.before_device = {path.name for path in self.evidence.iterdir()}
         avdmanager = self.sdk / "cmdline-tools/latest/bin/avdmanager"
@@ -291,14 +341,7 @@ class Bootstrap:
         (self.evidence / "avd-config.ini").write_bytes(config.read_bytes())
         # Fail if either port is occupied. AVD-name verification also fences the
         # small race between releasing these reservations and emulator binding.
-        sockets = []
-        try:
-            for port in (self.args.port, self.args.port + 1):
-                sock = socket.socket(); sockets.append(sock)
-                sock.bind(("127.0.0.1", port))
-        finally:
-            for sock in sockets:
-                sock.close()
+        self.reserve_ports(port_wait)
         argv = [str(self.sdk / "emulator/emulator"), "-avd", self.name, "-port", str(self.args.port),
                 "-no-window", "-gpu", "swiftshader_indirect", "-no-snapshot", "-noaudio", "-no-boot-anim"]
         self.receipt["commands"].append(argv)
@@ -495,7 +538,7 @@ class Bootstrap:
         avd = Path(self.env["ANDROID_AVD_HOME"])
         shutil.rmtree(avd)
         avd.mkdir()
-        self.start()
+        self.start(port_wait=PORT_WAIT)
 
     def stream_logcat(self, stream):
         argv = [str(self.sdk / "platform-tools/adb"), "-s", self.serial, "logcat", "-v", "threadtime",
@@ -594,6 +637,7 @@ class Bootstrap:
 TEST_TIMEOUT = 900  # seconds for one attempt; 102 tests took 529 s in run 52490007272, longer on a slower runner
 SUITE_WARNING = 0.75  # the part of TEST_TIMEOUT from which the job log warns
 BUILD_TIMEOUT = 600
+PORT_WAIT = 90  # seconds the second emulator waits for the first one's ports; runs 52684345240 and 52939377339 did not wait
 
 
 def main():

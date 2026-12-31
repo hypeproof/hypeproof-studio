@@ -193,53 +193,42 @@ function putReq(filename, { token = CANARY_TOKEN, sessionId = SID, day = DAY, bo
   console.log("✓ 드리프트 락 — 클라·서버 파일명 집합 일치");
 }
 
-// ─── 미러 (2026-08-21 갤러리 연동) — GALLERY_LOGS_BASE 설정 시 lab 으로 릴레이 ──
+// ─── One copy (hypeproof/hypeproof-service#722) — an upload is stored once and nothing leaves the Service ──
+// The relay to a second store (the 2026-08-21 lab mirror) is gone. The old switch is set here on purpose: a
+// deployment that still carries it must not send anything either. Same contract as the Service's own test.
 {
   const env = canaryEnv();
-  env.GALLERY_LOGS_BASE = "https://lab.example";
+  env.GALLERY_LOGS_BASE = "https://second-store.example";
   const calls = [];
   const realFetch = globalThis.fetch;
-  globalThis.fetch = async (url, init) => {
-    calls.push({ url: String(url), init });
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
     return new Response("{}", { status: 200 });
   };
   try {
     const ctx = makeCtx();
-    const r = await app.fetch(putReq("events.jsonl", { token: CANARY_TOKEN }), env, ctx);
-    assert.equal(r.status, 200);
-    await ctx.settle(); // waitUntil 로 등록된 미러가 여기서 돈다
-    assert.equal(calls.length, 1, "미러 fetch 정확히 1회");
-    assert.equal(
-      calls[0].url,
-      `https://lab.example/api/gallery/logs/${SID}/events.jsonl?day=${DAY}`,
-      "미러 URL — lab 라우트 계약과 일치",
+    const files = {
+      "session.meta.json": '{"schema_version":1}',
+      "events.jsonl": '{"schema_version":1,"type":"prompt","text":"synthetic"}\n',
+      "manifest.json": '{"schema_version":1,"files":[]}',
+    };
+    for (const [name, body] of Object.entries(files)) {
+      const r = await app.fetch(putReq(name, { body }), env, ctx);
+      assert.equal(r.status, 200, `${name} is accepted as before`);
+      assert.deepEqual(
+        await r.json(),
+        { ok: true, key: `studio-logs/${CANARY_COHORT}/${CANARY_USER}/${DAY}/${SID}/${name}` },
+        `${name}: same answer as before`,
+      );
+    }
+    await ctx.settle(); // work handed to waitUntil would send here
+    assert.deepEqual(
+      env._r2Puts.map((p) => [p.key.split("/").pop(), new TextDecoder().decode(p.value)]),
+      Object.entries(files),
+      "each file is stored exactly once, bytes unchanged",
     );
-    assert.equal(
-      calls[0].init.headers.authorization,
-      `Bearer ${CANARY_TOKEN}`,
-      "같은 Bearer 토큰 릴레이 — lab 이 이것으로 재검증한다",
-    );
-    console.log("✓ 미러 — base 설정 시 같은 토큰·같은 계약으로 lab 릴레이");
-
-    // 음성: base 미설정이면 미러 fetch 가 없어야 한다 (테스트·로컬 dev 스위치).
-    calls.length = 0;
-    const env2 = canaryEnv();
-    const ctx2 = makeCtx();
-    const r2 = await app.fetch(putReq("events.jsonl", { token: CANARY_TOKEN }), env2, ctx2);
-    assert.equal(r2.status, 200);
-    await ctx2.settle();
-    assert.equal(calls.length, 0, "base 미설정 → 미러 없음");
-    console.log("✓ 미러 음성 — GALLERY_LOGS_BASE 미설정이면 바깥으로 나가지 않는다");
-
-    // 음성: 미러가 죽어도 학생 응답은 200 (실패 무해 규약).
-    globalThis.fetch = async () => { throw new Error("lab down"); };
-    const env3 = canaryEnv();
-    env3.GALLERY_LOGS_BASE = "https://lab.example";
-    const ctx3 = makeCtx();
-    const r3 = await app.fetch(putReq("events.jsonl", { token: CANARY_TOKEN }), env3, ctx3);
-    assert.equal(r3.status, 200, "미러 실패 != 업로드 실패");
-    await ctx3.settle();
-    console.log("✓ 미러 음성 — lab 이 죽어도 학생의 기록 보내기는 성공한다");
+    assert.deepEqual(calls, [], "no request leaves the Service");
+    console.log("✓ one copy — stored once, nothing sent on, even with the old switch set");
   } finally {
     globalThis.fetch = realFetch;
   }
