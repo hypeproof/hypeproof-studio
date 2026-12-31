@@ -722,7 +722,8 @@ export type WebviewMessage = (
   /** CGP-SHELL-R-027 — read the seat's deletion request (`load`) or send one after the in-dialog confirm (`submit`). */
   | {type:'dataDeletion'; action:'load'|'submit'}
   | {type:'activityLocalFile'; action:'open'|'export'}
-  | {type:'refreshAccess'}
+  /** `classClosed`: the screen this press came from says that the class is not open; the Service is asked before it goes away. */
+  | {type:'refreshAccess'; classClosed?: 'class_over' | 'class_closed'}
   | {type:'selectFunding';id:string}
   /** REQ-L12 ⑫ — the learner's explicit answer to the trial carry-over offer. */
   | {type:'carryoverDecision';decision:'confirm'|'decline'}
@@ -1334,6 +1335,8 @@ export type HostMessage = (
   | { type: "streamRefusal"; streamId: string }
   | { type: "downloadQuestion"; pending: boolean }
   | { type: "streamError"; streamId: string; error: string; activityUnavailable?: import("./activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; /** Seconds the Service itself asked to wait: 다시 보내기 is locked until then. */ retryAfterSeconds?: number; retryable?: boolean; trialEndCard?: TrialEndCardView | AllowanceEndCardView; safetyNotice?: import("./safetyNotice").SafetyNoticeView }
+  /** REQ-KNOW-68 — the Service said yes to '상태 다시 확인' on a class that was not open: the message box comes back. */
+  | { type: "activityOpen" }
   | { type: "actionResult"; requestId: string; approved: boolean }
   /** TUX-COND-08 — the answer to notifyOptinSubmit / notifyOptinWithdraw. Never carries the address. */
   | { type: "notifyOptinResult"; state: "subscribed" | "withdrawn" | "error"; message?: string }

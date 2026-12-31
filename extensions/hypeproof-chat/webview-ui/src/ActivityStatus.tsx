@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { AskAdult, useReportInstead } from './reportInstead';
-import { CLASS_CLOSED_CAUSES, classWayOn, ACTIVITY_CAUSE_COPY, ACTIVITY_CAUSE_HEADLINE, TAKEAWAY_CAUSES, reopensCopy, REOPEN_GRACE_MS, type ActivityUnavailable } from '../../src/activityAvailability';
+import { CHECKING_COPY, checkedWords, classClosedScreen, CLASS_CLOSED_CAUSES, classWayOn, ACTIVITY_CAUSE_COPY, ACTIVITY_CAUSE_HEADLINE, TAKEAWAY_CAUSES, reopensCopy, REOPEN_GRACE_MS, type ActivityUnavailable } from '../../src/activityAvailability';
 /**
  * REQ-KNOW-68 / CGP-KNOW-D-036: the activity status screen. ChatPanel draws it in the composer area
  * (the input card is hidden, the draft is kept) instead of a banner in the message list: a one-line
@@ -49,6 +49,16 @@ export function ActivityStatus({ status, onOpen, onExport, onRecover, onSupport,
     const active = typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null;
     if (!active || active === document.body || active.closest?.('.hps-input[hidden]')) headingRef.current?.focus?.({ preventScroll: true });
   }, []);
+  // '상태 다시 확인' on a class that is not open: the screen stays, so the press is answered beside the button.
+  const asks = classClosedScreen(status);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => { setAsking(false); }, [status.cause, status.checked?.at]);
+  useEffect(() => {
+    if (!asking) return;
+    const timer = setTimeout(() => setAsking(false), 20_000);
+    return () => clearTimeout(timer);
+  }, [asking]);
+  const checked = asking ? CHECKING_COPY : status.checked ? checkedWords(status.checked) : '';
   const takeaway = onTakeaway && TAKEAWAY_CAUSES.includes(status.cause);
   const token = (status.cause === 'auth' || status.cause === 'expired') && onToken;
   return <section className="hps-activity-status" aria-label="AI 이용 상태" aria-describedby={headingId} data-testid="activity-status">
@@ -66,7 +76,8 @@ export function ActivityStatus({ status, onOpen, onExport, onRecover, onSupport,
     {!over && <p className="hps-activity-status-contact"><strong>다시 쓰려면</strong> {reopens ? reopens.again : status.audience === 'classroom' ? '강사에게 활동 상태와 참여 코드를 확인해 주세요. 서비스 장애는 HypeProof 지원팀에 문의해 주세요.' : 'HypeProof 지원팀에 이용 상태를 문의해 주세요.'}</p>}
     {wayOn && <p className="hps-activity-status-way-on">{wayOn}</p>}
     <div className="hps-activity-status-actions">
-      <button type="button" onClick={onRecover}>상태 다시 확인</button>
+      <button type="button" onClick={() => { if (asks) setAsking(true); onRecover(); }}>상태 다시 확인</button>
+      {asks && <span role="status" className="hps-activity-status-checked" data-testid="activity-status-checked">{checked}</span>}
       {!over && (reportInstead ? <AskAdult text={reportInstead} /> : <button type="button" onClick={onSupport}>HypeProof 지원 문의</button>)}
     </div>
     {status.audience === 'solo' && children}
