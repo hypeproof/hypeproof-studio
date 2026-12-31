@@ -408,7 +408,8 @@ export function renderMacUpdateVerification(): string {
  *   - Never deletes OLD if backup fails; restores it if installation fails.
  *   - Verifies the final copy's Apple signature, pinned team/bundle and notarization
  *     before touching OLD. Preserves quarantine and the existing rollback.
- *   - Refuses to replace an app that is still running (including cancelled quit).
+ *   - Refuses to replace an app that is still running (including cancelled quit), or that was opened again
+ *     while the new app was copied and checked.
  *   - Logs everything to `logPath`; exit code is non-zero on any abort.
  */
 export function renderInstallerScript(input: InstallerScriptInput): string {
@@ -510,6 +511,9 @@ restore_on_exit() {
 trap restore_on_exit EXIT
 ditto "$NEW_APP" "$STAGE/next.app" || abort "could not stage new app; old app unchanged"
 verify_signed_update "$STAGE/next.app" || abort "new app signature or notarization rejected; old app unchanged"
+# Copying and checking took seconds: somebody may have opened Studio again meanwhile. Replacing it under a running
+# Studio breaks that window (its parts no longer match). The next check fetches the update again.
+pgrep -f "$PROCESS_PATTERN" >/dev/null 2>&1 && abort "Studio was opened again; old app unchanged"
 mv "$OLD_APP" "$BACKUP_PATH" || abort "could not back up old app; refusing to delete it"
 echo "[ok] backed up old → $BACKUP_PATH"
 mv "$STAGE/next.app" "$OLD_APP" || abort "could not install new app; restoring previous app"
