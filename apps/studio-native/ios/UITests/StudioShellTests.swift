@@ -3036,6 +3036,41 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(after["pending_answer_releases"] as? Int, 1)
         try evidence("simulator-send-progress-to-reply", app: app)
     }
+    /// An answer that the Service makes itself reads like any other answer: after sending, after a
+    /// relaunch, and it gives way to the next message's answer.
+    @MainActor func testServiceAnswerShowsAfterSendingAndRelaunchUntilTheNextMessage() throws {
+        let app = launch("service-answer"); signIn(app)
+        let words = "The first message", next = "The next message"
+        func shown(_ root: XCUIElementSnapshot) -> Bool {
+            self.snapshotNodes(root) { $0.elementType == .staticText && $0.identifier == "sharedReply" }.contains {
+                $0.label.contains("이 내용은 AI에 보내지 않았어요") && $0.label.contains("자살예방상담전화 109") && $0.label.contains("청소년상담 1388")
+            }
+        }
+        func assertNothingToRepair() {
+            XCTAssertFalse(app.staticTexts["sharedError"].exists, "The message has its answer; nothing failed for the person.")
+            XCTAssertFalse(app.buttons["sharedRetry"].exists)
+            XCTAssertFalse(app.buttons["restoreFailedReflectionDraft"].exists)
+        }
+        field(app).tap(); field(app).typeText(words); tapComposerTargetOnce("sharedSend", app: app)
+        XCTAssertTrue(waitForSnapshot(app, timeout: 10, shown), "The whole answer with both phone lines must be drawn.")
+        assertSingleRecordedQuestion(words, in: app); assertNothingToRepair()
+        try evidence("journey-service-answer-1-sent", app: app)
+
+        app.terminate(); app.launch(); _ = field(app)
+        XCTAssertTrue(waitForSnapshot(app, timeout: 10, shown), "The answer must be there after a relaunch.")
+        assertSingleRecordedQuestion(words, in: app); assertNothingToRepair()
+        try evidence("journey-service-answer-2-relaunched", app: app)
+
+        field(app).tap(); field(app).typeText(next); tapComposerTargetOnce("sharedSend", app: app)
+        XCTAssertTrue(waitForSnapshot(app, timeout: 10) { root in
+            !self.snapshotNodes(root) { $0.identifier == "sharedReply" && $0.label.contains("What small change would make tomorrow better?") }.isEmpty
+        }, "The next message gets its own answer.")
+        XCTAssertFalse(shown(try app.snapshot()), "The Service no longer sends its own answer.")
+        assertNothingToRepair()
+        let after = try trace(app)
+        XCTAssertEqual(after["submitted_texts"] as? [String], [words, next], "Each message goes out once.")
+        try evidence("journey-service-answer-3-next-message", app: app)
+    }
     // TC-0527
     @MainActor func testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID() throws {
         let app = launch("recorded-failure"); signIn(app)

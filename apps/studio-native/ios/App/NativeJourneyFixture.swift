@@ -351,7 +351,7 @@ private enum JourneyConfiguration {
     static let scenario = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY"] ?? ""
     static let namespace = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY_ID"] ?? ""
     static let enabled = ProcessInfo.processInfo.arguments.contains("--native-journey")
-        && ["dictation-failure", "first-answer", "pending-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-v1", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message", "inline-question", "quiz-change", "observation-import"].contains(scenario)
+        && ["dictation-failure", "first-answer", "pending-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-v1", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message", "inline-question", "quiz-change", "observation-import", "service-answer"].contains(scenario)
         && !namespace.isEmpty && namespace.utf8.count <= 64
         && namespace.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 }
 }
@@ -876,6 +876,14 @@ private final class JourneyStore: @unchecked Sendable {
         guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw URLError(.cannotParseResponse) }
         return result
     }
+    /// The Service's own answer, word for word (hypeproof-service worker/src/lib/reflection-stop.ts).
+    private static let serviceAnswer = """
+    이 내용은 AI에 보내지 않았어요. 다른 뜻이었다면 표현을 바꿔 다시 보내 주세요. 걱정되는 일이 있으면 믿을 수 있는 사람에게 이야기해 주세요.
+
+    혼자 고민하지 않아도 돼요. 언제든 전화로 이야기할 수 있어요.
+    자살예방상담전화 109
+    청소년상담 1388 (휴대전화는 지역번호+1388, 문자는 1388)
+    """
     private func reflection(acknowledged: String? = nil) -> [String: Any] {
         if NativeJourneyFixture.inlineQuestions {
             // A person's first question card can arrive before the first message.
@@ -943,6 +951,12 @@ private final class JourneyStore: @unchecked Sendable {
                                    "has_earlier": JourneyConfiguration.scenario == "long-history" && messages.count > 80, "turn": NSNull()]
         if let failed = failedTurns.last {
             state["turn"] = ["id": failed.id, "text": failed.text, "status": "failed", "created_at": 1000, "updated_at": 1000]
+        }
+        // service-answer: the Service answers the latest message itself. The answer is made for each read and
+        // is not kept, so the revision does not count it and it is gone once a later message exists.
+        if JourneyConfiguration.scenario == "service-answer", value.accepted.isEmpty, let own = failedTurns.last {
+            state["messages"] = messages + [["id": own.id + "-answer", "role": "assistant", "content": Self.serviceAnswer, "created_at": 1000]]
+            state["turn"] = ["id": own.id, "text": own.text, "status": "completed", "created_at": 1000, "updated_at": 1000]
         }
         if let last = value.accepted.last {
             state["turn"] = ["id": last.id, "text": last.text, "status": "completed", "created_at": 1000, "updated_at": 2000]
@@ -1130,6 +1144,10 @@ private final class JourneyStore: @unchecked Sendable {
                 return JourneyConfiguration.scenario == "access-denied"
                     ? (403, ["error": "reflection_access_required"])
                     : (503, ["error": "reflection_ai_unavailable"])
+            }
+            if JourneyConfiguration.scenario == "service-answer", failedTurns.isEmpty {
+                value.failed = JourneyAcceptedTurn(id: id, text: text)
+                return (200, reflection(acknowledged: id))
             }
             value.accepted.append(JourneyAcceptedTurn(id: id, text: text))
             return (200, reflection(acknowledged: id))
