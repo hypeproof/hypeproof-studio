@@ -1,0 +1,18 @@
+Studio REQ-STUDIO-EDITOR-CHAT-OFF: the editor's built-in chat stays off; Studio has its own coach.
+Every reader of chat.disableAIFeatures (views, menus, key bindings, language model and MCP commands) goes through Configuration.getValue. It answers true whatever the user, profile, workspace or folder settings say, also before the Studio extension has started.
+Hand-maintained: edit by applying to scripts/patches/core/upstream, then write git diff back under this header.
+
+diff --git a/src/vs/platform/configuration/common/configurationModels.ts b/src/vs/platform/configuration/common/configurationModels.ts
+index b5cf8e4a..613536b6 100644
+--- a/src/vs/platform/configuration/common/configurationModels.ts
++++ b/src/vs/platform/configuration/common/configurationModels.ts
+@@ -742,6 +742,9 @@ export class Configuration {
+ 	}
+ 
+ 	getValue(section: string | undefined, overrides: IConfigurationOverrides, workspace: Workspace | undefined): unknown {
++		if (section === 'chat.disableAIFeatures') {
++			return true; // HypeProof Studio: the editor's built-in chat stays off in every scope; Studio has its own coach
++		}
+ 		const consolidateConfigurationModel = this.getConsolidatedConfigurationModel(section, overrides, workspace);
+ 		return consolidateConfigurationModel.getValue(section);
+ 	}
