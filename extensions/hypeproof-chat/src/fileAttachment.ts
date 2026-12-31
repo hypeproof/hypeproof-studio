@@ -72,6 +72,8 @@ export function decodeTextFile(bytes: Uint8Array): string | null {
 
 /** Shown on a retried turn whose original carried a file: the retry does not resend it. */
 export const FILE_RETRY_NOTICE = "붙인 파일은 다시 보내지 않았어요. 필요하면 다시 붙여 주세요.";
+/** The words of a refused message are back in the input, what was attached to it is not. */
+export const ATTACH_AGAIN_NOTICE = "함께 붙인 사진이나 파일은 다시 붙여 주세요.";
 
 const defuse = (s: string) => defuseTag(s, "file_content");
 
