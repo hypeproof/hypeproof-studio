@@ -155,6 +155,13 @@ if [[ -n "$PJSON" ]]; then
   else
     bad "product.json.releaseNotesUrl is set ($RNURL): Studio would open VS Code's release notes after an update (#3212)"
   fi
+  # 6e. REQ-I25 — no upstream feedback or help links.
+  LINKS=$(jq -r '[to_entries[] | select(.key | test("^(reportIssueUrl|requestFeatureUrl|documentationUrl|introductoryVideosUrl|tipsAndTricksUrl|keyboardShortcutsUrl(Mac|Win|Linux))$")) | .key] | join(", ")' "$PJSON")
+  if [[ -z "$LINKS" ]]; then
+    ok "product.json: no upstream feedback or help links"
+  else
+    bad "product.json still has upstream feedback or help links: $LINKS (REQ-I25)"
+  fi
 else
   bad "product.json not found inside .app"
 fi
