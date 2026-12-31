@@ -73,6 +73,8 @@ const { MCP_BROWSER_TOOLS, MCP_BROWSER_EXTRA_TOOLS } = await import("../src/brow
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "",
       Claude_Code_Disable_Nonessential_Traffic: "0",
       CLAUDE_CODE_ENABLE_TELEMETRY: "1",
+      ENABLE_BETA_TRACING_DETAILED: "1",
+      BETA_TRACING_ENDPOINT: "http://ambient.invalid",
     },
     { proxyUrl: "https://api.hypeproof-ai.xyz/v1", token: "hps-workshop-token" },
   );
@@ -82,8 +84,8 @@ const { MCP_BROWSER_TOOLS, MCP_BROWSER_EXTRA_TOOLS } = await import("../src/brow
   assert.equal(env.ANTHROPIC_AUTH_TOKEN, "hps-workshop-token");
   assert.equal(env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE, "1", "ambient settings cannot enable a competing paid SDK title request");
 
-  assert.deepEqual(Object.entries(env).filter(([k]) => /nonessential|enable_telemetry/i.test(k)), [["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"]],
-    "the coach process connects only to our gateway, whatever the ambient settings say");
+  assert.deepEqual(Object.entries(env).filter(([k]) => /nonessential|enable_telemetry|beta_tracing/i.test(k)), [["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"]],
+    "no usage data past our gateway, whatever the ambient settings say");
 
   // No-local-API-key invariant: the workshop token is the ONLY credential.
   assert.equal("ANTHROPIC_API_KEY" in env, false, "ambient ANTHROPIC_API_KEY must be scrubbed");
@@ -106,7 +108,7 @@ const { MCP_BROWSER_TOOLS, MCP_BROWSER_EXTRA_TOOLS } = await import("../src/brow
   assert.equal(clean.ANTHROPIC_BASE_URL, "http://localhost:8787");
   assert.equal(clean.ANTHROPIC_AUTH_TOKEN, "t");
   assert.equal(clean.CLAUDE_CODE_DISABLE_TERMINAL_TITLE, "1", "first-run classroom seats do not start an auxiliary model title request");
-  assert.equal(clean.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, "1", "a clean machine connects only to the gateway too");
+  assert.equal(clean.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, "1", "a clean machine gets the switch too");
   assert.equal("ANTHROPIC_API_KEY" in clean, false, "no API key is ever required or invented");
 }
 
@@ -395,7 +397,7 @@ function snapshotEntries({ buildSdkQueryOptions, buildSdkGatewayEnv, profileToAg
       delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
       assert.equal(env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE, "1", `${name}: auxiliary title requests stay disabled`);
       delete env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE;
-      assert.equal(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, "1", `${name}: the coach process connects only to the gateway`);
+      assert.equal(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, "1", `${name}: no usage data past the gateway`);
       delete env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
       // REQ-STUDIO-DELEGATION-ROW — a build that may delegate pins helpers to the foreground; the
       // second deliberate env change, on exactly the builds that carry `agents`.
