@@ -22,7 +22,7 @@ const bundle = await build({ stdin: { contents: "export {ChatPanelProvider} from
 const baseProfile = { profile_id: 'test', safety_help_lines: true, tools: { web_search: true }, sdk_tools: { read: true, write: true, browser: true }, ux: { coach: { naming_mode: 'fixed', fallback_name: '코치' } } };
 
 /** `failure`: one step or a list. A step gets the module and the runtime's arguments; it gives an error to throw, or the answer. */
-export async function fixture({ activity_kind, route, failure, profile = {}, storeRoot }) {
+export async function fixture({ activity_kind, route, failure, profile = {}, storeRoot, state = new Map(), confirm }) {
   const resolvedProfile = { ...copy(baseProfile), ...profile, activity_kind, coach_runtime: route };
   const posts = [], history = [], turns = [], ends = [];
   const queue = [failure].flat();
@@ -40,7 +40,7 @@ export async function fixture({ activity_kind, route, failure, profile = {}, sto
     workspace: { getConfiguration: () => ({ get: (key, fallback) => values[key] ?? fallback }) },
     window: { createOutputChannel: () => ({ appendLine() {} }),
       showInformationMessage: async () => { return undefined; },
-      showWarningMessage: async text => {  },
+      showWarningMessage: async () => confirm,
       withProgress: async (_o, task) => task({ report() {} }) },
     Uri: { file: fsPath => ({ fsPath }) } };
   const module = { exports: {} };
@@ -49,7 +49,7 @@ export async function fixture({ activity_kind, route, failure, profile = {}, sto
     Buffer, URL, TextEncoder, TextDecoder, AbortController, AbortSignal, DOMException, crypto: globalThis.crypto, setTimeout, clearTimeout,
     fetch: async () => { throw new Error('Network is forbidden in this test'); } });
   const { ChatPanelProvider } = module.exports;
-  const h = Object.create(ChatPanelProvider.prototype), state = new Map();
+  const h = Object.create(ChatPanelProvider.prototype);
   const context = { extension: { packageJSON: { version: '1.2.3' } }, workspaceState: { get: (key, fb) => state.get(key) ?? fb, update: async (key, value) => state.set(key, value) }, globalState: { get: (key, fb) => state.get('global.' + key) ?? fb, update: async (key, value) => state.set('global.' + key, value) }, secrets: { get: async () => 'synthetic-test-token' } };
   Object.assign(h, { context, nativeHistoryScope: 'task-a', pendingSends: 0, activeStreams: new Map(), delegationControls: new Map(), turnTimelines: new Map(), turnRequests: new Map(),
     _instructorMode: { isInstructor: false, onTurnSuccess() {}, async revertModelOnTurnError() {} }, cachedProfile: resolvedProfile,

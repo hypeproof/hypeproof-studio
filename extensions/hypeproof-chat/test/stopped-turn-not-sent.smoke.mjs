@@ -14,7 +14,8 @@ const STOPPED = '멈춘말하나', PARTIAL = '반쪽답변', roots = [];
 const root = () => { const dir = mkdtempSync(path.join(tmpdir(), 'hps-stopped-')); roots.push(dir); return dir; };
 test.after(() => { for (const dir of roots) rmSync(dir, { recursive: true, force: true }); });
 const files = dir => readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => readFileSync(path.join(e.parentPath, e.name), 'utf8')).join('\n');
-const everything = (f, dir) => files(dir) + JSON.stringify([...f.state]);
+// Everything that is kept, but for the chat window's own record (stopped-message-kept.smoke.mjs).
+const everything = (f, dir) => files(dir) + JSON.stringify([...f.state].filter(([key]) => !key.startsWith('hypeproofChat.stoppedMessages.v1:')));
 const partial = end => (M, args) => { args.onDelta(PARTIAL); return end(M, args); };
 const open = f => { const taskId = f.h.currentTaskStore?.()?.getView().activeTaskId; return taskId ? { taskId } : {}; };
 // A person's messages are never in the same millisecond, and an edit asks which one is later.
@@ -53,10 +54,12 @@ for (const [route, activity_kind] of [['agent-sdk', 'classroom'], ['agent-sdk', 
     }
   });
 
-  test(`${seat}: an edit of it sends the new words only`, async () => {
+  test(`${seat}: it cannot be edited any more; the new words go as a message of their own`, async () => {
     const f = await fixture({ activity_kind, route, storeRoot: root(), failure: [answer('첫답변'), stop, answer('고친답변'), answer('다음답변')] });
-    await say(f, '첫질문', 'u1'); await say(f, STOPPED, 'u2');
-    await say(f, '고친질문', 'u3', { editOf: 'u2', history: [line('u2', 'user', STOPPED)] }); await say(f, '다음질문', 'u4');
+    await say(f, '첫질문', 'u1'); await say(f, STOPPED, 'u2'); f.posts.length = 0;
+    await say(f, '고친질문', 'u3', { editOf: 'u2', history: [line('u2', 'user', STOPPED)] });
+    assert.equal(f.sent.length, 2); assert.ok(f.posts.some(p => p.type === 'inputRejected' && p.text === '고친질문'), 'the words go back to the input box');
+    await say(f, '고친질문', 'u3b'); await say(f, '다음질문', 'u4');
     assert.equal(f.sent.length, 4); for (const request of f.sent.slice(2)) assert.ok(!request.includes(STOPPED));
     assert.ok(f.sent[3].includes('고친질문') && f.sent[3].includes('고친답변'));
   });

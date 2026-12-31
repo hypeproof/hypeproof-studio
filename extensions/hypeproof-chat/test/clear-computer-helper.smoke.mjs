@@ -24,6 +24,7 @@ function computer() {
   put(at('AppSupport', 'HypeProof Studio', 'User', 'globalStorage', 'state.vscdb'), 'WORD');
   put(at('AppSupport', 'HypeProof Studio', 'Partitions', 'vscode-browser', 'Cookies'), 'WORD'); // the app's browser: the common store
   put(at('AppSupport', 'HypeProof Studio', 'User', 'workspaceStorage', 'a1', 'browserStorage', 'Cookies'), 'WORD'); // and one per work folder
+  put(at('AppSupport', 'HypeProof Studio', 'User', 'workspaceStorage', 'a1', 'state.vscdb'), 'WORD'); // a class chat, and its stopped messages
   put(at('AppSupport', 'HypeProof-Studio', 'sdk', '1.0.0', 'claude'), 'coach program');
   put(at('AppSupport', 'HypeProof-Studio', 'logs', 'sessions', 'a', 'events.jsonl'), 'WORD');
   put(at('AppSupport', 'HypeProof-Studio', 'added-next-year', 'x'), 'WORD');
@@ -45,7 +46,7 @@ const same = (c, before, say) => assert.deepEqual(tree(c.home).filter(x => !x.in
 const tests = {
   async 'everything goes, the coach program and other things stay'() {
     const c = computer(), r = await clearComputer(c.job);
-    assert.equal(r.state, 'done', JSON.stringify(r)); assert.equal(r.files, 10); assert.equal(r.folders, 2); assert.deepEqual(r.left, []); assert.deepEqual(r.skipped, []);
+    assert.equal(r.state, 'done', JSON.stringify(r)); assert.equal(r.files, 11); assert.equal(r.folders, 2); assert.deepEqual(r.left, []); assert.deepEqual(r.skipped, []);
     assert.deepEqual(rest(c), [...REST].sort());
     const said = fs.readFileSync(c.job.result, 'utf8'); assert.equal(JSON.parse(said).state, 'done'); assert.ok(!/Class/.test(said), 'the result names no class folder');
   },
@@ -143,7 +144,7 @@ const tests = {
     fs.renameSync(gone, gone + id); fs.renameSync(c.at('Class'), c.at('Class') + id); put(path.join(gone, 'User', 'new.txt'), 'the fresh start');
     const note = { v: 1, state: 'deleting', at: 1, pid: 1, files: 0, folders: 0, skipped: [], left: [], moved: [gone + id, c.at('Class') + id, c.at('Class-2') + id, c.at('Documents'), c.at('outside')], ms: { wait: 0, move: 0, remove: 0 } };
     const r = await finishClearing(note, 500);
-    assert.equal(r.state, 'done'); assert.equal(r.files, 5); assert.equal(r.moved, undefined); assert.ok(!fs.existsSync(gone + id) && !fs.existsSync(c.at('Class') + id));
+    assert.equal(r.state, 'done'); assert.equal(r.files, 6); assert.equal(r.moved, undefined); assert.ok(!fs.existsSync(gone + id) && !fs.existsSync(c.at('Class') + id));
     for (const p of [path.join(gone, 'User', 'new.txt'), c.at('Class-2', 'index.html'), c.at('Documents', 'mine.txt'), c.at('outside', 'canary.txt')]) assert.ok(fs.existsSync(p), p);
     const named = await finishClearing({ ...note, state: 'left', moved: [], left: [c.at('Documents', 'mine.txt'), c.at('not there')] }, 100);
     assert.equal(named.state, 'left', 'what stands outside the moved places is still there, so it is not done'); assert.deepEqual(named.left, [c.at('Documents', 'mine.txt')]); assert.ok(fs.existsSync(c.at('Documents', 'mine.txt')));
