@@ -1348,8 +1348,9 @@ export function ChatPanel(props: Props) {
   const spot = useRef({ top: 0, height: 0, room: 0, first: -2 });
   const lastFirst = () => { const n = scrollRef.current, last = n && [...n.querySelectorAll<HTMLElement>('[data-message-id] .hps-msg-body')].at(-1); return n && last ? last.getBoundingClientRect().top - n.getBoundingClientRect().top : -2; };
   const markSpot = () => { const n = scrollRef.current; spot.current = { top: n?.scrollTop ?? 0, height: n?.scrollHeight ?? 0, room: n?.clientHeight ?? 0, first: lastFirst() }; };
-  // The browser moves a list that changed in the same step once more, after the place was set. The scroll event that follows puts it right.
-  const settle = useRef<{ first: number; until: number } | null>(null);
+  // The place set at the end of an answer does not hold by itself: while the list still glides to its end, the browser adds the
+  // way it went meanwhile, and it moves a list that changed in the same step. The scroll events of the next two frames put it right.
+  const settle = useRef<{ first: number } | null>(null);
   const readerHand = useRef(-Infinity);
   const onReaderHand = () => { readerHand.current = performance.now(); settle.current = null; scrollRef.current?.removeAttribute('data-answer-held'); };
   const [readerUp, setReaderUp] = useState(false);
@@ -1361,8 +1362,7 @@ export function ChatPanel(props: Props) {
     const node = scrollRef.current;
     if (personalWorkspace || !node) return;
     const set = settle.current;
-    settle.current = null;
-    if (set && performance.now() < set.until && Math.abs(lastFirst() - set.first) > 1) node.scrollTop += lastFirst() - set.first;
+    if (set && Math.abs(lastFirst() - set.first) > 1) node.scrollTop += lastFirst() - set.first;
     // A scroll that comes between a change of the size and its observer would record the new size with the old place.
     if (node.clientHeight !== spot.current.room) keepEnd.current(true);
     const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight <= 48;
@@ -1839,7 +1839,7 @@ export function ChatPanel(props: Props) {
     const scope = `${activityId ?? ""}/${taskId ?? ""}`;
     const previous = replyTransition.current;
     replyTransition.current = { streaming, scope };
-    if (streaming || previous.scope !== scope) { completedReply.current = null; scrollRef.current?.removeAttribute('data-answer-held'); }
+    if (streaming || previous.scope !== scope) { completedReply.current = null; settle.current = null; scrollRef.current?.removeAttribute('data-answer-held'); }
     if (!previous.streaming || streaming || previous.scope !== scope || props.lastOutcome !== 'done') return;
     const requestAt = shown.items.map(m => m.role).lastIndexOf('user');
     const answer = [...shown.items.slice(requestAt + 1)].reverse().find(m => m.role === 'assistant' && m.content.trim());
@@ -1854,7 +1854,8 @@ export function ChatPanel(props: Props) {
     scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     // Until the reader's own hand the browser holds the place at what was said, not at a box below it (styles.css).
     scroller.setAttribute('data-answer-held', '');
-    settle.current = { first: lastFirst(), until: performance.now() + 200 };
+    const set = settle.current = { first: lastFirst() };
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (settle.current === set) settle.current = null; }));
     uncoverConversation(false);
     readerPlace(false); // this step back to the answer's first line is not the reader's own
   }, [streaming, messages, props.lastOutcome, activityId, taskId]);
