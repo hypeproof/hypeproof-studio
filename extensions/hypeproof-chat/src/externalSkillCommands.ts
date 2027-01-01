@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { realpathSync } from 'node:fs';
 import { ExternalInstructionSkillStore, PublicSkillTransport, downloadExternalSkill, externalSkillDiff, externalSkillSource, ExternalSkillError, type ExternalSkillSnapshot, type ExternalSkillManifest, type ExternalSkillListing } from './externalInstructionSkills';
 import { refuseOnChildSeat } from "./childProfileHost";
+import { NO_EXTERNAL_INSTRUCTIONS } from "./childSeatReport";
 
 export const EXTERNAL_SKILLS_COMMAND = 'hypeproof-chat.externalSkills';
 function workspaceRoot(): string {
@@ -84,12 +85,14 @@ async function manageEntry(context: vscode.ExtensionContext, store: ExternalInst
   const confirm = await vscode.window.showInformationMessage('선택한 이전 고정본을 다음 요청부터 사용할까요?', { modal: true }, '이 revision 사용');
   if (confirm === '이 revision 사용') await store.select(entry.id, selected.id);
 }
-export function registerExternalSkillCommands(context: vscode.ExtensionContext): void {
+/** `closed` — the provider's answer for this seat (externalInstructionsClosed), asked before anything opens. */
+export function registerExternalSkillCommands(context: vscode.ExtensionContext, closed: () => Promise<boolean>): void {
   let busy = false;
   context.subscriptions.push(vscode.commands.registerCommand(EXTERNAL_SKILLS_COMMAND, async () => {
     if (busy || refuseOnChildSeat('connections')) return;
     busy = true;
     try {
+      if (await closed()) { void vscode.window.showInformationMessage(NO_EXTERNAL_INSTRUCTIONS); return; }
       const root = workspaceRoot(), store = storeFor(context, root), list = await store.list();
       const picked = await vscode.window.showQuickPick([{ label: 'GitHub에서 가져오기', description: '공개 Markdown 지침과 정적 텍스트만 지원', id: null }, ...list.map(e => ({ label: `${e.selected ? '✓ ' : ''}${e.manifest?.name ?? '검증 실패한 지침 스킬 · ' + e.id.slice(0, 8)}`, description: e.problem ?? `${e.manifest!.repository} · ${e.manifest!.revision.slice(0, 12)}`, id: e.id }))], { title: 'GitHub 지침 스킬', placeHolder: '커리큘럼 스킬과 별개입니다. 외부 지침은 권한을 부여하지 않습니다.' });
       if (!picked) return;

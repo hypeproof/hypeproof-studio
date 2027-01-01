@@ -5,6 +5,8 @@
 
 /** The sentence in a children's class: the same words as the help button's own hint to a child who still waits. */
 export const ASK_ADULT_IN_ROOM = "손을 들고 가까운 어른을 불러 주세요.";
+/** REQ-STUDIO-EXTERNAL-INSTRUCTIONS — on the same seats, when the instruction-skill command is called anyway. */
+export const NO_EXTERNAL_INSTRUCTIONS = "여기서는 외부 지침을 가져오지 않아요.";
 /** A child profile at home: nobody to raise a hand for. */
 export const ASK_ADULT_AT_HOME = "가까운 어른을 불러 주세요.";
 

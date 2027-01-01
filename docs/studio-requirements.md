@@ -4479,9 +4479,16 @@ tool grants, user approval policy or curriculum-skill registry. There is no
 promise to detect every malicious natural-language instruction; the runtime
 permission boundary remains authoritative.
 
+On a minors' seat (`minor_cohort: true`, decided as in REQ-H17, also before the
+profile loads) the feature is absent: no title-bar button, no palette entry, a
+call by another way shows one sentence and opens nothing, and a selection made
+earlier in the same folder stays stored but does not join the turn. Adult classes,
+the free start, passes, personal work and the instructor's own seat keep it.
+
 Verification: `external-instruction-skills.smoke.mjs` and
 `external-skill-commands.smoke.mjs` exercise import/store/selection and host
 controls; actual model use and installed-app acceptance require separate evidence.
+`external-instructions-seat.smoke.mjs` runs the real turn and command on both kinds of seat.
 
 ### REQ-STUDIO-REFERENCE-IMAGES
 
