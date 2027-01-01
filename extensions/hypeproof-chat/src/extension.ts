@@ -272,7 +272,6 @@ export async function activate(context: vscode.ExtensionContext) {
   await returnAfterUnsettled(seatHost, seatOutcome).catch(() => 'failed' as const);
   if (seatOutcome === 'ask') void offerResume(seatHost).catch(() => undefined);
   registerCompanionWorkspace(context, connections);
-  registerExternalSkillCommands(context);
   const activationRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   const activationService = vscode.workspace.getConfiguration('hypeproofChat').get<string>('proxyUrl', 'https://api.hypeproof-ai.xyz/v1');
   let reflectionResume: ActivityResume['personalReflection'];
@@ -396,6 +395,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const provider = new ChatPanelProvider(context, preview, liveServer, spool);
   // GRD-09/10/19 — child-seat refusals read the profile the chat panel holds now.
   configureChildSeat(() => provider.childGateProfile);
+  registerExternalSkillCommands(context, () => provider.externalInstructionsClosed());
   const chalkContract = new ChalkContractHost(
     {
       registerCommand: (id, handler) => vscode.commands.registerCommand(id, handler),

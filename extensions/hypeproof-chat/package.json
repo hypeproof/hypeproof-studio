@@ -407,7 +407,7 @@
         },
         {
           "command": "hypeproof-chat.externalSkills",
-          "when": "view == hypeproof-chat.panel",
+          "when": "view == hypeproof-chat.panel && (!hypeproof-chat.reportInstead || hypeproofChat.instructorSeat)",
           "group": "navigation@12"
         },
         {
@@ -434,7 +434,7 @@
         },
         {
           "command": "hypeproof-chat.externalSkills",
-          "when": "activeWebviewPanelId == 'hypeproof.start'",
+          "when": "activeWebviewPanelId == 'hypeproof.start' && (!hypeproof-chat.reportInstead || hypeproofChat.instructorSeat)",
           "group": "navigation@12"
         }
       ],
@@ -464,6 +464,10 @@
         {
           "command": "hypeproof-chat.reportProblem",
           "when": "!hypeproof-chat.reportInstead"
+        },
+        {
+          "command": "hypeproof-chat.externalSkills",
+          "when": "!hypeproof-chat.reportInstead || hypeproofChat.instructorSeat"
         },
         {
           "command": "hypeproof-chat.runDoctor"

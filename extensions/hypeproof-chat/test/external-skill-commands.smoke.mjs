@@ -21,7 +21,7 @@ const mod={exports:{}};vm.runInNewContext(bundle.outputFiles[0].text,{module:mod
  assert.ok(url.includes('/'+revision+'/skill/SKILL.md'));return new Response(content);
 }});
 const {registerExternalSkillCommands,selectedExternalInstructions}=mod.exports;
-registerExternalSkillCommands(ctx);
+registerExternalSkillCommands(ctx,async()=>false);
 const beginImport=()=>{quick.push('GitHub에서 가져오기');inputs.push('https://github.com/example/skills','main','skill');};
 try {
  beginImport();confirms.push(undefined);await handler();assert.equal(map.size,0,'dismissing preview confirmation cannot register or select');assert.ok(events.some(e=>e.type==='preview'));

@@ -4313,6 +4313,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     return reportInsteadFor(this.cachedProfile, minor);
   }
 
+  /** REQ-STUDIO-EXTERNAL-INSTRUCTIONS — a minors' seat takes no external instructions; the instructor's own seat keeps them. */
+  async externalInstructionsClosed(profile?: ResolvedProfile | null): Promise<boolean> {
+    return !this.instructorSeat && (await this.reportInstead(profile ?? undefined)) !== null;
+  }
+
   /** REQ-H17 — true when this seat has no report form; the sentence is shown instead. */
   async refuseReport(profile?: ResolvedProfile | null): Promise<boolean> {
     const line = await this.reportInstead(profile ?? undefined);
@@ -4556,6 +4561,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     try { await this.context.globalState.update(SAVED_LINK_SAFETY_KEY, savedLinkSafetyFrom(profile, seat, Date.now())); } catch { /* best-effort */ }
     // REQ-H17 — outlives a disconnect; only the next served profile changes it.
     try { await this.context.globalState.update(LAST_SEAT_CHILD_KEY, profile.minor_cohort === true ? true : undefined); } catch { /* best-effort */ }
+    // The menus follow as soon as a profile is served: the start page can stand open with no chat view to publish it (postConfig).
+    void (async () => vscode.commands.executeCommand("setContext", "hypeproof-chat.reportInstead", reportInsteadFor(profile) !== null))().catch(() => undefined);
   }
   /**
    * REQ-N11 (Jay 2026-11-07) — put a locked seat's hardened-session settings back to what the served profile set
@@ -11513,7 +11520,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if (instructionRoot) {
         // The same user-turn content reaches SDK and proxy. Server-owned system
         // prompts, tool grants and curriculum metadata remain authoritative.
-        const selected = await selectedExternalInstructions(this.context, instructionRoot);
+        const selected = await this.externalInstructionsClosed(profile) ? { text: "", provenance: [] } : await selectedExternalInstructions(this.context, instructionRoot);
         userTextForModel += await selectedImageEditContext(this.context, instructionRoot, text);
         if (selected.text) {
           userTextForModel += `\n\n${selected.text}`;
