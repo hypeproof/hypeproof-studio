@@ -1833,7 +1833,7 @@ export function ChatPanel(props: Props) {
     const scope = `${activityId ?? ""}/${taskId ?? ""}`;
     const previous = replyTransition.current;
     replyTransition.current = { streaming, scope };
-    if (streaming || previous.scope !== scope) { completedReply.current = null; scrollRef.current?.removeAttribute('data-answer-held'); }
+    if (streaming || previous.scope !== scope) { completedReply.current = null; settle.current = null; scrollRef.current?.removeAttribute('data-answer-held'); }
     if (!previous.streaming || streaming || previous.scope !== scope || props.lastOutcome !== 'done') return;
     const requestAt = shown.items.map(m => m.role).lastIndexOf('user');
     const answer = [...shown.items.slice(requestAt + 1)].reverse().find(m => m.role === 'assistant' && m.content.trim());
