@@ -104,6 +104,27 @@ const doctor = new StudioDoctorHost(
   },
 );
 
+await t("a class seat whose profile is refused gets no Google line and no button; a personal seat keeps both", async () => {
+  // A Studio server that answers a class before its start.
+  const early = http.createServer((req, res) => { res.setHeader("content-type", "application/json"); if (req.url === "/v1/health") return res.end("{}"); res.statusCode = 403; res.end(JSON.stringify({ error: { type: "session_window", code: "opening_not_started", starts_at: "2099-01-24T01:00:00.000Z" } })); });
+  await new Promise((r) => early.listen(0, "127.0.0.1", r));
+  const before = settings.proxyUrl; settings.proxyUrl = `http://127.0.0.1:${early.address().port}/v1`;
+  try {
+    for (const classLogin of [true, false]) {
+      const lines = [];
+      const seat = new StudioDoctorHost({ globalState: { get: (_k, d) => d, update: async () => undefined }, extension: { packageJSON: { version: "0.0.0" } } }, {
+        workFolder: () => tmp, sdkRequired: () => false, classSeat: () => false, classLogin: () => classLogin, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => true,
+        showNotice: async (n) => { lines.push(n); return true; }, token: async () => "class-code", reopenSignIn: async () => true,
+      });
+      const r = await seat.autoRun(), login = r.checks.find((c) => c.id === "login");
+      assert.equal(login.code, classLogin ? "class_not_now" : "login_rejected");
+      assert.equal(JSON.stringify(lines).includes("Google"), lines.some((n) => n?.check === "login"));
+      if (classLogin) assert.equal(lines.some((n) => n?.check === "login"), false); else assert.equal(login.fix, "reopen_signin");
+      seat.dispose();
+    }
+  } finally { settings.proxyUrl = before; early.close(); }
+});
+
 // TC-0652
 await t("test_tc_0652_signed_in_screen_with_rejected_session_checks_session_and_starts_google_signin_on_first_tap", async () => {
   // The screen is signedIn: the person signed in, the server trusts the session.

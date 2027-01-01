@@ -265,7 +265,7 @@ test('a class that is over or not open is told by the Service\'s own code, also 
 });
 
 // The usual way to this screen: Studio asks whether the class is open before every message, and that answer keeps its code.
-test('a message refused before it is sent shows the same screen, the words come back, a new view keeps it and checking again clears it',async t=>{
+test('a message refused before it is sent shows the same screen, the words come back, a new view keeps it and checking again keeps it while the class is not open',async t=>{
  const f=await harness(t); f.h.cachedProfile={activity_kind:'classroom'}; f.h._instructorMode={isInstructor:false};
  const door=JSON.parse(fs.readFileSync(new URL('./fixtures/class-door-answers.json',import.meta.url),'utf8')); let body,asked=0;
  const server=http.createServer((req,res)=>{assert.equal(req.url,'/v1/activity');asked++;res.writeHead(403,{'content-type':'application/json'});res.end(JSON.stringify(body));});
@@ -281,6 +281,74 @@ test('a message refused before it is sent shows the same screen, the words come 
   assert.equal(asked,1); assert.deepEqual(lastStream(f)?.activityUnavailable,want);
   assert.deepEqual(f.posts.filter(m=>m.type==='inputRejected').map(m=>m.text),['별을 더 크게 해 줘']);
   f.posts.length=0; await f.handle(f.scoped({type:'ready'})); assert.deepEqual(lastStream(f)?.activityUnavailable,want,'a new view');
-  f.posts.length=0; await f.handle(f.scoped({type:'refreshAccess'})); await f.handle(f.scoped({type:'ready'})); assert.equal(lastStream(f),undefined,'checked again');
+  f.posts.length=0; await f.handle(f.scoped({type:'refreshAccess'})); const {checked,...same}=lastStream(f).activityUnavailable; assert.deepEqual(same,want,'checked again'); assert.equal(checked.reached,true); assert.equal(f.posts.some(m=>m.type==='activityOpen'),false);
  }
+});
+
+// '상태 다시 확인' on a class that is not open: only the Service's yes gives the message box back.
+async function closedClass(t){
+ const f=await harness(t); f.h.cachedProfile={activity_kind:'classroom'}; f.h._instructorMode={isInstructor:false};
+ const s={status:403,body:'{}',asked:0,hold:null};
+ const server=http.createServer(async(req,res)=>{assert.equal(req.url,'/v1/activity');s.asked++;if(s.hold)await s.hold;res.writeHead(s.status,{'content-type':'application/json'});res.end(typeof s.body==='string'?s.body:JSON.stringify(s.body));});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r)); t.after(()=>{server.closeAllConnections();server.close();});
+ f.connections.active={...f.activity,kind:'classroom',service:`http://127.0.0.1:${server.address().port}/v1`,serverId:'a'};
+ f.connections.token=async()=>'t'; f.connections.acquire=()=>()=>{};
+ // Whatever a fault does here, a question never leaves this computer.
+ const local=f.connections.active.service; f.vscode.workspace.getConfiguration=()=>({get:(key,fallback)=>key==='proxyUrl'?local:fallback});
+ return {f,s,press:async extra=>{f.posts.length=0;await f.handle(f.scoped({type:'refreshAccess',...extra}));},opened:()=>f.posts.some(m=>m.type==='activityOpen')};
+}
+const DOOR=JSON.parse(fs.readFileSync(new URL('./fixtures/class-door-answers.json',import.meta.url),'utf8'));
+test('checking a class that is not open keeps its screen, press after press, with the start time of this answer',async t=>{
+ for(const [answer,cause] of [[DOOR.no_session,'class_closed'],[DOOR.lesson_early,'class_closed'],[DOOR.session_over,'class_over'],[DOOR.lesson_over,'class_over']]) for(const from of ['message','profile']){
+  const {f,s,press,opened}=await closedClass(t); s.body=answer;
+  // From a refused message, or from a profile the Service refused when the window opened.
+  if(from==='message'){const refused=transport(f,403,answer.error.code);refused.evidence.type=answer.error.type;await fail(f,refused,{activity_kind:'classroom'});}
+  else {f.h.cachedProfile=null;f.h.lastProfileFailure={reason:'forbidden',friendly:'x',status:403,...(answer.error.code?{code:answer.error.code}:{}),type:answer.error.type};}
+  for(const nth of [1,2]){
+   await press(); const shown=lastStream(f)?.activityUnavailable;
+   assert.equal(s.asked,nth,`${cause} ${from}: asked`); assert.equal(shown?.cause,cause,`${from} press ${nth}`); assert.equal(shown.audience,'classroom');
+   assert.equal(shown.startsAt,answer.error.starts_at); assert.equal(shown.checked.reached,true); assert.ok(Math.abs(Date.now()-shown.checked.at)<60_000); assert.equal(opened(),false);
+  }
+  f.posts.length=0; await f.handle(f.scoped({type:'ready'})); assert.equal(lastStream(f)?.activityUnavailable.cause,cause,'a new view keeps it');
+ }
+});
+test('no answer is not a yes; another refusal shows its own screen; a yes gives the box back',async t=>{
+ const {f,s,press,opened}=await closedClass(t);
+ await fail(f,transport(f,403,'session_inactive'),{activity_kind:'classroom'});
+ for(const [status,body] of [[500,'{}'],[429,{error:{code:'rate_limited'}}],[403,'<html>'],[200,'<html>'],[200,{activity_id:'other'}],[200,{}]]){
+  s.status=status;s.body=body;await press();const shown=lastStream(f)?.activityUnavailable;
+  assert.equal(shown?.cause,'class_closed',`${status} ${JSON.stringify(body)}`);assert.equal(shown.checked.reached,false);assert.equal(opened(),false);
+ }
+ // The class is open, but paused, or its lesson cannot be read: with the statuses the Service really sends.
+ for(const [status,error,cause,words] of [[503,{type:'cohort_paused'},'paused'],[503,{type:'class_paused'},'paused'],[403,{type:'not_in_roster'},'forbidden'],[409,{type:'config',code:'lesson_unavailable'},'unknown',/강의 버전을 열 수 없습니다/]]){
+  await fail(f,transport(f,403,'session_inactive'),{activity_kind:'classroom'});
+  s.status=status;s.body={error};await press();const shown=lastStream(f);
+  assert.deepEqual(shown.activityUnavailable,{cause,audience:'classroom'},JSON.stringify(error));assert.equal(opened(),false);if(words)assert.match(shown.error,words);
+ }
+ await fail(f,transport(f,403,'session_inactive'),{activity_kind:'classroom'});
+ s.status=200;s.body={activity_id:'a'};await press();assert.equal(opened(),true);assert.equal(lastStream(f),undefined);assert.equal(f.h.lastActivityStatus,undefined);
+ // A screen the host no longer remembers is checked as well.
+ s.status=403;s.body=DOOR.no_session;await press({classClosed:'class_closed'});assert.equal(lastStream(f)?.activityUnavailable.cause,'class_closed');assert.equal(opened(),false);
+});
+test('a yes for a seat whose profile was refused reads the profile again, and its refusal counts',async t=>{
+ const {f,s,press,opened}=await closedClass(t); s.status=200;s.body={activity_id:'a'};
+ const refused={reason:'forbidden',friendly:'x',status:403,code:'opening_not_started',type:'session_window'};
+ let next=refused,reads=0; f.h.ensureProfile=async force=>{assert.equal(force,true);reads++;f.h.lastProfileFailure=next;f.h.cachedProfile=next?null:{activity_kind:'classroom'};return f.h.cachedProfile;};
+ f.h.cachedProfile=null;f.h.lastProfileFailure=refused;
+ await press();assert.equal(reads,1);assert.equal(opened(),false);assert.equal(lastStream(f)?.activityUnavailable.cause,'class_closed');
+ next=null;await press();assert.equal(reads,2);assert.equal(opened(),true);
+});
+test('two presses ask once, and an answer for another conversation or a running turn is dropped',async t=>{
+ const {f,s,press,opened}=await closedClass(t); s.body=DOOR.no_session;
+ await fail(f,transport(f,403,'session_inactive'),{activity_kind:'classroom'});
+ let go; s.hold=new Promise(r=>{go=r;}); const both=[press(),press()]; await new Promise(r=>setTimeout(r,100)); go(); await Promise.all(both); assert.equal(s.asked,1);
+ s.status=200;s.body={activity_id:'a'}; s.hold=new Promise(r=>{go=r;}); const late=press(); await new Promise(r=>setTimeout(r,100));
+ f.h.hasActiveStream=()=>true; go(); await late; assert.equal(opened(),false); assert.equal(lastStream(f),undefined);
+});
+test('the sign-in check knows a class seat also while its profile is refused; a personal seat stays one',async t=>{
+ const f=await harness(t); f.h._instructorMode={isInstructor:false};
+ const seat=(profile,current)=>{f.h.cachedProfile=profile;f.connections.active=current?{...f.activity,...current}:undefined;return f.h.classLogin();};
+ assert.equal(seat(null,{kind:'classroom'}),true); assert.equal(seat({activity_kind:'classroom'},{kind:'classroom'}),true);
+ assert.equal(seat(null,{kind:'personal'}),false); assert.equal(seat(null,{kind:'classroom',pass:true}),false); assert.equal(seat({activity_kind:'trial'},{kind:'trial'}),false);
+ assert.equal(seat({},{kind:'classroom'}),true); assert.equal(seat(null,null),undefined);
 });

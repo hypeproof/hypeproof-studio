@@ -5,8 +5,8 @@ version: 1
 #
 #   Tier A  a changed path matches a `tier_a` glob below (after `exempt`). The PR
 #           needs one approval from a human approver below, on its head commit, by
-#           someone who is neither the author nor the last pusher. No bot merges
-#           it: not hype-merge, not the loop, not `hype-pr --auto-merge`.
+#           someone who is neither the author nor the last pusher. Who merges it
+#           then is `tier_a_merge` below. Nothing merges it before the approval.
 #   Tier B  everything else. It merges when the repository's required checks are
 #           green and the latest hype-review has no blocker. No human approval.
 #   Either tier waits while an objection is open (`objections` below, #679).
@@ -28,6 +28,15 @@ version: 1
 #
 # This file is itself control plane (policy/** in policy/control-plane.yaml) and is
 # tier A in every repository through `common` below.
+
+# Who merges a tier-A PR once the approval above is on its head commit.
+#   bot_after_human_approval  hype-merge (`--merge-ready`, `--watch`) may merge exactly the
+#                             approved head. Owner decision 2026-12-30: the approval is the
+#                             human decision; a second click only left approved PRs waiting.
+#   human                     a person also merges it. This is the value when the key is absent.
+# Never by a bot, whatever this says: a release PR, a PR whose body asks for a person, the
+# unattended loop (scripts/loop), and GitHub auto-merge scheduled before the approval.
+tier_a_merge: bot_after_human_approval
 
 # Who may give the tier-A approval. Mirrors policy/control-plane.yaml
 # human_approvers and the members.yaml admins; tests/merge_tier keeps the three equal.
