@@ -1,5 +1,7 @@
 import { webPhoto } from "./webPhoto";
 import { FEEDBACK_ENTRY_LABEL } from '../../src/problemReport';
+import { AskAdult, useReportInstead } from './reportInstead';
+import { withoutReportHint } from '../../src/childSeatReport';
 import { useMenuTypeahead } from './menuTypeahead';
 import { citationKindLabel } from './citationKind';
 import { elapsedWorkLabel } from '../../src/turnElapsed';
@@ -32,7 +34,7 @@ import { DownloadLine } from "./DownloadLine";
 import { MemoryWriteLine } from "./MemoryWriteLine";
 import { isMemoryWriteId, memoryWriteLineView } from "../../src/memoryWriteLine";
 import { ActivityStatus } from "./ActivityStatus";
-import { ACCOUNT_OR_PASS_CAUSES, accessFailure, type ActivityUnavailable } from "../../src/activityAvailability";
+import { ACCOUNT_OR_PASS_CAUSES, CLASS_CLOSED_CAUSES, accessFailure, classClosedScreen, type ActivityUnavailable } from "../../src/activityAvailability";
 import { useAttachmentSendPreparation } from "./AttachmentSendPreparation";
 import { AttachmentFailures, AttachmentFailureBadge, AttachmentFailureNotice, useAttachmentFailures } from "./AttachmentFailures";
 import { ATTACHMENT_FAILURE_COPY, attachmentDisplayName, attachmentReadFailure, withAttachmentDeadline } from "../../src/attachmentFailure";
@@ -2272,7 +2274,7 @@ export function ChatPanel(props: Props) {
         {config?.learnerSeatLabel && <span className="hps-learner-seat" data-testid="learner-seat">{config.learnerSeatLabel}</span>}
         {/* CGP-LEARN-R-016: the one coach run state, derived from the timeline and the approval prompts. */}
         <CoachRunState preparing={!!props.sendPending} running={streaming || !!props.verifyRunning} approvalPending={!!props.progressApprovalPending}
-          error={!!error} unavailable={unavailable || !connectivity.online} lastOutcome={props.lastOutcome ?? null} messages={messages} />
+          error={!!error && !props.safetyNotice} unavailable={unavailable || !connectivity.online} classClosed={!!statusScreen && CLASS_CLOSED_CAUSES.includes(statusScreen.cause)} lastOutcome={props.lastOutcome ?? null} messages={messages} />
         {/* US-05 (P0): the work screen's top names the current activity and whether it is a trial or a
             class. Personal chat has no mission header (#1760), so the line that header carried moves
             into this row with the same `현재 활동` label (the a11y contract in MissionHeader.tsx). The
@@ -2358,7 +2360,8 @@ export function ChatPanel(props: Props) {
           {personalWorkspace && config?.access && <button onClick={() => openPreferences(true)} data-hp-tooltip="이용권과 사용량 확인">이용권 · 사용량</button>}
           {/* REQ-STUDIO-FEEDBACK-ENTRY (#3413) — a visible way to send a complaint or a problem: the same in-panel form
               (and the same automatic attachments) as the error card's 문제 보내기, opened as a learner's own report. */}
-          {personalWorkspace && <button type="button" className="tw-feedback-open" onClick={() => props.onReportProblem()} data-hp-tooltip="불편한 점이나 안 되는 것을 운영팀에 알려요">{FEEDBACK_ENTRY_LABEL}</button>}
+          {personalWorkspace && config?.reportInstead && <AskAdult text={config.reportInstead} />}
+          {personalWorkspace && !config?.reportInstead && <button type="button" className="tw-feedback-open" onClick={() => props.onReportProblem()} data-hp-tooltip="불편한 점이나 안 되는 것을 운영팀에 알려요">{FEEDBACK_ENTRY_LABEL}</button>}
           <button onClick={personalWorkspace || compactLayout ? () => openPreferences(false) : props.onSettings} data-hp-tooltip="설정" aria-label="설정">{personalWorkspace ? "설정" : <ChatIcon kind="settings" size={20} />}</button>
         </HeaderActions>
       </header>;
@@ -2588,7 +2591,7 @@ export function ChatPanel(props: Props) {
           ) : delegations.grouped.has(m.id) ? null : isCompactionLine(m) ? (
             <ContextNote text={CONTEXT_COMPACT_NOTE} />
           ) : isDegradedLine(m) ? (
-            m.tool?.label === props.noticeAbove ? null : <ContextNote text={m.tool?.label ?? ""} />
+            m.tool?.label === props.noticeAbove ? null : <ContextNote text={withoutReportHint(m.tool?.label ?? "", config?.reportInstead)} />
           ) : m.role === "tool" && delegations.rows.has(m.id) ? (
             helperGroups.has(m.id) ? <PanelBoundary panel="delegation"><DelegationGroup
               views={helperGroups.get(m.id)!}
@@ -3046,7 +3049,11 @@ export function ChatPanel(props: Props) {
           onOpen={() => postToHost({type:'activityLocalFile',action:'open'})}
           onExport={() => postToHost({type:'activityLocalFile',action:'export'})}
           onTakeaway={props.config?.workTakeawayEnabled ? () => postToHost({type:'workTakeaway'}) : undefined}
-          onRecover={() => { props.onDismissError(); postToHost({type:'refreshAccess'}); }}
+          onRecover={() => {
+            // A class that is not open: the screen stays until the Service says yes.
+            if (classClosedScreen(statusScreen)) { postToHost({type:'refreshAccess', classClosed: statusScreen.cause as 'class_over' | 'class_closed'}); return; }
+            props.onDismissError(); postToHost({type:'refreshAccess'});
+          }}
           onSupport={props.onReportProblem} onToken={() => postToHost({type:'setToken'})}
           request={config && <BudgetRequestCard config={config} post={postToHost} />}>
         </ActivityStatus>}
@@ -3869,6 +3876,7 @@ function ToolGroup({ steps, onReport }: { steps: ChatMessage[]; onReport: () => 
 }
 
 export function ToolLine({ message, onReport }: { message: ChatMessage; onReport: () => void }) {
+  const reportInstead = useReportInstead();
   const t = message.tool;
   if (!t) return null;
   const denial = t.state === "error" ? storedDenialNotice(t.label) : null;
@@ -3878,7 +3886,7 @@ export function ToolLine({ message, onReport }: { message: ChatMessage; onReport
       <ChatIcon kind="lock" size={16} />
       <div><span className="hps-denial-source">{view.label}</span><p>{view.text}</p></div>
       {/* #3586 — a card with no action (the timeout) has no button at all. */}
-      {view.action ? <button type="button" onClick={'settings' in view ? () => postToHost({ type: "openMacPrivacySettings" }) : onReport}>{view.action}</button> : null}
+      {view.action && reportInstead && !('settings' in view) ? <AskAdult text={reportInstead} /> : view.action ? <button type="button" onClick={'settings' in view ? () => postToHost({ type: "openMacPrivacySettings" }) : onReport}>{view.action}</button> : null}
     </div>;
   }
   // CGP-KNOW-D-021 — a Studio-browser download is a quiet secondary line, not a tool row.
@@ -3901,7 +3909,7 @@ export function ToolLine({ message, onReport }: { message: ChatMessage; onReport
           and drops a label's leading copy of it. The state mark has a Korean name: it is the only
           place that says whether the step failed. */}
       <span className="hps-tool-icon" data-glyph={t.icon}><ChatIcon kind={glyphIconKind(t.icon)} size={16} /></span>
-      <span className="hps-tool-label">{stripLeadingGlyph(t.label)}</span>
+      <span className="hps-tool-label">{withoutReportHint(stripLeadingGlyph(t.label), reportInstead)}</span>
       <span className="hps-tool-mark">
         {t.state === "running" ? <ChatIcon kind="dots" size={16} label="처리 중" /> : t.state === "error" ? <ChatIcon kind="alert" size={16} label="실패" /> : <ChatIcon kind="check" size={16} label="완료" />}
       </span>
@@ -4444,6 +4452,7 @@ function ErrorBanner({
   // Free start D4 — a scheduled state (the drained daily cap) is announced politely and offers
   // only 닫기: there is nothing to report, retry or trace.
   const notice = tone === "notice";
+  const reportInstead = useReportInstead();
 
   return (
     <div
@@ -4455,7 +4464,7 @@ function ErrorBanner({
       <div className="hps-error-banner-icon"><ChatIcon kind={glyphIconKind(icon)} size={24} /></div>
       <div className="hps-error-banner-body">
         <div className="hps-error-banner-title">{title}</div>
-        <div className="hps-error-banner-msg">{message}</div>
+        <div className="hps-error-banner-msg">{withoutReportHint(message, reportInstead)}</div>
         {runbookUrl && (
           <div className="hps-error-banner-runbook">
             {/* CGP-ART-R-008: the host decides where a link opens; a raw target=_blank anchor would reach the system browser. */}
@@ -4476,7 +4485,8 @@ function ErrorBanner({
             {waitLeft > 0 ? `다시 보내기 (${waitLeft}초)` : "다시 보내기"}
           </button>
         )}
-        {!notice && (
+        {!notice && reportInstead && <AskAdult text={reportInstead} />}
+        {!notice && !reportInstead && (
           <button
             className="hps-error-banner-report"
             onClick={onReport}

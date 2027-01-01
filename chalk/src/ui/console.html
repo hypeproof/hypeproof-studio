@@ -205,7 +205,12 @@ function dropConnectionView() {
   if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
 }
 let disconnectFocusPending = false;
-function focusConnectBox() { document.querySelector('[data-chalk-connect] button')?.focus(); }
+// Only a focus that is still in the panel, or lost, moves here. One the instructor put elsewhere stays.
+function focusConnectBox() {
+  const at = document.activeElement;
+  if (at && at !== document.body && !at.closest('[data-chalk-connect]')) return;
+  document.querySelector('[data-chalk-connect] button')?.focus();
+}
 // The disconnect POST succeeding is the moment earlier loads die, before the panel's status read
 // starts, so a delayed, rejected or cut-off read cannot let an old class response come back.
 {

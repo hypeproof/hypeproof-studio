@@ -21,6 +21,8 @@ interface PreparedUpdate {
   fingerprints: string[];
   /** #3411: the relaunching variant for an idle restart; one of `artifacts`, so it is fingerprinted too. */
   relaunchScript?: string;
+  /** REQ-I24: a person pressed update. Missing (fetched in the background, or an older record): only with automatic updates on. */
+  requested?: true;
 }
 
 export function updateFingerprint(target: string): string {
@@ -69,9 +71,9 @@ export class StagedUpdate {
     this.pending = path.join(directory, 'pending-update.json');
   }
 
-  stage(platform: 'darwin' | 'win32', script: string, artifacts: string[], version: string, relaunchScript?: string): string {
+  stage(platform: 'darwin' | 'win32', script: string, artifacts: string[], version: string, relaunchScript?: string, requested = false): string {
     const files = [script, ...artifacts, ...(relaunchScript ? [relaunchScript] : [])];
-    const record: PreparedUpdate = { id: crypto.randomUUID(), version, platform, script, artifacts: files, fingerprints: files.map(updateFingerprint), ...(relaunchScript ? { relaunchScript } : {}) };
+    const record: PreparedUpdate = { id: crypto.randomUUID(), version, platform, script, artifacts: files, fingerprints: files.map(updateFingerprint), ...(relaunchScript ? { relaunchScript } : {}), ...(requested ? { requested: true as const } : {}) };
     fs.mkdirSync(path.dirname(this.pending), { recursive: true, mode: 0o700 });
     const temporary = this.pending + '.' + crypto.randomUUID();
     fs.writeFileSync(temporary, JSON.stringify(record), { mode: 0o600 });
@@ -110,14 +112,25 @@ export class StagedUpdate {
     return script;
   }
 
-  clear(id: string): void {
+  /** What waits for the next quit, to be named in `clear`. */
+  waiting(): { id: string; version: string; script: string } | null {
+    try {
+      const { id, version, script } = JSON.parse(fs.readFileSync(this.pending, 'utf8')) as PreparedUpdate;
+      return [id, version, script].every(x => typeof x === 'string') && path.isAbsolute(script) ? { id, version, script } : null;
+    } catch { return null; }
+  }
+
+  /** Forget exactly this record. False when another one waits by now, or an installer has taken it. */
+  clear(id: string): boolean {
     const claimed = this.pending + '.' + crypto.randomUUID() + '.claimed';
     try { fs.renameSync(this.pending, claimed); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
       throw error;
     }
     try {
-      if (JSON.parse(fs.readFileSync(claimed, 'utf8')).id !== id) this.restore(claimed);
+      if (JSON.parse(fs.readFileSync(claimed, 'utf8')).id === id) return true;
+      this.restore(claimed);
+      return false;
     } finally { fs.rmSync(claimed, { force: true }); }
   }
 
@@ -154,8 +167,9 @@ export class StagedUpdate {
   /**
    * `relaunch` (#3411 idle restart) launches the record's relaunching script instead of the
    * stay-closed one; a record without it is kept for the next quit.
+   * `automatic` (REQ-I24) says whether a version nobody asked for may be installed; when not, it is kept.
    */
-  async install(allowed: () => boolean, isNewer: (version: string) => boolean, launch: (platform: 'darwin' | 'win32', script: string) => Promise<number>, options: { relaunch?: boolean } = {}): Promise<boolean> {
+  async install(allowed: () => boolean, isNewer: (version: string) => boolean, launch: (platform: 'darwin' | 'win32', script: string) => Promise<number>, options: { relaunch?: boolean; automatic?: () => boolean } = {}): Promise<boolean> {
     if (!allowed()) return false;
     // Rename consumes the record across extension hosts/windows. Cancellation never
     // calls this method; reload and workspace switches never reach the native hook.
@@ -177,14 +191,15 @@ export class StagedUpdate {
       }
       if (!isNewer(record.version)) return false;
       const script = options.relaunch ? record.relaunchScript : record.script;
-      if (!script || !allowed()) {
+      const permitted = () => allowed() && (record.requested === true || options.automatic?.() !== false);
+      if (!script || !permitted()) {
         // A class/turn may start while reading the prepared artifacts. Keep it for
         // the next eligible quit; do not replace a newer download from another window.
         this.restore(claimed);
         return false;
       }
       const started = await this.handoff(async () => {
-        if (!allowed() || !isNewer(record.version)) return undefined;
+        if (!permitted() || !isNewer(record.version)) return undefined;
         return launch(record.platform, script);
       });
       if (started !== 'started') this.restore(claimed);

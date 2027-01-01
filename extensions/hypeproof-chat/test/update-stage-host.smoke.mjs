@@ -13,17 +13,18 @@ const bundle = await build({ entryPoints: ['src/updateChecker.ts'], bundle: true
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hps-update-host-'));
 try {
   for (const platform of ['darwin', 'win32']) {
-    for (const scenario of ['later', 'cancel', 'running', 'class', 'bad-digest', 'tampered', 'restart', 'newer-installed', 'same-installed', 'wrong-platform', 'other-installation', 'spawn-error', 'late-running', 'restart-busy', 'stale-lease', ...(platform === 'darwin' ? ['signature-rejected', 'verification-timeout'] : [])]) {
+    for (const scenario of ['later', 'cancel', 'running', 'class', 'bad-digest', 'tampered', 'restart', 'newer-installed', 'same-installed', 'wrong-platform', 'other-installation', 'spawn-error', 'late-running', 'restart-busy', 'stale-lease', 'taken-back', 'replaced', 'switched-off', ...(platform === 'darwin' ? ['signature-rejected', 'verification-timeout'] : [])]) {
       const dir = path.join(root, platform, scenario); fs.mkdirSync(dir, { recursive: true });
       const app = path.join(dir, 'Studio.app');
       const pkg = path.join(app, 'Contents/Resources/app/extensions/hypeproof-chat/package.json');
       fs.mkdirSync(path.dirname(pkg), { recursive: true }); fs.writeFileSync(pkg, JSON.stringify({ version: '0.1.50' }));
       const context = { globalStorageUri: { fsPath: path.join(dir, 'storage') } };
       const spawned = [], commands = [], timers = [], notices = [];
-      let allowed = true, downloaded, verified = false, signed = false, installChecks = 0;
+      let autoUpdate = true, meanwhile, allowed = true, downloaded, verified = false, signed = false, installChecks = 0;
       const bytes = Buffer.from('fixture verified archive bytes');
       const info = { available: true, sizeBytes: bytes.length, version: '0.1.51', downloadUrl: 'https://api.github.com/repos/hypeproof/hypeproof-studio-releases/releases/assets/123', digest: 'sha256:' + createHash('sha256').update(scenario === 'bad-digest' ? 'wrong' : bytes).digest('hex') };
       const vscode = {
+        workspace: { getConfiguration: () => ({ get: (key, fallback) => key === 'autoUpdate' ? autoUpdate : fallback }) },
         ProgressLocation: { Notification: 1 },
         window: {
           withProgress: async (_options, callback) => callback({ report() {} }),
@@ -33,8 +34,9 @@ try {
             if (!options?.modal) return;
             assert.equal(verified, true, 'confirmation only after download');
             if (platform === 'darwin') assert.equal(signed, true, 'confirmation only after Apple signing and Gatekeeper verification');
+            if (scenario === 'taken-back' || scenario === 'replaced') await meanwhile();
             if (scenario === 'running' || scenario === 'class') allowed = false;
-            return ['late-running', 'restart', 'restart-busy', 'stale-lease'].includes(scenario) || scenario === 'running' || scenario === 'class' ? '재시작하고 업데이트' : scenario === 'cancel' ? undefined : '나중에';
+            return ['late-running', 'restart', 'restart-busy', 'stale-lease', 'taken-back', 'replaced'].includes(scenario) || scenario === 'running' || scenario === 'class' ? '재시작하고 업데이트' : scenario === 'cancel' ? undefined : '나중에';
           },
         },
         commands: { executeCommand: async command => commands.push(command) },
@@ -75,6 +77,22 @@ try {
         setTimeout: (fn, ms) => { timers.push({ fn, ms }); return 0; }, clearTimeout() {},
       });
       const { runUpdate, installStagedUpdate, refusedRestartNotice } = module.exports;
+      if (scenario === 'switched-off') {
+        // REQ-I24: fetched by Studio itself, then the setting is switched off: kept, not installed. Asked for by a person: installed.
+        context.globalState = { get: (_key, fallback) => fallback, update: async () => {} };
+        const quit = () => installStagedUpdate(context, () => true);
+        assert.equal(await module.exports.stageUpdateInBackground(info, context), true);
+        autoUpdate = false;
+        assert.equal(await quit(), false, 'switched off: a version nobody asked for is not installed'); assert.equal(spawned.length, 0);
+        assert.equal(await module.exports.applyStagedUpdateNow(context, () => true), false, 'nor by an idle restart'); assert.equal(spawned.length, 0);
+        autoUpdate = true;
+        assert.equal(await quit(), true, 'switched on again: the kept version is installed'); assert.equal(spawned.length, 1);
+        await runUpdate({ ...info, version: '0.1.52' }, { context, canInstall: () => true }); // the person answers "later"
+        autoUpdate = false;
+        fs.rmSync(path.join(dir, 'storage/updates', createHash('sha256').update(app).digest('hex'), 'handoff/installer-pid.json'), { force: true });
+        assert.equal(await quit(), true, 'asked for by a person: installed at quit, switched off or not'); assert.equal(spawned.length, 2);
+        console.log(`PASS automatic updates off means off: ${platform}`); continue;
+      }
       // The handoff lease lives in the per-installation stage directory.
       const leaseDir = path.join(dir, 'storage/updates', createHash('sha256').update(app).digest('hex'), 'handoff');
       if (scenario === 'restart-busy' || scenario === 'stale-lease') {
@@ -90,6 +108,21 @@ try {
         assert.deepEqual(commands, [], 'failed verification cannot quit Studio');
         assert.deepEqual(notices, [], 'failed verification cannot offer a restart');
         continue;
+      }
+      if (scenario === 'taken-back' || scenario === 'replaced') {
+        // REQ-I23: while the question is open, a check drops the version (folder and record), or a newer one takes its place.
+        const waiting = path.join(path.dirname(leaseDir), 'pending-update.json');
+        meanwhile = async () => {
+          if (scenario === 'taken-back') { fs.rmSync(waiting); fs.rmSync(path.dirname(downloaded), { recursive: true }); }
+          else fs.writeFileSync(waiting, JSON.stringify({ ...JSON.parse(fs.readFileSync(waiting, 'utf8')), id: 'the-newer-one' }));
+        };
+        await runUpdate(info, { context, canInstall: () => true });
+        assert.equal(spawned.length, 0, 'no installer without its version');
+        for (const timer of timers) timer.fn();
+        assert.deepEqual(commands, [], 'Studio does not quit when nothing would be installed');
+        assert.equal(notices.at(-1), refusedRestartNotice('gone'));
+        assert.equal(fs.existsSync(waiting), scenario === 'replaced', 'a newer version keeps waiting');
+        console.log(`PASS hand-started update whose version went away: ${platform} ${scenario}`); continue;
       }
       await runUpdate(info, { context, canInstall: () => { if (scenario === 'late-running' && ++installChecks > 1) allowed = false; return allowed; } });
       if (scenario === 'late-running' || scenario === 'restart-busy') {

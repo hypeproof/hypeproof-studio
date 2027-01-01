@@ -248,6 +248,8 @@ export interface ChatConfig {
   workTakeawayEnabled?: boolean;
   /** GRD-24 — host-computed (childProfile.ts): the always-visible guardian notice on a child seat. */
   guardianNotice?: string;
+  /** REQ-H17 — host-computed (childSeatReport.ts): the sentence a child's seat shows where a report button would stand. */
+  reportInstead?: string;
   coach: CoachInfo;
   profile: ResolvedProfile | null;
   update?: UpdateOffer | null;             // #72 — auto-update banner state
@@ -720,7 +722,8 @@ export type WebviewMessage = (
   /** CGP-SHELL-R-027 — read the seat's deletion request (`load`) or send one after the in-dialog confirm (`submit`). */
   | {type:'dataDeletion'; action:'load'|'submit'}
   | {type:'activityLocalFile'; action:'open'|'export'}
-  | {type:'refreshAccess'}
+  /** `classClosed`: the screen this press came from says that the class is not open; the Service is asked before it goes away. */
+  | {type:'refreshAccess'; classClosed?: 'class_over' | 'class_closed'}
   | {type:'selectFunding';id:string}
   /** REQ-L12 ⑫ — the learner's explicit answer to the trial carry-over offer. */
   | {type:'carryoverDecision';decision:'confirm'|'decline'}
@@ -1092,7 +1095,7 @@ export type HostMessage = (
   | {type:'writeApprovalPrompt';prompt:import('./writeApprovalPrompt').WriteApprovalPrompt|null}
   | {type:'folderConsentPrompt';prompt:import('./folderConsentPrompt').FolderConsentPrompt|null}
   | { type: "problemReportForm"; form: import("./problemReport").ProblemReportFormView | null }
-  | { type: "problemReportOffer"; offer: { reason: import("./problemReport").OfferReason } | null }
+  | { type: "problemReportOffer"; offer: { reason: import("./problemReport").OfferReason; /** REQ-H17 — a child's seat: this sentence, and nothing to send. */ instead?: string } | null }
   /** REQ-STUDIO-DOCTOR — one quiet line for a failing check (null hides it). */
   | { type: "doctorNotice"; notice: import("./studioDoctor").DoctorNotice | null }
   | {type:'outboundPrompt';prompt:import('./outboundApproval').AnyOutboundPrompt|null}
@@ -1332,6 +1335,8 @@ export type HostMessage = (
   | { type: "streamRefusal"; streamId: string }
   | { type: "downloadQuestion"; pending: boolean }
   | { type: "streamError"; streamId: string; error: string; activityUnavailable?: import("./activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; /** Seconds the Service itself asked to wait: 다시 보내기 is locked until then. */ retryAfterSeconds?: number; retryable?: boolean; trialEndCard?: TrialEndCardView | AllowanceEndCardView; safetyNotice?: import("./safetyNotice").SafetyNoticeView }
+  /** REQ-KNOW-68 — the Service said yes to '상태 다시 확인' on a class that was not open: the message box comes back. */
+  | { type: "activityOpen" }
   | { type: "actionResult"; requestId: string; approved: boolean }
   /** TUX-COND-08 — the answer to notifyOptinSubmit / notifyOptinWithdraw. Never carries the address. */
   | { type: "notifyOptinResult"; state: "subscribed" | "withdrawn" | "error"; message?: string }

@@ -51,6 +51,10 @@ echo "  version = $HPS_RESOLVED_VERSION"
 # sign-in code page) and the published https://<login>.github.io/<repo>/ address. VSCodium trusts
 # only open-vsx.org, so each open first asked "Do you want HypeProof Studio to open the external
 # website?" in English (measured 2026-10-13 in the hands-on E2E, a participant-facing stop).
+#
+# del(...) (REQ-I25): the editor's upstream feedback and help links. prepare_vscode.sh sets them, so
+# leaving them out here is not enough. Without an address the editor registers neither the menu nor the
+# command-list entry; Studio has its own report form. The licence entry stays.
 tmp=$(mktemp)
 jq \
   --arg version             "$HPS_RESOLVED_VERSION" \
@@ -83,7 +87,7 @@ jq \
    | .win32TunnelMutex     = ($applicationName + "-tunnel")
    | .linuxIconName        = $applicationName
    | .licenseUrl           = "https://github.com/hypeproof/hypeproof-studio/blob/main/LICENSE"
-   | .reportIssueUrl       = "https://github.com/hypeproof/hypeproof-studio/issues/new"
+   | del(.reportIssueUrl, .requestFeatureUrl, .documentationUrl, .introductoryVideosUrl, .tipsAndTricksUrl, .keyboardShortcutsUrlMac, .keyboardShortcutsUrlWin, .keyboardShortcutsUrlLinux)
    | .serverApplicationName = ($applicationName + "-server")
    | .serverDataFolderName  = ($dataFolderName + "-server")
    | .extensionEnabledApiProposals = ((.extensionEnabledApiProposals // {}) + {"hypeproof.hypeproof-chat": ["browser"]})

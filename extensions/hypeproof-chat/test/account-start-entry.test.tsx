@@ -19,6 +19,11 @@ async function main(){
  // REQ-STUDIO-FEEDBACK-ENTRY: the start page nav carries 의견·문제 보내기, which asks the host to open the report form.
  const feedback=button('의견·문제 보내기'); assert(feedback?.closest('nav[aria-label="Studio 탐색"]'),'의견·문제 보내기 is in the start nav');
  await act(async()=>feedback.click()); assert.deepEqual(posted.at(-1),{type:'reportProblem'});
+ // REQ-H17: a child's seat reads the host's sentence there, with nothing to press.
+ await update({...base,reportInstead:'손을 들고 가까운 어른을 불러 주세요.'});
+ assert(!button('의견·문제 보내기'),'no report button on a child\'s seat');
+ assert.equal(document.querySelector('nav[aria-label="Studio 탐색"] [data-ask-adult]')?.textContent,'손을 들고 가까운 어른을 불러 주세요.');
+ await update(base); assert(button('의견·문제 보내기'),'control: the button is back on another seat');
  // The actual account button (not navigation) initiates auth without opening checkout.
  const signIn=document.querySelector<HTMLButtonElement>('.studio-google')!;
  await act(async()=>signIn.click()); assert.equal(posted.at(-1).type,'accountSignIn');

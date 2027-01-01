@@ -348,6 +348,7 @@ function makeHost(context, profile, provider = proto) {
     observeLessonSettings: proto.observeLessonSettings,
     // #4548 — the instructor-seat decision postConfig calls (extracted method). Harness wiring only; no assertion changed.
     refreshInstructorSeat: proto.refreshInstructorSeat,
+    reportInstead: proto.reportInstead, // REQ-H17 — postConfig asks it; harness wiring only
     ensureProfile: async () => profile,
     lastProfileFailure: null,
     refreshCrDirectorContext: async () => {},

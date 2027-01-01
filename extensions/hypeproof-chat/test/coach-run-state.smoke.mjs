@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { COACH_RUN_STATES, currentToolActivity, deriveCoachRunState, toolLineRunState } from "../src/coachRunState.ts";
 
 // The fixed set, word for word, and nothing else.
-assert.deepEqual(Object.values(COACH_RUN_STATES).map((s) => s.label), ["준비됨", "생각 중", "찾는 중", "만드는 중", "확인이 필요해요", "멈춤", "문제가 생겼어요", "이용권 확인 필요", "오늘 이용 끝남"]);
-assert.equal(new Set(Object.values(COACH_RUN_STATES).map((s) => s.icon)).size, 9, "each state has its own icon");
+assert.deepEqual(Object.values(COACH_RUN_STATES).map((s) => s.label), ["준비됨", "생각 중", "찾는 중", "만드는 중", "확인이 필요해요", "멈춤", "문제가 생겼어요", "이용권 확인 필요", "오늘 이용 끝남", "수업 시간이 아니에요"]);
+assert.equal(new Set(Object.values(COACH_RUN_STATES).map((s) => s.icon)).size, 10, "each state has its own icon");
 
 // Classifier: the host's tool-line icons.
 for (const icon of ["📖", "🔍", "🌐", "👀", "📸", "🔗", "🖥️"]) assert.equal(toolLineRunState({ icon, label: "x" }), "searching", icon);
@@ -58,3 +58,7 @@ assert.equal(d({lastOutcome:"access",preparing:true}),"thinking");
 assert.equal(d({lastOutcome:"access",running:true}),"creating");
 assert.equal(d({lastOutcome:"access",approvalPending:true}),"approval");
 assert.equal(d({lastOutcome:"error",error:true}),"error");
+// No class now is an ordinary state; work that is still running comes first.
+assert.equal(d({classClosed:true,error:true,unavailable:true}),"class_closed");
+assert.equal(d({classClosed:true,running:true}),"creating");
+assert.equal(d({classClosed:false,error:true}),"error");

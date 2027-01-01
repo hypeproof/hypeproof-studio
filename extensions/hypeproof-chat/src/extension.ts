@@ -10,7 +10,7 @@ import { registerActivityMemory } from "./activityMemoryHost";
 import { confirmOutbound } from "./outboundConsentHost.ts";
 import { registerAiConsent } from "./aiConsentHost.ts";
 import { withdrawAiConsent } from "./aiConsent.ts";
-import { restoreInitialSurface } from "./initialSurface";
+import { restoreInitialSurface, instructorSeatAtStart } from "./initialSurface";
 import { registerCoachWayBack } from "./coachWayBack";
 export { resolveActivateBranch } from "./initialSurface";
 import { registerExternalSkillCommands } from './externalSkillCommands';
@@ -981,6 +981,7 @@ export async function activate(context: vscode.ExtensionContext) {
         getProfileId: () => provider.getProfileId(),
         getRecentTurns: () => provider.getHistorySnapshot(),
         getAudience: () => provider.getSeatAudience(),
+        refused: () => provider.refuseReport(),
       });
     }),
 
@@ -1271,7 +1272,11 @@ export async function activate(context: vscode.ExtensionContext) {
     ensureProfile: () => provider.ensureProfile(true),
     openChat: () => startPage.openChat(),
     // chalk#193 — a stored issuer skips the start page; decide the seat now so an instructor sees the Chalk panel.
-    decideInstructorSeat: () => provider.decideInstructorSeatWithoutView(),
+    decideInstructorSeat: () => instructorSeatAtStart({
+      decide: () => provider.decideInstructorSeatWithoutView(),
+      accountKnown: () => accountSeatStatusNow().kind !== "unknown",
+      surfaceOpen: () => startPage.isOpen || provider.coachOnScreen(),
+    }),
   }).then(async () => {
     const intent = reflectionResume; reflectionResume = undefined;
     if (intent) await startPage.resumePersonalReflection(intent);
