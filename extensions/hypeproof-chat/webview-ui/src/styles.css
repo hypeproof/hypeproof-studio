@@ -1129,7 +1129,10 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 .hps-safety-kept:not([open]) > summary { margin: 0; }
 .hps-safety-kept > summary:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); }
 /* A child's class that is over: the numbers stay at the lower edge, and what does not fit above them scrolls inside the footer. */
-.hps-shell > .hps-input-area:has(> .hps-safety-class-closed) { min-height: 0; max-height: 100%; box-sizing: border-box; overflow-y: auto; padding-bottom: 0; }
+.hps-shell > .hps-input-area:has(> .hps-safety-class-closed) {
+  position: sticky; bottom: 0; z-index: 2; background: var(--vscode-editor-background, var(--ds-c-studio-styles-surface-123));
+  min-height: var(--ds-c-studio-styles-size-54); max-height: 100%; box-sizing: border-box; overflow-y: auto; padding-bottom: 0;
+}
 .hps-input-area:has(> .hps-safety-class-closed) > * { flex-shrink: 0; }
 .hps-safety-class-closed {
   position: sticky; bottom: 0; z-index: 1; padding: var(--ds-c-studio-styles-space-2) 0; line-height: var(--ds-c-studio-styles-typography-5);
