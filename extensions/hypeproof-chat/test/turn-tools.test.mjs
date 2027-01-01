@@ -382,7 +382,10 @@ test('a class that is not open gives the words back; when it opens again the sam
     await f.h.handleMessage({ type: 'sendMessage', text: '이 파일 봐 줘', history: [], toolMode: 'auto', userMessageId: 'closed-file' });
     assert.equal(f.posts.find(event => event.type === 'inputRejected').notice, '함께 붙인 사진이나 파일은 다시 붙여 주세요.');
     f.runtime.sdk = answer; f.posts.length = 0;
-    await f.h.handleMessage({ type: 'refreshAccess' });
+    // '상태 다시 확인': no answer keeps the screen; the next message is sent all the same.
+    await f.h.handleMessage({ type: 'refreshAccess', classClosed: 'class_closed' });
+    assert.equal(f.calls.network, 1, 'the Service is asked'); f.calls.network = 0;
+    assert.equal(f.posts.some(event => event.type === 'activityOpen'), false); f.posts.length = 0;
     await f.h.handleMessage({ type: 'sendMessage', text: '점프를 높여 줘', history: [], toolMode: 'auto', userMessageId: 'closed-2' });
     assert.ok(f.posts.some(event => event.type === 'streamEnd')); assert.equal(f.posts.some(event => event.type === 'streamError'), false);
     assert.deepEqual(deleted, [], 'the seat keeps its code'); assert.equal(f.calls.network, 0);

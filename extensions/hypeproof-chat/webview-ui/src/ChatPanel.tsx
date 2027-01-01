@@ -34,7 +34,7 @@ import { DownloadLine } from "./DownloadLine";
 import { MemoryWriteLine } from "./MemoryWriteLine";
 import { isMemoryWriteId, memoryWriteLineView } from "../../src/memoryWriteLine";
 import { ActivityStatus } from "./ActivityStatus";
-import { ACCOUNT_OR_PASS_CAUSES, CLASS_CLOSED_CAUSES, accessFailure, type ActivityUnavailable } from "../../src/activityAvailability";
+import { ACCOUNT_OR_PASS_CAUSES, CLASS_CLOSED_CAUSES, accessFailure, classClosedScreen, type ActivityUnavailable } from "../../src/activityAvailability";
 import { useAttachmentSendPreparation } from "./AttachmentSendPreparation";
 import { AttachmentFailures, AttachmentFailureBadge, AttachmentFailureNotice, useAttachmentFailures } from "./AttachmentFailures";
 import { ATTACHMENT_FAILURE_COPY, attachmentDisplayName, attachmentReadFailure, withAttachmentDeadline } from "../../src/attachmentFailure";
@@ -3049,7 +3049,11 @@ export function ChatPanel(props: Props) {
           onOpen={() => postToHost({type:'activityLocalFile',action:'open'})}
           onExport={() => postToHost({type:'activityLocalFile',action:'export'})}
           onTakeaway={props.config?.workTakeawayEnabled ? () => postToHost({type:'workTakeaway'}) : undefined}
-          onRecover={() => { props.onDismissError(); postToHost({type:'refreshAccess'}); }}
+          onRecover={() => {
+            // A class that is not open: the screen stays until the Service says yes.
+            if (classClosedScreen(statusScreen)) { postToHost({type:'refreshAccess', classClosed: statusScreen.cause as 'class_over' | 'class_closed'}); return; }
+            props.onDismissError(); postToHost({type:'refreshAccess'});
+          }}
           onSupport={props.onReportProblem} onToken={() => postToHost({type:'setToken'})}
           request={config && <BudgetRequestCard config={config} post={postToHost} />}>
         </ActivityStatus>}
