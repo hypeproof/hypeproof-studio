@@ -124,6 +124,7 @@ jobs:
         run: |
           node --experimental-strip-types test/update-installer.smoke.mjs
           node --experimental-strip-types test/update-windows-wrapper.smoke.mjs
+          node --experimental-strip-types test/clear-computer-helper.smoke.mjs
       - name: Verify generated Windows App and SDK delivery
         if: runner.os == 'Windows'
         run: node scripts/release/test/windows-delivery.smoke.mjs
