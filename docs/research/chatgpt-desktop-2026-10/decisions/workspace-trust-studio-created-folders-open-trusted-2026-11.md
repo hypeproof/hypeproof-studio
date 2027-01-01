@@ -10,3 +10,4 @@ Problem (v2026.1109.0-rc.1 clean-Mac black-box run): on first open VS Code's Wor
 - Known limit (closed by the blocker fix below): a learner who deletes a Studio-created folder and recreates the same path by hand stayed trusted while the record existed.
 - Confirmed by Jay: yes (2026-11-10).
 
+- Jay, 2026-12-29: turn it on, after a clean Mac and a Windows laptop have shown it. The app then writes the setting itself (`TRUST_STUDIO_FOLDERS_BY_DEFAULT`). Other folders ask as before, and a value the person chose stays.
