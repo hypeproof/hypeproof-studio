@@ -69,6 +69,21 @@ try {
       if (!(m.screen && m.numbers.includes('109') && m.numbers.includes('1388') && m.words && m.contrast >= 4.5 && !m.wide && r.headline && r.again)) problems.push(`${tag}: ${JSON.stringify({ ...m, ...r })}`);
       cases++;
     }
+  // With the Tab key no button of the footer comes to rest under the lines.
+  const tab = async () => { for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }); await delay(40); };
+  const under = [];
+  for (const [name, config] of Object.entries({ steps, mission, plain })) for (const [width, height] of [[1024, 621], [512, 400], [400, 207], [320, 533]]) for (const textSize of ['base', 'xlarge']) {
+    await open(width, height, false);
+    await browser.evaluate(`mount(${JSON.stringify({ ...config, textSize, workTakeawayEnabled: true })},${JSON.stringify({ stoppedMessages, activityUnavailable: { cause: 'class_closed', audience: 'classroom', files: true } })})`); await delay();
+    const met = new Set();
+    for (let i = 0; i < 30; i++) {
+      await tab();
+      const at = await browser.evaluate(`(()=>{const e=document.activeElement;if(!e?.closest('.hps-input-area'))return null;return {text:e.textContent.trim().slice(0,20),over:Math.round(e.getBoundingClientRect().bottom-document.querySelector('.hps-safety-class-closed').getBoundingClientRect().top)}})()`);
+      if (at) { met.add(at.text); if (at.over > 0) under.push(`${name} ${width}x${height} ${textSize}: ${at.text} by ${at.over}px`); }
+    }
+    assert.ok(met.has('내 파일 열기') && met.has('상태 다시 확인'), `${name} ${width}x${height}: Tab reaches the buttons: ${[...met]}`);
+  }
+  assert.deepEqual(under, [], 'no focused button under the lines');
   // The browser's own fold: pressing the title closes the notice, keeps the keyboard there, and the numbers stay away until it is opened again.
   await open(1024, 621, true);
   const at = async (over) => { await browser.evaluate(`mount(${JSON.stringify(plain)},${JSON.stringify({ stoppedMessages, ...(over ? { activityUnavailable: { cause: 'class_over', audience: 'classroom' } } : {}) })})`); await delay(); return browser.evaluate(`!!document.querySelector('.hps-safety-class-closed')`); };
