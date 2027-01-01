@@ -465,7 +465,7 @@ import { sitePublishAllowed, type AccessCheck } from "./publish/publishContract"
 import { nextFreeFolder } from "./publish/githubContinue";
 import type { GithubContinueSource } from "./startPage";
 import { isMinorProfile } from "./sdkCoachHelpers";
-import { LAST_SEAT_CHILD_KEY, reportInsteadFor } from "./childSeatReport";
+import { LAST_SEAT_CHILD_KEY, SEAT_EXTENSIONS_KEY, reportInsteadFor } from "./childSeatReport";
 import { ActivityMemory, MemoryStoreError, personalMemoryActivity } from "./activityMemory";
 import { MemoryWriteLedger } from "./memoryWrite";
 import { MEMORY_REMEMBER_TURN_CAP, type MemoryRememberHost } from "./memoryRememberTool";
@@ -4582,12 +4582,19 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     await this.downloadWatcher?.reapply();
   }
 
+  /** REQ-STUDIO-SEAT-EXTENSIONS — mark the seat for the editor's window (hps-seat-extensions.patch). No settings file is written. */
+  private async markSeatExtensions(closed: boolean): Promise<void> {
+    try { if (this.context.globalState.get(SEAT_EXTENSIONS_KEY) !== closed) await this.context.globalState.update(SEAT_EXTENSIONS_KEY, closed); } catch { /* best-effort: the next profile tries again */ }
+  }
+
   /**
    * REQ-N11 (2026-11-05) — keep this seat's served link safety (minor, safe session, allowlist) in
    * extension-owned state, so a minor's link block holds while the profile loads, refetches or the
    * token has expired. Only a served profile writes it.
    */
   private async rememberLinkSafety(profile: ResolvedProfile, token: string): Promise<void> {
+    // Not before the instructor check has answered where this computer holds an instructor's credential: it decides then.
+    void (async () => { if (this.decidedSeat !== "undecided" || !(await resolveInstructorTokenFromSecrets(this.context.secrets))) await this.markSeatExtensions(!this.instructorSeat && reportInsteadFor(profile) !== null); })().catch(() => undefined);
     const seat = linkSeatKey(token);
     if (!seat) return;
     try { await this.context.globalState.update(SAVED_LINK_SAFETY_KEY, savedLinkSafetyFrom(profile, seat, Date.now())); } catch { /* best-effort */ }
@@ -13690,6 +13697,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // #5479 — the palette's return command follows this decision. Here, not in postConfig: a start with a stored issuer
     // decides the seat with no chat view (decideInstructorSeatWithoutView), and the palette must have it there too.
     if (seatGen === this.instructorSeatGen) publishInstructorSeatContext(instructorSeat);
+    if (seatGen === this.instructorSeatGen && (instructorSeat || this.cachedProfile)) void this.markSeatExtensions(!instructorSeat && reportInsteadFor(this.cachedProfile) !== null);
     this.doctor?.syncSeat?.();
     // #3597 — the release app's instructor CLI gate (re-checked only when its inputs change).
     await refreshReleaseGate(this as unknown as ReleaseGateHost, isInstructor, panelMode);

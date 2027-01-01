@@ -3,7 +3,14 @@
     "update.cooldown": "업데이트가 출시된 뒤 설치하기까지 기다릴 날짜 수를 정합니다."
   },
   "vs/platform/extensionManagement/common/allowedExtensionsService": {
-    "hps mas extension not allowed": "Mac App Store 버전은 기본으로 들어 있는 확장만 실행하기"
+    "hps mas extension not allowed": "Mac App Store 버전은 기본으로 들어 있는 확장만 실행하기",
+    "hps extensions closed": "이 자리에서는 확장을 더하지 않기"
+  },
+  "vs/workbench/contrib/extensions/browser/extensionsWorkbenchService": {
+    "disallowed extensions": "허용하지 않은 확장은 꺼져 있어요."
+  },
+  "vs/workbench/services/extensionManagement/common/extensionManagementService": {
+    "hps extensions closed": "이 자리에서는 확장을 더하지 않아요."
   },
   "vs/workbench/browser/parts/titlebar/menubarControl": {
     "mFile": "파일(&&F)",
