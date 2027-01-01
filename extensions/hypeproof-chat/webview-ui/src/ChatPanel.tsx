@@ -1337,16 +1337,19 @@ export function ChatPanel(props: Props) {
   // Outside the personal workspace: a reader who scrolled up stays there until the next own message or "최신 메시지".
   // Up is a step back right after the reader's own hand (wheel, touch, pointer, key), also while an answer grows. A step without
   // such input, at the same height or not, is the browser moving the place itself (#5354).
-  const reader = useRef({ top: 0, height: 0, up: false });
+  const reader = useRef({ top: 0, height: 0, room: 0, up: false });
   const readerHand = useRef(-Infinity);
   const onReaderHand = () => { readerHand.current = performance.now(); };
   const [readerUp, setReaderUp] = useState(false);
-  const readerPlace = (up: boolean) => { reader.current = { top: scrollRef.current?.scrollTop ?? 0, height: scrollRef.current?.scrollHeight ?? 0, up }; };
+  const readerPlace = (up: boolean) => { reader.current = { top: scrollRef.current?.scrollTop ?? 0, height: scrollRef.current?.scrollHeight ?? 0, room: scrollRef.current?.clientHeight ?? 0, up }; };
+  const keepEnd = useRef((_resized: boolean) => {});
   const readerAt = (up: boolean) => { readerPlace(up); setReaderUp(up); };
   const onTranscriptScroll = () => {
     viewport.onScroll();
     const node = scrollRef.current;
     if (personalWorkspace || !node) return;
+    // A scroll that comes between a change of the size and its observer would record the new size with the old place.
+    if (node.clientHeight !== reader.current.room) keepEnd.current(true);
     const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight <= 48;
     readerAt(!atEnd && (reader.current.up || (performance.now() - readerHand.current < 1000 && node.scrollTop < reader.current.top - 1)));
   };
@@ -1502,6 +1505,27 @@ export function ChatPanel(props: Props) {
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: scrollBehavior() });
     uncoverConversation(false);
   }, [longStepAnnouncement, props.turnDelayed, personalWorkspace]);
+  // A line above the conversation ("새 버전 …") makes it shorter, and the card under an earlier answer leaves during a turn and
+  // comes back after it: both moved the last lines under the edge. Whoever stood at the end stays at the end. Anybody further
+  // up is left alone, and so is a finished answer that stands at its first line (the browser holds that place itself).
+  keepEnd.current = resized => {
+    const scroller = scrollRef.current, { top, room, ...before } = reader.current; // the place before the change
+    if (!scroller) return;
+    // An answer grows without a scroll: when only the room changed, the height of now is the one before.
+    const height = resized ? scroller.scrollHeight : before.height;
+    if (personalWorkspace || props.questionPanel || height - top - room > (completedReply.current ? 1 : 48)) return;
+    scroller.scrollTop = scroller.scrollHeight;
+    uncoverConversation(false);
+    readerPlace(false);
+  };
+  useLayoutEffect(() => { keepEnd.current(false); }, [accuracyOffer?.messageId]);
+  useEffect(() => {
+    if (!scrollRef.current || personalWorkspace || typeof ResizeObserver === "undefined") return;
+    // layout-loop-ok: sets no state; scrolling does not change the size of the conversation.
+    const watch = new ResizeObserver(() => { keepEnd.current(true); });
+    watch.observe(scrollRef.current);
+    return () => watch.disconnect();
+  }, [personalWorkspace, needsNaming]);
 
   // NOTE: the early return into the naming card sits **below this component's last
   // hook**. It must not go here (between hooks) — see the "Hook order" comment below.
