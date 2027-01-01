@@ -10478,6 +10478,18 @@ consent gate, upload bytes, copy, revoke, share.json, bad link, error lines). Th
 and CSP are proven in hypeproof-service `test/show-links.test.mjs` in headless Chromium. Not covered: the installed
 Electron app and a deployed Service; both are NOT RUN in this slice.
 
+## The last answer stays in view (REQ-STUDIO-ANSWER-STAYS-IN-VIEW)
+
+Outside the personal workspace, a line that comes or goes above the conversation (the version line) and the card under an
+earlier answer that comes back after a turn must not push the last answer under the edge.
+
+- Whoever stood at the end (48 px) stays at the end, so a short answer stays whole in view. A finished answer that is taller
+  than the conversation stays at its first line.
+- Whoever is further up than that, by hand or with a button, is not taken to the end: not by the line or the card, not by
+  another window width or text size, and not while an answer grows.
+
+Test: `test/answer-stays-in-view-browser.smoke.mjs` (the shipped App in headless Chromium). The built app: NOT RUN.
+
 ## Class seat: the conversation stays on screen (REQ-STUDIO-CLASS-CHAT-VISIBLE)
 
 `REQ-STUDIO-CLASS-CHAT-VISIBLE` (2026-12-24; test walks of v2026.1223.0 on the 창업 레인 class in a 1280x800 window: the
