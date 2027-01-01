@@ -12,6 +12,7 @@
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { activityFailure, CLASS_CLOSED_CAUSES } from "./activityAvailability.ts";
 
 export const DOCTOR_CHECK_IDS = ["sdk", "service", "login", "workfolder", "disk"] as const;
 export type DoctorCheckId = (typeof DOCTOR_CHECK_IDS)[number];
@@ -71,7 +72,9 @@ export interface LoginFacts {
   /** GET /profile: the profile's allowance facts, or the classified failure. Absent when the read was not tried. */
   profile?:
     | { ok: true; trial?: { state?: string } | null; pass?: { request_limit?: number; requests_used?: number; expires_at?: number } | null }
-    | { ok: false; reason: string; code?: string };
+    | { ok: false; reason: string; code?: string; type?: string };
+  /** The sign-in is a class seat (a participation code, no Google account). Undefined: not known. */
+  classSeat?: boolean;
   now: number;
 }
 export function classifyLogin(f: LoginFacts): DoctorCheck {
@@ -89,6 +92,13 @@ export function classifyLogin(f: LoginFacts): DoctorCheck {
   }
   // The network is the Service check's finding; it is not also a login finding.
   if (p.reason === "network") return { id: "login", status: "skip", code: "login_unknown" };
+  // A class seat has no Google sign-in to open again, so none of its refusals asks for one.
+  const cause = activityFailure({ code: p.code, type: p.type }, "classroom")?.cause;
+  const closed = !!cause && CLASS_CLOSED_CAUSES.includes(cause);
+  if (f.classSeat ?? closed) {
+    if (closed) return { id: "login", status: "warn", code: "class_not_now" };
+    if (p.reason !== "server") return { id: "login", status: "fail", code: "class_code_refused" };
+  }
   if (p.code === "trial_expired" || p.code === "trial_revoked_or_reissued") return { id: "login", status: "warn", code: "seat_ended" };
   if (p.reason === "expired") return { id: "login", status: "fail", code: "login_expired", fix: "reopen_signin" };
   // A server-side failure: re-reading the profile is the safe retry.
@@ -148,6 +158,8 @@ export const DOCTOR_TEXT: Record<string, string> = {
   login_unknown: "서버에 연결되지 않아 로그인 상태를 확인하지 못했어요.",
   login_expired: "로그인이 풀렸어요. Google 로그인을 다시 열어 주세요.",
   login_rejected: "서버가 이 로그인을 받아 주지 않았어요. Google 로그인을 다시 열어 주세요.",
+  class_not_now: "지금은 수업 시간이 아니에요. 수업이 열리면 이어서 할 수 있어요.",
+  class_code_refused: "참여 코드를 확인하지 못했어요. 선생님께 말해 주세요.",
   login_unverified: "서버가 잠시 로그인 상태를 확인해 주지 못했어요. 다시 연결해 보세요.",
   seat_ended: "이용 기간이 끝났어요. 이어서 쓰려면 이용권을 확인해 주세요.",
   quota_exhausted: "오늘 쓸 수 있는 사용량을 다 썼어요. 사용량이 다시 채워지면 이어서 할 수 있어요.",
@@ -204,14 +216,14 @@ export function doctorDay(now: number): string {
 /**
  * The checks whose line or signal is due: failing (fail or warn), not shown/sent today. The low-disk bar
  * (REQ-KNOW-35) already speaks for disk_low, so the quiet line leaves it out (`forLine`); the signal still counts it.
- * A seat that ended or a drained allowance is an account state the learner was already told about, not a fault:
+ * A class that is not open, a seat that ended or a drained allowance is an account state the learner was already told about, not a fault:
  * no line and no signal (same rule as noteProblem).
  */
 export function dueChecks(r: DoctorResult, log: DoctorDayLog, now: number, forLine: boolean): DoctorCheck[] {
   const today = doctorDay(now);
   return r.checks
     .filter((c) => c.status === "fail" || c.status === "warn")
-    .filter((c) => c.code !== "seat_ended" && c.code !== "quota_exhausted" && c.code !== "login_missing")
+    .filter((c) => c.code !== "seat_ended" && c.code !== "class_not_now" && c.code !== "quota_exhausted" && c.code !== "login_missing")
     .filter((c) => !(forLine && c.id === "disk"))
     .filter((c) => log[c.id] !== today)
     .sort((a, b) => (a.status === b.status ? 0 : a.status === "fail" ? -1 : 1));

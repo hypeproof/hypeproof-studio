@@ -177,6 +177,7 @@ type Action =
   | { type: "aiDisclosure"; text: string }
   /** `failed` — the host closed the stream but the turn's result was a failure (#751 U4). `dismissed` — the learner closed the error banner; the outcome stays. */
   | { type: "streamEnd"; failed?: boolean; dismissed?: boolean }
+  | { type: "activityOpen" }
   | { type: "turnDelay"; streamId: string; state: import("../../src/turnDelay").TurnDelayState }
   | { type: "streamStopped"; by?: "instructor" }
   | { type: "worldOpened"; id: string }
@@ -336,6 +337,10 @@ function reducer(state: State, action: Action): State {
         // #3302: once the used-up amount has come back, the header stops saying that it is used up.
         lastOutcome: action.dismissed ? (Date.now() >= (state.activityUnavailable?.reopensAt ?? Infinity) ? null : state.lastOutcome) : action.failed ? "error" : "done",
       };
+    case "activityOpen":
+      // The class is open again: the screen goes away. A turn that runs already took it away.
+      return state.streamId || !state.activityUnavailable ? state
+        : { ...state, error: null, activityUnavailable: undefined, errorRequestId: null, errorRunbookUrl: null, trialEndCard: null, lastOutcome: null };
     case "streamStopped":
       // #497 — 턴이 완주한 게 아니라 사용자가 끊은 것. streamEnd 와 같은 상태
       // 해제를 하되, 무슨 일이 있었는지 한 줄 남긴다. 여기까지 스트리밍된 부분
@@ -641,6 +646,7 @@ export function App() {
         case "streamStopped": dispatch({ type: "streamStopped", by: msg.by }); break;
         // A safety stop also closes a report offer that was already open above the conversation.
         case "streamError": if (msg.safetyNotice) setProblemOffer(null); dispatch({ type: "streamError", error: msg.error, activityUnavailable: msg.activityUnavailable, requestId: msg.requestId, runbookUrl: msg.runbookUrl, retry: msg.retry, retryAfterSeconds: msg.retryAfterSeconds, retryable: msg.retryable, trialEndCard: msg.trialEndCard, safetyNotice: msg.safetyNotice }); break;
+        case "activityOpen": dispatch({ type: "activityOpen" }); break;
         case "actionResult": /* not yet routed to UI */ break;
         case "attachImage": setIncomingImage({ dataUrl: msg.dataUrl, nonce: Date.now(), name: msg.name }); break;
         case "webviewTestCrash": setShouldCrash(true); break;
