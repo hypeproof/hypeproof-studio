@@ -1,0 +1,19 @@
+Studio REQ-STUDIO-SEAT-EXTENSIONS: where the list of allowed extensions is closed as a whole, the refusal is one sentence without a link to that setting.
+Studio closes the list on a minors' seat (extensions/hypeproof-chat/src/extensionInstallLock.ts); every install and every start of an installed extension asks this method.
+Applied after hps-mas-sandbox.patch, which changes the same file. Hand-maintained: see scripts/patches/core/upstream/README.md.
+
+diff --git a/src/vs/platform/extensionManagement/common/allowedExtensionsService.ts b/src/vs/platform/extensionManagement/common/allowedExtensionsService.ts
+index 7b7b51d..2895025 100644
+--- a/src/vs/platform/extensionManagement/common/allowedExtensionsService.ts
++++ b/src/vs/platform/extensionManagement/common/allowedExtensionsService.ts
+@@ -74,6 +74,10 @@ export class AllowedExtensionsService extends Disposable implements IAllowedExte
+ 		if (!this._allowedExtensionsConfigValue) {
+ 			return true;
+ 		}
++		if (this._allowedExtensionsConfigValue['*'] === false && Object.keys(this._allowedExtensionsConfigValue).length === 1) {
++			// HypeProof Studio: nothing is allowed on this seat; say so without a link to the setting
++			return new MarkdownString(nls.localize('hps extensions closed', "extensions are not added on this seat"));
++		}
+ 
+ 		let id: string, version: string, targetPlatform: TargetPlatform, prerelease: boolean, publisher: string, publisherDisplayName: string | undefined;
+ 
