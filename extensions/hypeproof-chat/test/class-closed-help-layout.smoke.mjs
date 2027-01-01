@@ -69,6 +69,19 @@ try {
       if (!(m.screen && m.numbers.includes('109') && m.numbers.includes('1388') && m.words && m.contrast >= 4.5 && !m.wide && r.headline && r.again)) problems.push(`${tag}: ${JSON.stringify({ ...m, ...r })}`);
       cases++;
     }
+  // The header and the chat stay in reach by scrolling: the title folds the notice, which sends the numbers away.
+  const above = `(()=>{const shell=document.querySelector('.hps-shell'),list=document.querySelector('.hps-messages');
+    const seen=e=>{const b=e.getBoundingClientRect(),h=document.elementFromPoint(b.left+Math.min(20,b.width/2),b.top+b.height/2);return !!h&&(h===e||e.contains(h))};
+    const find=e=>{for(let y=0;y<=shell.scrollHeight;y+=20){shell.scrollTop=y;for(let z=0;z<=list.scrollHeight;z+=15){list.scrollTop=z;if(seen(e))return true}}return false};
+    return {clear:find([...document.querySelectorAll('button')].find(b=>/대화 지우기/.test(b.textContent))),title:find(document.querySelector('.hps-safety-kept > summary'))}})()`;
+  for (const [name, config] of Object.entries({ steps, mission, plain })) for (const [width, height] of [[1024, 621], [640, 500], [512, 450], [512, 400], [320, 533], [400, 207], [320, 207]]) {
+    await open(width, height, false);
+    await browser.evaluate(`mount(${JSON.stringify({ ...config, workTakeawayEnabled: true })},${JSON.stringify({ stoppedMessages, activityUnavailable: { cause: 'class_closed', audience: 'classroom', files: true } })})`); await delay();
+    const m = await browser.evaluate(above);
+    assert.ok(m.clear, `${name} ${width}x${height}: 대화 지우기 can be reached`);
+    // Lower or narrower than this the chat is out of reach without the lines too.
+    if (height >= 400 && !(name === 'mission' && width === 320)) assert.ok(m.title, `${name} ${width}x${height}: the title of the notice can be reached`);
+  }
   // With the Tab key no button of the footer comes to rest under the lines.
   const tab = async () => { for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }); await delay(40); };
   const under = [];

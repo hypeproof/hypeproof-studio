@@ -1131,7 +1131,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 /* A child's class that is over: the numbers stay at the lower edge, and what does not fit above them scrolls inside the footer. */
 .hps-shell > .hps-input-area:has(> .hps-safety-class-closed) {
   position: sticky; bottom: 0; z-index: 2; background: var(--vscode-editor-background, var(--ds-c-studio-styles-surface-123));
-  min-height: var(--ds-c-studio-styles-size-54); max-height: 100%; box-sizing: border-box; overflow-y: auto; padding-bottom: 0;
+  min-height: var(--ds-c-studio-styles-size-54); max-height: max(var(--ds-c-studio-styles-size-54), calc(100% - 110px)); /* leaves room to reach the header and the chat */ box-sizing: border-box; overflow-y: auto; padding-bottom: 0;
   scroll-padding-bottom: 7em; /* Tab brings a button above the lines, not under them */
 }
 .hps-input-area:has(> .hps-safety-class-closed) > * { flex-shrink: 0; }
