@@ -1124,6 +1124,10 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 .hps-safety-dismiss:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
 .hps-safety-dismiss:hover { background-color: var(--hp-bg-control-hover); }
 .hps-safety-dismiss:active { background-color: var(--hp-bg-control-pressed); }
+/* The notice kept at a stopped message: folded by its own title, no button. */
+.hps-safety-kept > summary { cursor: pointer; }
+.hps-safety-kept:not([open]) > summary { margin: 0; }
+.hps-safety-kept > summary:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); }
 @media (forced-colors: active) {
   .hps-safety-notice { border-color: CanvasText; }
   .hps-safety-dismiss { border-color: ButtonText; }

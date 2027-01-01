@@ -5,6 +5,7 @@ import type * as vscode from 'vscode';
 import type { ActivityRecord } from './activityConnections';
 import { activityService, canonicalRoot } from './activityConnections';
 import { historyKeyForCohort } from './chatPanelHelpers';
+import { stoppedMessagesKey } from './stoppedMessages.ts';
 import { isSameLocation } from './workspaceRouting';
 
 /**
@@ -94,7 +95,7 @@ export async function closeRestoredBrowserTabs(tabs: readonly Pick<vscode.Browse
 }
 
 function continuityKeys(scope: string): string[] {
-  return [historyKeyForCohort(scope), 'hps.activity.draft.' + scope];
+  return [historyKeyForCohort(scope), 'hps.activity.draft.' + scope, stoppedMessagesKey(historyKeyForCohort(scope))];
 }
 /** A one-shot checkpoint of the existing activity stores, never another permanent history store. */
 export function activityCheckpoint(context: vscode.ExtensionContext, record: ActivityRecord): Record<string, unknown> {

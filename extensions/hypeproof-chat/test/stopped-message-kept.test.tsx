@@ -1,0 +1,73 @@
+// REQ-CGP-LEARN-13 — the stopped message on the actual chat screen: at the stop, after 닫기, and after Studio is opened again.
+//   node scripts/run-tsx-tests.mjs stopped-message-kept
+import {click,mountPoint} from './fixtures/mini-dom.mjs';
+import assert from 'node:assert/strict';
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {App,chatPanelInitialState,chatPanelReducer} from '../webview-ui/src/App';
+for(const name of ['Node','Element','HTMLElement'])(globalThis as any)[name]??=(globalThis.window as any).Element;
+const act=(React as any).act, STOPPED='멈춘말하나', PARTIAL='반쪽답변';
+const UX={coach:{naming_mode:'fixed',fallback_name:'HypeProof',naming_prompt_md:'',personality_prompt_md:''},suggestions:{initial:[],follow_up:[]},hints:{short_input:{enabled:false,min_chars:0,message_md:''},roll_input_button:{enabled:false,label:'',probe_md:''}},retry_button:{enabled:false,show_counter:false}};
+const config=(kind:string)=>({model:'m',hasToken:true,proxyUrl:'http://localhost:8787',coach:{name:'HypeProof',personality:'',configured:true},
+  profile:{profile_id:'p',activity_kind:kind,observation:null,lesson:null,rehearsal:null,welcome:{greeting_md:'안녕하세요'},model_selection:null,ux:UX},activity:{id:'a',name:'활동',kind,workspace:'/tmp/p',verified:true},
+  ...(kind==='personal'?{taskWorkspace:{scope:'s',revision:1,activeTaskId:'b',sourceSelection:null,tasks:[{id:'b',title:'작업',createdAt:1,updatedAt:1,messageCount:0}]}}:{})});
+const notice={title:'잠깐 멈췄어요',message:'가까운 어른께 이야기해 주세요.',help:{intro:'혼자 고민하지 않아도 돼요.',lines:[{label:'자살예방상담전화',number:'109'}]}};
+const message={id:'s1',text:STOPPED,at:35,notice};
+const said=[1,2,3,4].flatMap(n=>[{id:`u${n}`,role:'user',content:`질문${n}`,createdAt:n*10},{id:`a${n}`,role:'assistant',content:`대답${n}`,createdAt:n*10+1}]);
+const send=(data:any)=>act(async()=>{(globalThis.window as any).dispatchEvent({type:'message',data,bubbles:false})});
+const count=(text:string,part:string)=>text.split(part).length-1;
+
+async function screen(kind:string){
+  // At the stop: the person's line leaves the conversation and is drawn as the stopped message, with one notice.
+  const host:any=mountPoint(),root=createRoot(host);
+  await act(async()=>root.render(<App/>));await send({type:'config',config:config(kind)});
+  await send({type:'history',messages:[...said,{id:'s1',role:'user',content:STOPPED,createdAt:50}]});
+  await send({type:'streamStart',streamId:'s',messageId:'x',userMessageId:'s1'});await send({type:'streamChunk',streamId:'s',delta:PARTIAL});
+  await send({type:'streamError',streamId:'s',error:notice.message,safetyNotice:notice,retry:false,stopped:{message:{...message,at:50}}});
+  assert.equal(count(host.textContent,STOPPED),1,'the message is there once');assert.ok(!host.textContent.includes(PARTIAL));
+  assert.equal(host.querySelectorAll('.hps-safety-notice').length,1,'one notice');
+  assert.equal(host.querySelector('.hps-safety-notice').getAttribute('role'),'status','which is announced now');
+  await act(async()=>click(host.querySelector('.hps-safety-dismiss')));
+  assert.equal(count(host.textContent,STOPPED),1);
+  const folded=host.querySelector('.hps-safety-kept');assert.ok(folded&&!folded.hasAttribute('open'),'닫기 folds it to its title');
+  await send({type:'stoppedMessages',messages:[]});assert.ok(!host.textContent.includes(STOPPED),'and 대화 지우기 takes it away');
+  await act(async()=>root.unmount());
+
+  // Opened again: same words, at its own place, open, silent, nothing to press.
+  const second:any=mountPoint(),again=createRoot(second);
+  await act(async()=>again.render(<App/>));await send({type:'config',config:config(kind)});
+  await send({type:'history',messages:said});await send({type:'stoppedMessages',messages:[message]});
+  const text=second.textContent,kept=second.querySelector('.hps-safety-kept');
+  assert.ok(text.indexOf('대답3')<text.indexOf(STOPPED)&&text.indexOf(STOPPED)<text.indexOf('질문4'),'between its neighbours');
+  assert.ok(kept.hasAttribute('open'));for(const word of [notice.title,notice.message,notice.help.intro,'자살예방상담전화','109'])assert.ok(kept.textContent.includes(word),word);
+  assert.ok(!kept.getAttribute('role')&&!kept.getAttribute('aria-live'),'not announced');assert.equal(kept.querySelectorAll('button').length,0);
+  assert.equal(second.querySelector('[data-stopped-message]').querySelector('[data-message-id]'),null,'no message of the conversation');
+  await act(async()=>again.unmount());
+
+  // The very first message was stopped: no greeting or starter as if nothing had been said.
+  const third:any=mountPoint(),first=createRoot(third);
+  await act(async()=>first.render(<App/>));await send({type:'config',config:config(kind)});await send({type:'history',messages:[]});
+  const greeting=third.querySelector('.hps-empty');assert.ok(greeting,'control: an empty chat greets');
+  await send({type:'stoppedMessages',messages:[message]});
+  assert.equal(third.querySelector('.hps-empty'),null);assert.ok(third.textContent.includes(STOPPED));
+  await act(async()=>first.unmount());
+}
+async function main(){
+  // A notice about another conversation leaves the kept messages of this one alone: not hidden, not folded by 닫기.
+  const old={...chatPanelInitialState,stopped:[message]} as any,other=chatPanelReducer(old,{type:'streamError',error:'x',safetyNotice:notice} as any);
+  assert.equal(other.stoppedLive,null);assert.deepEqual(chatPanelReducer(other,{type:'streamEnd',dismissed:true} as any).stoppedClosed,[]);
+  const its=chatPanelReducer(old,{type:'streamError',error:'x',safetyNotice:notice,stopped:{message:{...message,id:'s2'}}} as any);
+  assert.equal(its.stoppedLive,'s2');assert.deepEqual(chatPanelReducer(its,{type:'streamEnd',dismissed:true} as any).stoppedClosed,['s2']);
+  // What the screen would send as the conversation never holds it, also for a new try of an answered question.
+  const base={...chatPanelInitialState,timeline:{...chatPanelInitialState.timeline,items:[...said,{id:'s1',role:'user',content:'질문4',createdAt:50,retryOf:'u4'}].map(m=>m.id==='u4'?{...m,visibleAttemptId:'s1'}:m)}} as any;
+  const after=chatPanelReducer(base,{type:'streamError',error:'x',safetyNotice:notice,stopped:{message:{...message,text:'질문4'},shownAttemptId:'u4'}} as any);
+  assert.deepEqual(after.timeline.items.map((m:any)=>m.id),said.map(m=>m.id));assert.equal((after.timeline.items as any[]).find(m=>m.id==='u4').visibleAttemptId,'u4');
+  // 멈춤 pressed in the same moment: it takes its place without a live notice, and nothing offers to send it again.
+  const ended=chatPanelReducer({...base,delay:'slow',streamId:'s'} as any,{type:'streamStopped'} as any);assert.equal(ended.stopResend,true,'control');
+  const quiet=chatPanelReducer(ended,{type:'stoppedMessage',stopped:{message:{...message,text:'질문4'},shownAttemptId:'u4'}} as any);
+  assert.deepEqual(quiet.timeline.items.map((m:any)=>m.id),said.map(m=>m.id));assert.deepEqual(quiet.stopped.map((m:any)=>m.id),['s1']);
+  assert.equal(quiet.safetyNotice,null);assert.equal(quiet.stopResend,false);assert.equal(quiet.stopNotice,ended.stopNotice,'the word about 멈춤 stays');
+  for(const kind of ['classroom','personal'])await screen(kind);
+  console.log('stopped-message-kept: ok');process.exit(0);
+}
+main().catch(e=>{console.error(e);process.exit(1)});
