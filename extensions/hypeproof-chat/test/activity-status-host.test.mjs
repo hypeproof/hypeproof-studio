@@ -338,6 +338,28 @@ test('a yes for a seat whose profile was refused reads the profile again, and it
  await press();assert.equal(reads,1);assert.equal(opened(),false);assert.equal(lastStream(f)?.activityUnavailable.cause,'class_closed');
  next=null;await press();assert.equal(reads,2);assert.equal(opened(),true);
 });
+test('a turn refused for the whole time asks once why: a pause shows the pause screen, an outage keeps its words',async t=>{
+ const {f,s}=await closedClass(t); const {TURN_DELAY_END_TEXT}=await import('../src/turnDelay.ts');
+ const noted=[]; f.h.noteSendFailure=err=>noted.push(err);
+ const ended=(profile={activity_kind:'classroom'})=>{s.asked=0;noted.length=0;return fail(f,new f.internals.TurnDelayError(503),profile,{proxyUrl:f.connections.active.service});};
+ for(const type of ['class_paused','cohort_paused']){
+  s.status=503;s.body={error:{type}};const shown=await ended();
+  assert.deepEqual(shown.activityUnavailable,{cause:'paused',audience:'classroom'},type);assert.equal(s.asked,1);assert.equal(shown.retry,false);
+  assert.equal(noted.length,0,'no fault: the check of the sign-in does not start');
+  assert.equal(f.h.classClosedTurn,'turn','without any text of an answer the words go back into the input');f.h.classClosedTurn=undefined;
+  assert.equal(shown.error,'활동이 일시정지되었습니다');
+  // '상태 다시 확인' gives the message box back, as for every pause: the host forgets the screen and does not send it again.
+  await f.handle(f.scoped({type:'refreshAccess'}));f.posts.length=0;await f.handle(f.scoped({type:'ready'}));assert.equal(lastStream(f),undefined,`${type}: gone after the check`);
+ }
+ s.status=403;s.body=DOOR.session_over;assert.equal((await ended()).activityUnavailable.cause,'class_over','a class that ended meanwhile says so');
+ // Nobody answers the question, the pause is already over, or it is an outage after all: as before, with the button to send again.
+ for(const [status,body] of [[200,{activity_id:'a'}],[503,'{}'],[500,'<html>'],[429,{error:{type:'rate_limit_error'}}]]){
+  s.status=status;s.body=body;const shown=await ended();
+  assert.deepEqual([shown.activityUnavailable.cause,shown.error,shown.retry],['outage',TURN_DELAY_END_TEXT,true],`${status} ${JSON.stringify(body)}`);assert.equal(noted.length,1);
+ }
+ s.status=503;s.body={error:{type:'class_paused'}};const own=await ended({activity_kind:'personal'});
+ assert.equal(s.asked,0,'a seat outside a class is not asked about');assert.equal(own.activityUnavailable.cause,'outage');
+});
 test('two presses ask once, and an answer for another conversation or a running turn is dropped',async t=>{
  const {f,s,press,opened}=await closedClass(t); s.body=DOOR.no_session;
  await fail(f,transport(f,403,'session_inactive'),{activity_kind:'classroom'});

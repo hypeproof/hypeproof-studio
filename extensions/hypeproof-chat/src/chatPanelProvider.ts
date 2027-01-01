@@ -633,15 +633,17 @@ function sendEvidence(err: unknown): FailureEvidence {
 }
 
 /**
- * REQ-KNOW-68 — the Service's own word that the class of this seat is over or not open, or null. The agent program hands on only the
- * sentence of a refusal, not its code; then the Service is asked once for the code. Any other answer changes nothing.
+ * REQ-KNOW-68 — the Service's own word that the class of this seat is over, not open or paused, or null. The agent program hands on only
+ * the sentence of a refusal, not its code; then the Service is asked once for the code. So it is for a turn that ended after being
+ * refused for the whole time: a pause that came in the middle of an answer looks like an outage there. Any other answer changes nothing.
  */
 async function classClosedEvidence(err: unknown, profile: ResolvedProfile | null | undefined, current?: { proxyUrl: string; token?: string; signal?: AbortSignal }): Promise<FailureEvidence | null> {
   if (profile?.activity_kind !== "classroom") return null;
   let evidence: FailureEvidence | null = sendEvidence(err);
-  if (evidence.status === 403 && !evidence.code && !evidence.type && !evidence.kind && current?.token) evidence = await readSeatRefusal(current.proxyUrl, current.token, current.signal);
+  const waited = err instanceof TurnDelayError;
+  if ((waited || (evidence.status === 403 && !evidence.code && !evidence.type && !evidence.kind)) && current?.token) evidence = await readSeatRefusal(current.proxyUrl, current.token, current.signal);
   const cause = evidence && activityFailure(evidence, "classroom")?.cause;
-  return cause && CLASS_CLOSED_CAUSES.includes(cause) ? evidence : null;
+  return cause && (CLASS_CLOSED_CAUSES.includes(cause) || (waited && cause === "paused")) ? evidence : null;
 }
 
 /** The screen of a class that is not open says that the made things are still here only when the work folder holds files. */
@@ -12307,7 +12309,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if (mode === 'web-search' || (versionOf && assistantText.length === 0)) await this.post({ type: 'inputRejected', text, images, toolMode: mode });
         await this.handleSendError(err, streamId, { profile, proxyUrl, token, signal: ctrl.signal });
       }
-      // No class is open: the request was never taken up, so its words go back into the input (the two cases above did that already).
+      // No class is open, or a pause ended the turn: without any text of an answer the words go back into the input (the two cases above did that already).
       if (this.classClosedTurn === streamId && !ctrl.signal.aborted && !failedPartial && assistantText.length === 0 && mode !== 'web-search' && !versionOf) {
         // A photo already saved to the work folder and an attached file do not come back with the words: say so.
         const attached = attachmentNames.length > 0 || this.fileTurnIds?.has(userId) || this.materialTurnIds?.has(userId);
@@ -12774,7 +12776,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     return reply("subscribed");
   }
 
-  /** The last turn that was refused because no class is open. */
+  /** The last turn that was refused because no class is open, or ended because the class is paused. */
   private classClosedTurn?: string;
 
   /** The folder of the current activity, or the open one. */
@@ -12837,7 +12839,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       return;
     }
     // #5316 — "not now": the 90 s end, or in a class the AI provider's own rate limit over the proxy path. Neither is a limit of the seat.
-    const notNow = err instanceof TurnDelayError || (statusProfile?.activity_kind === "classroom" && isProviderRateLimit(evidence));
+    const notNow = (!over && err instanceof TurnDelayError) || (statusProfile?.activity_kind === "classroom" && isProviderRateLimit(evidence));
     const unavailable = err instanceof SdkGatewayAuthError && current?.profile?.pass ? null : notNow ? { cause: "outage" as const, audience } : withFiles(activityFailure(evidence, audience), this.workFolder?.());
     // UX W4 — an overloaded (529), timed-out or stalled turn may be sent again; account and pass errors may not.
     const retryable = notNow || (!(err instanceof ProxyAuthError) && isRetryableStreamError(err, evidence, unavailable));
@@ -12847,7 +12849,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if (requestId) this.lastRequestId = requestId;
       // An invited seat's spent allowance (the Service's structured 429) also ends in the keep-and-reopen card.
       const allowanceCard = unavailable.cause === 'exhausted' ? allowanceEndCardView({ profile: statusProfile, err }) : null;
-      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : notNow ? TURN_DELAY_END_TEXT : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: retryable, ...named, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
+      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : notNow ? TURN_DELAY_END_TEXT : over && err instanceof TurnDelayError ? ACTIVITY_CAUSE_HEADLINE[unavailable.cause] : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: retryable, ...named, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
       return;
     }
     // TUX-COND-07 — the end-of-trial card was a pass offer. No pass is sold and the app has no purchase
