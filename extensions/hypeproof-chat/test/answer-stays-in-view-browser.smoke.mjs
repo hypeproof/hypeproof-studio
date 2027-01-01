@@ -119,6 +119,20 @@ for (const text of [SHORT, LONG]) for (const [gap, plan] of [[0, 'preview step p
     await wait(700); const m = await look();
     assert.ok(m.first >= -1 && m.first < 200 && (text === LONG || m.under <= 0), `${plan}, ${gap} ms apart, ${text === LONG ? 'long' : 'short'}: the answer stands at its first line: ${JSON.stringify(m)}`);
   });
+// The list still glides to its end when the page is busy for a moment and then gets the end of the answer and every box in one task (#5559).
+for (const turns of [1, 4]) for (const [before, busy, after] of [[20, 170, 0], [40, 170, 0], [80, 170, 0], [40, 400, 0], [40, 170, 400]]) await conversation(turns, null, async ({ look }) => {
+  await browser.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 500, deviceScaleFactor: 1, mobile: false }); await wait(400);
+  await run(`document.querySelector('.hps-input textarea').focus()`); await browser.send('Input.insertText', { text: '안녕' });
+  for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
+  await wait(300); await host({ type: 'streamStart', streamId: 's1', messageId: 'new', userMessageId: JSON.parse(await run(`JSON.stringify(window.posted.filter(m=>m.type==='sendMessage').at(-1))`)).userMessageId }); await wait(400);
+  const one = data => `window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(data)}}));`;
+  // `after`: busy once more right after the place was set.
+  if (after) await run(`new MutationObserver((_,o)=>{o.disconnect();const t=performance.now();while(performance.now()-t<${after});}).observe(${LIST},{attributes:true,attributeFilter:['data-answer-held']})`);
+  await run(`${one(BOXES.step)}${one({ type: 'streamChunk', streamId: 's1', delta: SHORT })}setTimeout(()=>{const t=performance.now();while(performance.now()-t<${busy});${one(BOXES.end)}${one(preview)}${one(BOXES.page)}},${before})`);
+  await wait(1200 + busy + after); const m = await look(); assert.ok(m.first >= -1 && m.under <= 0, `${before} ms after the answer, busy for ${busy} ms and ${after} ms more: the answer stays whole in view: ${JSON.stringify(m)}`);
+  // The browser may hold any place again from the next turn on.
+  assert.equal(await run(`${LIST}.hasAttribute('data-answer-held')`), true); await host({ type: 'streamStart', streamId: 's3', messageId: 'next' }); await wait(100); assert.equal(await run(`${LIST}.hasAttribute('data-answer-held')`), false);
+});
 // Read to its end by hand, its first line a little above the edge: the card under an earlier answer does not bring that line back and hide the last one.
 for (const lines of [8, 10]) await conversation(1, offer, async ({ card, look }) => {
   await host({ type: 'history', messages: ['다 했어요.', Array.from({ length: lines }, () => '한 줄이에요.').join('\n\n')].flatMap((content, i) => [{ id: `u${i}`, role: 'user', content: '안녕', createdAt: 2 * i + 1 }, { id: `a${i}`, role: 'assistant', content, createdAt: 2 * i + 2 }]) });
