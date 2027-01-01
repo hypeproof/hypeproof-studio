@@ -3133,6 +3133,12 @@ Learner (Studio, `extensions/hypeproof-chat/src/safetyNotice.ts`, `webview-ui/sr
   title, which folds it; 닫기 at the stop folds it too. `대화 지우기` and deleting the task remove the record, and so does
   `이 컴퓨터 비우기` (REQ-STUDIO-CLEAR-CLASS-COMPUTER). "기록 없이 묻기" keeps nothing: the message is on screen until the task
   or the window closes. A part of an answer before the stop leaves the screen.
+- On a child's seat (`config.reportInstead`, REQ-H17) the screen "수업이 끝났어요" or "지금은 수업이 열려 있지 않아요" covers most of the chat.
+  While the newest stop with help lines is among the latest messages (fewer than five requests after it), the two lines stand
+  below that screen in the words of the notice and stay in view without scrolling, down to a 400x270 window
+  (`test/class-closed-help-layout.smoke.mjs`). They do not stand there when that notice was closed with 닫기 or folded by its
+  title in this window; opened again, or with a later stop, they do. They are not announced and have nothing to press; they
+  go when the record goes or the class opens again. Other seats and other status screens are unchanged.
 - The notice comes into view by itself when the window is low.
 - Both runtimes get the calm notice and the help lines (CGP-LEARN-R-013). The proxy runtime reads
   `error.category` from the `/v1/chat/completions` body. The agent-sdk runtime sees only the CLI line:

@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { copy, fixture, stops, technical } from './fixtures/scripted-turn-host.mjs';
-import { placeStoppedMessages, stoppedMessagesKey, stoppedMessagesOf, withStoppedMessage } from '../src/stoppedMessages.ts';
+import { LATEST_REQUESTS, latestHelpLines, placeStoppedMessages, stoppedMessagesKey, stoppedMessagesOf, withStoppedMessage } from '../src/stoppedMessages.ts';
 import { myQuestions } from '../src/myQuestions.ts';
 import { conversationMarkdown } from '../src/conversationCopy.ts';
 
@@ -115,4 +115,13 @@ test('the record on its own: broken values are left out, 50 are kept, each at it
   const items = [{ id: 'u1', role: 'user', content: '', createdAt: 10 }, { id: 'a1', role: 'assistant', content: '', createdAt: 30 }, { id: 'u2', role: 'user', content: '', createdAt: 20 }];
   assert.deepEqual([...placeStoppedMessages(items, [note('late', 25), note('mid', 15), note('first', 5)])].map(([k, v]) => [k, v[0].id]), [['u1', 'first'], ['u2', 'mid'], ['', 'late']]);
   assert.notEqual(stoppedMessagesKey('a'), stoppedMessagesKey('b'));
+});
+test('the numbers at a closed class: while fewer than five requests came after the newest stop that has them', () => {
+  const help = { intro: 'i', lines: [{ label: 'l', number: '109' }] }, stop = (at, h) => ({ id: `s${at}`, text: '', at, notice: { title: 't', message: 'm', ...(h ? { help: h } : {}) } });
+  const later = n => Array.from({ length: n }, (_, i) => [{ id: `u${i}`, role: 'user', content: '', createdAt: 20 + i }, { id: `a${i}`, role: 'assistant', content: '', createdAt: 20 + i }]).flat();
+  assert.equal(LATEST_REQUESTS, 5);
+  assert.equal(latestHelpLines(later(4), [stop(10, help)]), help.lines); assert.equal(latestHelpLines(later(5), [stop(10, help)]), null);
+  assert.equal(latestHelpLines(later(5), [stop(10, help), stop(22, help)]), help.lines, 'the newest one counts');
+  assert.equal(latestHelpLines([], [stop(10, help)], ['s10']), null, 'closed by the person'); assert.equal(latestHelpLines([], [stop(10, help), stop(12, help)], ['s10']), help.lines); assert.equal(latestHelpLines([], [stop(10, help), stop(12, help)], ['s12']), null);
+  assert.equal(latestHelpLines([], [stop(10, help), stop(11)]), help.lines); assert.equal(latestHelpLines([], [stop(10)]), null); assert.equal(latestHelpLines([], []), null);
 });

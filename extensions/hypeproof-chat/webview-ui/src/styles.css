@@ -1131,6 +1131,20 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 .hps-safety-kept > summary { cursor: pointer; }
 .hps-safety-kept:not([open]) > summary { margin: 0; }
 .hps-safety-kept > summary:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); }
+/* A child's class that is over: the numbers stay at the lower edge, and what does not fit above them scrolls inside the footer. */
+.hps-shell > .hps-input-area:has(> .hps-safety-class-closed) {
+  position: sticky; bottom: 0; background: var(--vscode-editor-background, var(--ds-c-studio-styles-surface-123));
+  min-height: var(--ds-c-studio-styles-size-54); max-height: max(var(--ds-c-studio-styles-size-54), calc(100% - var(--hp-control-min) * 2.5)); /* leaves room to reach the header and the chat */ box-sizing: border-box; overflow-y: auto; padding-bottom: 0;
+  scroll-padding-bottom: calc(var(--ds-c-studio-styles-size-54) * 0.65); /* 104px: Tab brings a button above the lines, not under them */
+}
+/* Above the mission row, which sticks too (the shell's name twice: a seat without a lesson sets a lower place in chatDetails.css). */
+.hps-shell.hps-shell > .hps-input-area:has(> .hps-safety-class-closed) { z-index: 2; }
+.hps-input-area:has(> .hps-safety-class-closed) > * { flex-shrink: 0; }
+.hps-safety-class-closed {
+  position: sticky; bottom: 0; z-index: 1; padding: var(--ds-c-studio-styles-space-2) 0; line-height: var(--ds-c-studio-styles-typography-5);
+  background: var(--vscode-editor-background, var(--ds-c-studio-styles-surface-123)); color: var(--vscode-foreground, var(--ds-c-studio-styles-ink-22));
+}
+.hps-safety-class-closed > .hps-safety-lines { margin: 0; }
 @media (forced-colors: active) {
   .hps-safety-notice { border-color: CanvasText; }
   .hps-safety-dismiss { border-color: ButtonText; }

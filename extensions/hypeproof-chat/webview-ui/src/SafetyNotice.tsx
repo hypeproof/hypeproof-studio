@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef } from "react";
-import type { SafetyNoticeView } from "../../src/safetyNotice";
+import type { SafetyHelpLine, SafetyNoticeView } from "../../src/safetyNotice";
 
 /**
  * REQ-CGP-LEARN-13 / DES-CGP-LEARN-13 — a moderation block, drawn in the chat column instead of the red
@@ -33,19 +33,30 @@ export function SafetyNoticeBody({ view }: { view: SafetyNoticeView }) {
       {view.help && (
         <div className="hps-safety-help">
           <p className="hps-safety-intro">{view.help.intro}</p>
-          <ul className="hps-safety-lines" aria-label="상담 전화">
-            {view.help.lines.map((line) => (
-              <li key={line.number}>
-                <span className="hps-safety-line-label">{line.label}</span>{" "}
-                <span className="hps-safety-number">{line.number}</span>
-                {line.notes?.map((note, i, all) => (
-                  <Fragment key={note}>{" "}<span className="hps-safety-note">{`${i === 0 ? "(" : ""}${note}${i === all.length - 1 ? ")" : ","}`}</span></Fragment>
-                ))}
-              </li>
-            ))}
-          </ul>
+          <SafetyHelpLines lines={view.help.lines} />
         </div>
       )}
     </>
   );
+}
+
+function SafetyHelpLines({ lines }: { lines: readonly SafetyHelpLine[] }) {
+  return (
+    <ul className="hps-safety-lines" aria-label="상담 전화">
+      {lines.map((line) => (
+        <li key={line.number}>
+          <span className="hps-safety-line-label">{line.label}</span>{" "}
+          <span className="hps-safety-number">{line.number}</span>
+          {line.notes?.map((note, i, all) => (
+            <Fragment key={note}>{" "}<span className="hps-safety-note">{`${i === 0 ? "(" : ""}${note}${i === all.length - 1 ? ")" : ","}`}</span></Fragment>
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The two numbers below "수업이 끝났어요": that screen covers the chat, and with it the notice at the stopped message. */
+export function ClassClosedHelpLines({ lines }: { lines: readonly SafetyHelpLine[] }) {
+  return <div className="hps-safety-class-closed" data-testid="class-closed-help"><SafetyHelpLines lines={lines} /></div>;
 }
