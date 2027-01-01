@@ -2,7 +2,7 @@ import { webPhoto } from "./webPhoto";
 import { FEEDBACK_ENTRY_LABEL } from '../../src/problemReport';
 import { AskAdult, useReportInstead } from './reportInstead';
 import { withoutReportHint } from '../../src/childSeatReport';
-import { placeStoppedMessages, type StoppedMessage } from '../../src/stoppedMessages';
+import { latestHelpLines, placeStoppedMessages, type StoppedMessage } from '../../src/stoppedMessages';
 import { StoppedMessages } from './StoppedMessages';
 import { useMenuTypeahead } from './menuTypeahead';
 import { citationKindLabel } from './citationKind';
@@ -97,7 +97,7 @@ import { useChatKeys } from './chatKeys';
 import { NicknameSetting } from './NicknameSetting';
 import { useDialogFocus } from './dialogFocus';
 import { ReplyChoices } from './ReplyChoices';
-import { SafetyNotice } from './SafetyNotice';
+import { ClassClosedHelpLines, SafetyNotice } from './SafetyNotice';
 import { replyChoices } from './replyChoiceParser';
 import { activityDetail, activityLabel, freeSeatEnded, freeSeatEndedNote, trialHeaderLine } from "./activityLabel";
 import { RefusalBanner } from "./RefusalBanner";
@@ -2168,6 +2168,8 @@ export function ChatPanel(props: Props) {
   const stoppedAt = placeStoppedMessages(shown.items, props.stoppedMessages ?? []);
   const stoppedBefore = (id: string) => <StoppedMessages messages={stoppedAt.get(id)} personal={personalWorkspace} closed={props.stoppedClosed ?? []}
     live={error && props.safetyNotice ? props.stoppedLive ?? undefined : undefined} />;
+  // REQ-CGP-LEARN-13 — a child's seat only (the host decides which one that is: config.reportInstead).
+  const closedHelp = config?.reportInstead && classClosedScreen(statusScreen) ? latestHelpLines(shown.items, props.stoppedMessages ?? []) : null;
   // CGP-CHAT-R-028 — the "내 질문" list: the drawn prompts (one version each), offered from 4 on.
   const questionList = myQuestions(shown.items);
   const jumpTarget = currentDividerId(dividers, servedLesson?.sha256, stepOnScreen);
@@ -3240,6 +3242,7 @@ export function ChatPanel(props: Props) {
         </div>
         <AttachmentFailureNotice items={composerFailures} fallback={props.fileAttachError}/>
         <CopyFeedbackOutlet />
+        {closedHelp && <ClassClosedHelpLines lines={closedHelp} />}
       </footer>
       </MaterialsScope>
       </AddonScope>

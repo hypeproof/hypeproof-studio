@@ -4,7 +4,7 @@
 // It is a record of its own, never a line of the conversation: only the chat window reads it. So the coach, "내 질문", copying,
 // the takeaway, search and the phone share cannot hold it. It is kept on this computer only.
 import type { ChatMessage } from './protocol.ts';
-import type { SafetyNoticeView } from './safetyNotice.ts';
+import type { SafetyHelpLine, SafetyNoticeView } from './safetyNotice.ts';
 
 export interface StoppedMessage { id: string; text: string; at: number; notice: SafetyNoticeView }
 /** workspaceState, one entry per conversation: an open task, else the activity. */
@@ -30,4 +30,12 @@ export function placeStoppedMessages(items: readonly ChatMessage[], stopped: rea
     out.set(before, [...out.get(before) ?? [], message]);
   }
   return out;
+}
+
+/** A stop counts as one of the latest messages while fewer than this many requests came after it. */
+export const LATEST_REQUESTS = 5;
+/** The help lines of the newest stop that has them, while it is among the latest messages; else null. 닫기 does not matter here. */
+export function latestHelpLines(items: readonly ChatMessage[], stopped: readonly StoppedMessage[]): readonly SafetyHelpLine[] | null {
+  const newest = stopped.filter(message => message.notice.help?.lines.length).sort((a, b) => b.at - a.at)[0];
+  return newest && items.filter(item => item.role === 'user' && item.createdAt > newest.at).length < LATEST_REQUESTS ? newest.notice.help!.lines : null;
 }
