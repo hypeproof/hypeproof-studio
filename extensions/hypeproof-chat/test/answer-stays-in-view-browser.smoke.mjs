@@ -98,4 +98,44 @@ await conversation(1, null, async ({ config, look }) => {
   assert.ok(before.gap > 200, `further down than the reader: ${JSON.stringify(before)}`);
   assert.equal(m.top, before.top, `the line comes meanwhile: the place stays: ${JSON.stringify([before, m])}`);
 });
+// A card offered under an earlier answer leaves with any new config, also while the next answer grows; it may come back after a stopped one.
+const grow = async () => { await host({ type: 'streamStart', streamId: 's2', messageId: 'grow' }); await wait(300); for (const part of LONG.match(/[^]{1,200}/g)) { await host({ type: 'streamChunk', streamId: 's2', delta: part }); await wait(60); } await wait(300); };
+for (const value of [withLine, lesson]) await conversation(1, offer, async ({ card, config, look }) => {
+  await card(); await grow(); const before = await look(); assert.ok(before.gap > 200, JSON.stringify(before));
+  await config(value); assert.equal((await look()).top, before.top, 'the card leaves while an answer grows: the place stays');
+});
+await conversation(1, offer, async ({ card, look }) => {
+  await grow(); await host({ type: 'streamStopped', streamId: 's2' }); await wait(1200);
+  const before = await look(); await card(); const m = await look();
+  assert.ok(before.gap <= 1 && m.card && m.gap <= 1 && Math.abs(m.first - before.first) <= 1, `a stopped answer stands at its end, and stays there when the card comes: ${JSON.stringify([before, m])}`);
+});
+// Something in the conversation gets taller by itself (a picture that loads): no scroll and no message tells of it.
+await conversation(4, null, async ({ config, look }) => {
+  await run(`[...document.querySelectorAll('[data-message-id] .hps-msg-body')].at(-1).style.minHeight='900px'`); await wait(200);
+  const before = await look(); assert.ok(before.gap > 200, JSON.stringify(before));
+  await config(withLine); assert.equal((await look()).top, before.top, 'the line comes after it: the place stays');
+});
+// Another width or text size sets the text above anew: who reads further up keeps the paragraph.
+const WORDS = '이 문장은 창의 너비에 따라 줄이 바뀌는 조금 긴 글이에요. 천천히 읽어 보세요. 그리고 또 이어집니다. ';
+const big = n => Array.from({ length: n }, (_, i) => `${i + 1}. ` + WORDS.repeat(6)).join('\n\n');
+const width = async w => { await browser.send('Emulation.setDeviceMetricsOverride', { width: w, height: 682, deviceScaleFactor: 1, mobile: false }); await wait(400); };
+const history = async () => { await host({ type: 'history', messages: Array.from({ length: 6 }, (_, i) => [{ id: `u${i}`, role: 'user', content: '안녕', createdAt: 2 * i + 1 }, { id: `a${i}`, role: 'assistant', content: big(3), createdAt: 2 * i + 2 }]).flat() }); await wait(500); };
+const reading = () => run(`(()=>{const n=${LIST},t=n.getBoundingClientRect().top+2;return [...n.querySelectorAll('[data-message-id] p')].findIndex(e=>e.getBoundingClientRect().bottom>t)})()`);
+for (const [from, to, part] of [[620, 1400, 0.6], [1000, 1200, 0.9]]) await conversation(1, null, async ({ look }) => {
+  await width(from); await history(); await wheelTo(99999); await wheelTo(Math.round((await look()).top * part));
+  const place = await reading(); await width(to); const now = await reading();
+  // The paragraph cut by the upper edge gets shorter and may leave: then the next one is the first.
+  assert.ok(now >= place && now <= place + 1, `${from} to ${to}: the same paragraph: ${place}, then ${now}`); assert.ok((await look()).gap > 100);
+});
+await conversation(1, null, async ({ config, look }) => {
+  await width(900); await config({ ...lesson, textSize: 'xlarge' }); await history(); await wheelTo(99999); await wheelTo(Math.round((await look()).top * 0.9));
+  await config(withLine); const m = await look(); assert.ok(m.gap > 100, `smaller text and the line together: not taken to the end: ${JSON.stringify(m)}`);
+});
+await conversation(1, null, async ({ ask, look }) => {
+  await width(620); await history(); await ask(big(4)); const before = await look(); assert.ok(Math.abs(before.first) <= 1, JSON.stringify(before));
+  await width(1400); const m = await look(); assert.ok(Math.abs(m.first) <= 1, `a long answer at its first line stays there in a wider window: ${JSON.stringify(m)}`);
+});
+await conversation(1, null, async ({ look }) => {
+  await width(620); await history(); await wheelTo(99999); await width(1400); assert.ok((await look()).gap <= 1, 'at the end: still at the end in a wider window');
+});
 console.log(`PASS answer-stays-in-view: ${cases} cases`);

@@ -10485,7 +10485,8 @@ earlier answer that comes back after a turn must not push the last answer under 
 
 - Whoever stood at the end (48 px) stays at the end, so a short answer stays whole in view. A finished answer that is taller
   than the conversation stays at its first line.
-- Whoever is further up, by hand or with a button, is not moved.
+- Whoever is further up than that, by hand or with a button, is not taken to the end: not by the line or the card, not by
+  another window width or text size, and not while an answer grows.
 
 Test: `test/answer-stays-in-view-browser.smoke.mjs` (the shipped App in headless Chromium). The built app: NOT RUN.
 
