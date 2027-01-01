@@ -69,6 +69,7 @@ try {
       if (!(m.screen && m.numbers.includes('109') && m.numbers.includes('1388') && m.words && m.contrast >= 4.5 && !m.wide && r.headline && r.again)) problems.push(`${tag}: ${JSON.stringify({ ...m, ...r })}`);
       cases++;
     }
+  assert.deepEqual(problems, [], `the two numbers, the headline and '상태 다시 확인' can be reached:\n${problems.join('\n')}`);
   // The header and the chat stay in reach by scrolling: the title folds the notice, which sends the numbers away.
   const above = `(()=>{const shell=document.querySelector('.hps-shell'),list=document.querySelector('.hps-messages');
     const seen=e=>{const b=e.getBoundingClientRect(),h=document.elementFromPoint(b.left+Math.min(20,b.width/2),b.top+b.height/2);return !!h&&(h===e||e.contains(h))};
@@ -105,5 +106,4 @@ try {
   assert.deepEqual(await press(), [false, true]); assert.equal(await at(true), false, 'folded by its title'); await at(false);
   assert.deepEqual(await press(), [true, true]); assert.equal(await at(true), true, 'opened again');
 } finally { await browser.close(); }
-assert.deepEqual(problems, [], `the two numbers, the headline and '상태 다시 확인' can be reached:\n${problems.join('\n')}`);
 console.log(`class-closed-help-layout: ${cases} panes PASS`);
