@@ -304,6 +304,36 @@ t("D-036: cause headline, 아직 할 수 있는 것 list with enabled own-file b
   }
 });
 
+// The press on a class that is not open: the screen stays, the press is answered, and only the host's yes opens the box.
+t("상태 다시 확인 on a class that is not open keeps the screen until the host says that it is open", async () => {
+  for (const cause of ["class_closed", "class_over"] as const) await withApp(classroom, async (a) => {
+    const id = await a.ask("별을 더 크게 해 줘");
+    // The turn's own refusal first; the host's answers to a press come as "activity".
+    const refused = (extra?: Msg) => a.dispatch({ type: "streamError", streamId: extra ? "activity" : id, error: "x", retry: false, activityUnavailable: { cause, audience: "classroom", ...extra } });
+    const sign = () => a.host.findAll((e) => e.getAttribute("data-testid") === "activity-status-checked")[0];
+    const press = () => act(async () => { click(a.buttons("상태 다시 확인")[0]); });
+    await refused();
+    ok(a.supportCard() && !a.composerEnabled(), `${cause}: the screen is up (control)`);
+    eq(sign()?.textContent, "", `${cause}: no sign before a press`);
+    for (const at of [Date.UTC(2026, 11, 31, 1, 0), Date.UTC(2026, 11, 31, 1, 0, 20)]) {
+      posted.length = 0; await press();
+      eq((posted as unknown as Msg[]).find((m) => m.type === "refreshAccess")?.classClosed, cause, `${cause}: the host is asked`);
+      ok(a.supportCard() && !a.composerEnabled(), `${cause}: the press alone opens nothing`);
+      eq(sign().textContent, "확인하고 있어요.", `${cause}: the press is seen`);
+      await refused({ checked: { at, reached: true } });
+      ok(a.supportCard() && !a.composerEnabled(), `${cause}: still not open`);
+      ok(/에 확인했어요\.$/.test(sign().textContent), `${cause}: ${sign().textContent}`);
+      ok(!a.text().includes("준비됨"), `${cause}: the header does not say ready`);
+    }
+    await press(); await refused({ checked: { at: Date.UTC(2026, 11, 31, 1, 2), reached: false } });
+    ok(sign().textContent.includes("확인하지 못했어요"), `${cause}: no answer is said as no answer`);
+    await a.dispatch({ type: "config", config: classroom });
+    ok(a.supportCard(), `${cause}: new settings alone open nothing`);
+    await a.dispatch({ type: "activityOpen" });
+    eq(a.supportCard(), undefined, `${cause}: open`); ok(a.composerEnabled(), `${cause}: the box is back`);
+  });
+});
+
 // ── UX W4 — a failed turn keeps the composer and offers 다시 보내기 inside the turn; the support card is for account or pass reasons only.
 // These tests drive the real App: the learner types, the host's messages arrive as window events, and what is on screen is asserted.
 type Msg = Record<string, unknown>;

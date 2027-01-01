@@ -108,9 +108,7 @@ def poll(repo: str, pr: int, head: str, settling: bool) -> str | None:
         log(repo, pr, "poll", policy_error=type(exc).__name__)
         return "policy_blocked"
     fields = ("state,number,author,baseRefName,headRefOid,isDraft,labels,latestReviews,reviews,"
-              "mergeStateStatus,mergeable,reviewDecision,statusCheckRollup,files,commits,changedFiles")
-    if rule:
-        fields += ",headRefName,isCrossRepository"
+              "mergeStateStatus,mergeable,reviewDecision,statusCheckRollup,files,commits,changedFiles,body,headRefName,isCrossRepository")
     got = gh("pr", "view", str(pr), "--repo", repo, "--json", fields)
     if got.returncode != 0:
         log(repo, pr, "poll", error=(got.stderr or got.stdout).strip()[:200])
@@ -125,6 +123,7 @@ def poll(repo: str, pr: int, head: str, settling: bool) -> str | None:
         monitor.enrich_check_origins(repo, [state])
         monitor.enrich_release_enrollment(repo, [state], rule)
         monitor.enrich_objection_inputs(repo, [state])  # #679: comments and review threads
+        monitor.enrich_head_pushers(repo, [state])
         assessment = monitor.build_queue([state])[0]
     except Exception as exc:
         log(repo, pr, "poll", policy_error=type(exc).__name__)
@@ -139,8 +138,8 @@ def poll(repo: str, pr: int, head: str, settling: bool) -> str | None:
     log(repo, pr, "poll", head=state.get("headRefOid"), merge_state=merge_state, pending=len(pending), bad=bad, blockers=assessment.blockers)
     if state.get("headRefOid") != head:
         return None if settling else "head_moved"
-    if assessment.tier == "A":
-        return "policy_blocked"  # #385: a human merges tier A; this watcher never does
+    if assessment.human_only:
+        return "policy_blocked"  # release PR, a body asking for a person, or tier A nobody approved (#385)
     if state.get("state") != "OPEN":
         return "policy_blocked"
     if not checks:

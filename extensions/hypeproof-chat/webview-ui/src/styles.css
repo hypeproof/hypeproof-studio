@@ -2816,6 +2816,7 @@ body.vscode-high-contrast-light .hps-perf-trace-pill { border-color: var(--hp-te
 .hps-activity-status { margin: var(--ds-c-studio-styles-space-1) 0; padding: var(--ds-c-studio-styles-space-20); border: var(--ds-c-studio-styles-size-3) solid var(--vscode-contrastBorder, currentColor); border-radius: var(--ds-c-studio-styles-radius-10); font-size: var(--hp-font-caption); overflow-wrap: anywhere; }
 .hps-activity-status h3 { margin: 0 0 var(--ds-c-studio-styles-space-1); font-size: var(--hp-font-body); }
 .hps-activity-status-actions { display: flex; flex-wrap: wrap; gap: var(--ds-c-studio-styles-space-2); }
+.hps-activity-status-checked { align-self: center; }
 .hps-activity-status button { min-height: var(--ds-c-studio-styles-size-8); font-size: var(--hp-font-caption); padding: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-1); }
 .hps-activity-status button:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
 @media (forced-colors: active) { .hps-activity-status { border-color: CanvasText; } }

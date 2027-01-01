@@ -72,6 +72,21 @@ export async function closeNativeChatBarOnce(state: Pick<vscode.Memento, 'get' |
   }
 }
 
+/**
+ * REQ-STUDIO-EDITOR-CHAT-OFF — the editor's built-in chat stays off; Studio has its own coach. The core patch
+ * hps-editor-chat-off already ignores a changed value. Removing the value puts the tick on the settings page back,
+ * and the change makes the editor close a side bar that held only its chat. Never blocks activation.
+ */
+export async function keepNativeChatOff(config: Pick<vscode.WorkspaceConfiguration, 'inspect' | 'update'>,
+  targets: Pick<typeof vscode.ConfigurationTarget, 'Global' | 'Workspace'>): Promise<void> {
+  const set = config.inspect<boolean>('disableAIFeatures');
+  for (const [value, target] of [[set?.globalValue, targets.Global], [set?.workspaceValue, targets.Workspace]] as const) {
+    if (value === undefined || value === true) continue;
+    try { await config.update('disableAIFeatures', undefined, target); }
+    catch { console.warn('HypeProof: could not reset the built-in chat setting; it stays without effect.'); }
+  }
+}
+
 /** Browser previews belong to one session; leave later preview requests alone. */
 export async function closeRestoredBrowserTabs(tabs: readonly Pick<vscode.BrowserTab, 'close'>[]): Promise<void> {
   const results = await Promise.allSettled([...tabs].map(async tab => { await tab.close(); }));

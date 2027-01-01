@@ -29,12 +29,22 @@ export function classStartWords(startsAt: unknown, now = Date.now(), zone = Intl
   const abroad = korea.day !== here.day || korea.hour !== here.hour;
   return `${korea.day === parts(now, "Asia/Seoul").day ? "" : `${korea.day} `}${korea.hour}${abroad ? "(한국 시간)" : ""}`;
 }
+/** A class seat that sees "수업이 끝났어요" or "지금은 수업이 열려 있지 않아요": only the Service's yes gives the message box back. */
+export function classClosedScreen(status: ActivityUnavailable | null | undefined): status is ActivityUnavailable {
+  return status?.audience === 'classroom' && CLASS_CLOSED_CAUSES.includes(status.cause);
+}
+/** The line beside '상태 다시 확인': the time stays true when the chat is opened again later. */
+export function checkedWords(checked: { at: number; reached: boolean }, timeZone?: string): string {
+  const time = new Intl.DateTimeFormat('ko-KR', { hour: 'numeric', minute: '2-digit', hour12: true, ...(timeZone ? { timeZone } : {}) }).format(checked.at);
+  return checked.reached ? `${time}에 확인했어요.` : `${time}에 확인하지 못했어요. 잠시 뒤 다시 눌러 주세요.`;
+}
+export const CHECKING_COPY = '확인하고 있어요.';
 /**
  * `reopens` — set only when the host knows when this seat opens again: a free seat at midnight (#2442), or an account
  * seat (`account`, invited or super) at midnight or on the 1st (#3302). `reopensAt` (epoch ms) is that moment for an
  * account seat, whose next credential already carries the new amount: the screen gives the message box back then.
  */
-export interface ActivityUnavailable { cause: ActivityCause; audience: 'solo' | 'classroom'; reopens?: 'midnight' | 'next_month'; account?: true; reopensAt?: number; /** ISO start of a class that has not begun. */ startsAt?: string; /** The work folder holds files: only then the screen says that they are still here. */ files?: true }
+export interface ActivityUnavailable { cause: ActivityCause; audience: 'solo' | 'classroom'; reopens?: 'midnight' | 'next_month'; account?: true; reopensAt?: number; /** ISO start of a class that has not begun. */ startsAt?: string; /** The work folder holds files: only then the screen says that they are still here. */ files?: true; /** The answer to '상태 다시 확인' on a class that is not open: when it came (epoch ms), and whether the Service could be asked. */ checked?: { at: number; reached: boolean } }
 export interface FailureEvidence { status?: number; code?: string; type?: string; kind?: string; /** ISO time, only when the Service named the start of a class. */ startsAt?: string }
 export function responseEvidence(status: number, body: string): FailureEvidence {
   let error: unknown;
@@ -57,7 +67,7 @@ export function activityFailure(e: FailureEvidence, audience: ActivityUnavailabl
   }
   // Only these codes of the Service say that a class is over or not open, never a refusal without a code.
   else if (has('session_window', 'class_ended')) cause = audience === 'classroom' ? 'class_over' : 'ended';
-  else if (has('cohort_paused', 'paused')) cause = 'paused';
+  else if (has('cohort_paused', 'class_paused', 'paused')) cause = 'paused';
   else if (has('budget_exhausted', 'trial_exhausted', 'trial_cost_exhausted', 'exhausted', 'open_trial_daily_cap')) cause = 'exhausted';
   else if (has('session_inactive')) cause = audience === 'classroom' ? 'class_closed' : 'not_started';
   else if (e.status === 401 || has('missing', 'wrong_role')) cause = 'auth';

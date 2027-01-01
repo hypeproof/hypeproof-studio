@@ -1,0 +1,127 @@
+Studio REQ-I25: the editor's upstream report form is off; Studio has its own report form.
+product.json carries no .reportIssueUrl (scripts/apply-product-overrides.sh), so the editor registers no menu or command-list entry for the form. This patch closes the rest at two common places: NativeIssueService.openReporter, where every caller of the form ends, and createSlowExtensionAction, where a slow extension's issue page is looked up. The command ids stay registered without an effect, so their callers go on; entries that would do nothing are left out where that is one line.
+Hand-maintained: edit by applying to scripts/patches/core/upstream, then write git diff back under this header.
+
+diff --git a/src/vs/workbench/contrib/extensions/electron-browser/extensionsSlowActions.ts b/src/vs/workbench/contrib/extensions/electron-browser/extensionsSlowActions.ts
+index 2b62592e..a0b82ab5 100644
+--- a/src/vs/workbench/contrib/extensions/electron-browser/extensionsSlowActions.ts
++++ b/src/vs/workbench/contrib/extensions/electron-browser/extensionsSlowActions.ts
+@@ -11,6 +11,7 @@ import { IExtensionHostProfile } from '../../../services/extensions/common/exten
+ import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
+ import { localize } from '../../../../nls.js';
+ import { CancellationToken } from '../../../../base/common/cancellation.js';
++import product from '../../../../platform/product/common/product.js';
+ import { IRequestService, asText } from '../../../../platform/request/common/request.js';
+ import { joinPath } from '../../../../base/common/resources.js';
+ import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
+@@ -90,6 +91,9 @@ export async function createSlowExtensionAction(
+ 	profile: IExtensionHostProfile
+ ): Promise<Action | undefined> {
+ 
++	if (!product.reportIssueUrl) {
++		return undefined; // HypeProof Studio: no request to the extension's issue page and no button for it
++	}
+ 	const info = RepoInfo.fromExtension(extension);
+ 	if (!info) {
+ 		return undefined;
+diff --git a/src/vs/workbench/contrib/extensions/electron-browser/runtimeExtensionsEditor.ts b/src/vs/workbench/contrib/extensions/electron-browser/runtimeExtensionsEditor.ts
+index ac1b7ad2..092103ba 100644
+--- a/src/vs/workbench/contrib/extensions/electron-browser/runtimeExtensionsEditor.ts
++++ b/src/vs/workbench/contrib/extensions/electron-browser/runtimeExtensionsEditor.ts
+@@ -24,6 +24,7 @@ import { IInstantiationService, ServicesAccessor, createDecorator } from '../../
+ import { ILabelService } from '../../../../platform/label/common/label.js';
+ import { INotificationService } from '../../../../platform/notification/common/notification.js';
+ import { IV8Profile, Utils } from '../../../../platform/profiling/common/profiling.js';
++import product from '../../../../platform/product/common/product.js';
+ import { IStorageService } from '../../../../platform/storage/common/storage.js';
+ import { ITelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
+ import { IThemeService } from '../../../../platform/theme/common/themeService.js';
+@@ -116,14 +117,14 @@ export class RuntimeExtensionsEditor extends AbstractRuntimeExtensionsEditor {
+ 	}
+ 
+ 	protected _createSlowExtensionAction(element: IRuntimeExtension): Action | null {
+-		if (element.unresponsiveProfile) {
++		if (product.reportIssueUrl && element.unresponsiveProfile) {
+ 			return this._instantiationService.createInstance(SlowExtensionAction, element.description, element.unresponsiveProfile);
+ 		}
+ 		return null;
+ 	}
+ 
+ 	protected _createReportExtensionIssueAction(element: IRuntimeExtension): Action | null {
+-		if (element.marketplaceInfo) {
++		if (product.reportIssueUrl && element.marketplaceInfo) {
+ 			return this._instantiationService.createInstance(ReportExtensionIssueAction, element.description);
+ 		}
+ 		return null;
+diff --git a/src/vs/workbench/contrib/issue/browser/issueTroubleshoot.ts b/src/vs/workbench/contrib/issue/browser/issueTroubleshoot.ts
+index 5b019f38..7e84fe06 100644
+--- a/src/vs/workbench/contrib/issue/browser/issueTroubleshoot.ts
++++ b/src/vs/workbench/contrib/issue/browser/issueTroubleshoot.ts
+@@ -6,6 +6,7 @@
+ import { localize, localize2 } from '../../../../nls.js';
+ import { IExtensionManagementService } from '../../../../platform/extensionManagement/common/extensionManagement.js';
+ import { ExtensionType } from '../../../../platform/extensions/common/extensions.js';
++import product from '../../../../platform/product/common/product.js';
+ import { IProductService } from '../../../../platform/product/common/productService.js';
+ import { IWorkbenchIssueService } from '../common/issue.js';
+ import { Disposable } from '../../../../base/common/lifecycle.js';
+@@ -345,7 +346,8 @@ class IssueTroubleshootUi extends Disposable {
+ 
+ Registry.as<IWorkbenchContributionsRegistry>(Extensions.Workbench).registerWorkbenchContribution(IssueTroubleshootUi, LifecyclePhase.Restored);
+ 
+-registerAction2(class TroubleshootIssueAction extends Action2 {
++// HypeProof Studio: this flow ends in the upstream report form, so it goes with it.
++product.reportIssueUrl && registerAction2(class TroubleshootIssueAction extends Action2 {
+ 	constructor() {
+ 		super({
+ 			id: 'workbench.action.troubleshootIssue.start',
+diff --git a/src/vs/workbench/contrib/issue/common/issue.contribution.ts b/src/vs/workbench/contrib/issue/common/issue.contribution.ts
+index 0c1effb4..c2b9cf96 100644
+--- a/src/vs/workbench/contrib/issue/common/issue.contribution.ts
++++ b/src/vs/workbench/contrib/issue/common/issue.contribution.ts
+@@ -79,6 +79,10 @@ export class BaseIssueContribution extends Disposable implements IWorkbenchContr
+ 		}
+ 
+ 		if (!productService.reportIssueUrl) {
++			// HypeProof Studio: no upstream report form. Callers of the command go on without it.
++			for (const id of [OpenIssueReporterActionId, OpenIssueReporterApiId]) {
++				this._register(CommandsRegistry.registerCommand({ id, handler: () => { } }));
++			}
+ 			return;
+ 		}
+ 
+diff --git a/src/vs/workbench/contrib/issue/electron-browser/issue.contribution.ts b/src/vs/workbench/contrib/issue/electron-browser/issue.contribution.ts
+index 391b9333..b498b6cd 100644
+--- a/src/vs/workbench/contrib/issue/electron-browser/issue.contribution.ts
++++ b/src/vs/workbench/contrib/issue/electron-browser/issue.contribution.ts
+@@ -36,7 +36,7 @@ class NativeIssueContribution extends BaseIssueContribution {
+ 	) {
+ 		super(productService, configurationService);
+ 
+-		if (!configurationService.getValue<boolean>('telemetry.feedback.enabled')) {
++		if (!productService.reportIssueUrl || !configurationService.getValue<boolean>('telemetry.feedback.enabled')) {
+ 			return;
+ 		}
+ 
+diff --git a/src/vs/workbench/contrib/issue/electron-browser/issueService.ts b/src/vs/workbench/contrib/issue/electron-browser/issueService.ts
+index 7587d24a..146ab08a 100644
+--- a/src/vs/workbench/contrib/issue/electron-browser/issueService.ts
++++ b/src/vs/workbench/contrib/issue/electron-browser/issueService.ts
+@@ -9,6 +9,7 @@ import { IExtensionManagementService } from '../../../../platform/extensionManag
+ import { ExtensionType } from '../../../../platform/extensions/common/extensions.js';
+ import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
+ import { buttonBackground, buttonForeground, buttonHoverBackground, foreground, inputActiveOptionBorder, inputBackground, inputBorder, inputForeground, inputValidationErrorBackground, inputValidationErrorBorder, inputValidationErrorForeground, scrollbarSliderActiveBackground, scrollbarSliderHoverBackground, textLinkActiveForeground, textLinkForeground } from '../../../../platform/theme/common/colorRegistry.js';
++import product from '../../../../platform/product/common/product.js';
+ import { IColorTheme, IThemeService } from '../../../../platform/theme/common/themeService.js';
+ import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
+ import { SIDE_BAR_BACKGROUND } from '../../../common/theme.js';
+@@ -33,6 +34,9 @@ export class NativeIssueService implements IWorkbenchIssueService {
+ 	) { }
+ 
+ 	async openReporter(dataOverrides: Partial<IssueReporterData> = {}): Promise<void> {
++		if (!product.reportIssueUrl) {
++			return; // HypeProof Studio: no upstream report form
++		}
+ 		const extensionData: IssueReporterExtensionData[] = [];
+ 		try {
+ 			const extensions = await this.extensionManagementService.getInstalled();

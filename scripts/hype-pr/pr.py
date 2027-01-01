@@ -903,11 +903,13 @@ def command_create(args: argparse.Namespace, policy: dict[str, Any]) -> int:
     labels = lane["labels"]
     paths = report["paths"] if report else (args.path or [])
     if args.auto_merge:
+        if args.head.removeprefix("refs/heads/").split(":")[-1].startswith("release/") or "release" in labels:
+            raise ValueError("--auto-merge refused: a release PR is never merged by a bot; drop --auto-merge")
         tier = merge_tier(repo_full_name(find_repo(policy, args.repo)[0]), paths)
         if tier and tier["tier"] != "B":
             raise ValueError(
                 f"--auto-merge refused: this PR is tier {tier['tier']} ({'; '.join(tier['reasons'])}) under "
-                "policy/merge-tiers.yaml. A human approver approves the head commit and merges it; "
+                "policy/merge-tiers.yaml. A human approver approves the head commit first; "
                 "drop --auto-merge (#385)")
     planned = plan(
         policy=policy,
@@ -922,6 +924,9 @@ def command_create(args: argparse.Namespace, policy: dict[str, Any]) -> int:
     body = args.body or ""
     if args.body_file:
         body = Path(args.body_file).read_text(encoding="utf-8")
+    # merge_tier() above loaded the shared classifier, or already refused.
+    if args.auto_merge and sys.modules["hypeproof_merge_tier"].asks_for_human_merge(body):
+        raise ValueError("--auto-merge refused: the PR body asks for a person to merge it; drop one of the two")
     if report:
         body += preparation_module().summary(report)
     scoped_issue = None

@@ -259,7 +259,8 @@ export async function startInsteadOfUpdate(context: vscode.ExtensionContext, sta
 export async function installStagedUpdate(context: vscode.ExtensionContext, allowed: () => boolean): Promise<boolean> {
   // REQ-STUDIO-MAS-DISTRIBUTION — the App Store updates a Mac App Store build; it never installs itself.
   if (masDistribution()) return false;
-  return stagedUpdate(context).install(allowed, stagedIsNewer, launchStagedInstaller);
+  // REQ-I24: with automatic updates off, only a version a person asked for is installed at quit.
+  return stagedUpdate(context).install(allowed, stagedIsNewer, launchStagedInstaller, { automatic: autoUpdateEnabled });
 }
 
 /**
@@ -269,7 +270,7 @@ export async function installStagedUpdate(context: vscode.ExtensionContext, allo
  */
 export async function applyStagedUpdateNow(context: vscode.ExtensionContext, allowed: () => boolean): Promise<boolean> {
   if (masDistribution()) return false;
-  const started = await stagedUpdate(context).install(allowed, stagedIsNewer, launchStagedInstaller, { relaunch: true });
+  const started = await stagedUpdate(context).install(allowed, stagedIsNewer, launchStagedInstaller, { relaunch: true, automatic: autoUpdateEnabled });
   if (started) setTimeout(() => { void vscode.commands.executeCommand("workbench.action.quit"); }, 400);
   return started;
 }
@@ -423,10 +424,10 @@ function freeDiskBytes(): number | null {
  * restart one (foreground relaunch), the quit one (stays closed) and the idle one (#3411,
  * background relaunch). No UI: the explicit path wraps this in a progress notification.
  */
-async function prepareMacUpdate(info: UpdateInfo, context: vscode.ExtensionContext, appPath: string, report: (message: string) => void): Promise<PreparedMac> {
+async function prepareMacUpdate(info: UpdateInfo, context: vscode.ExtensionContext, appPath: string, report: (message: string) => void, requested = false): Promise<PreparedMac> {
   const workDir = createUpdateDownloadDir(os.tmpdir(), info.version, appIdentity());
   try {
-    return await prepareMacUpdateIn(workDir, info, context, appPath, report);
+    return await prepareMacUpdateIn(workDir, info, context, appPath, report, requested);
   } catch (error) {
     // #5430: a failed download, unzip or signature check leaves nothing behind.
     removeUpdateDownloadDir(workDir, os.tmpdir());
@@ -434,7 +435,7 @@ async function prepareMacUpdate(info: UpdateInfo, context: vscode.ExtensionConte
   }
 }
 
-async function prepareMacUpdateIn(workDir: string, info: UpdateInfo, context: vscode.ExtensionContext, appPath: string, report: (message: string) => void): Promise<PreparedMac> {
+async function prepareMacUpdateIn(workDir: string, info: UpdateInfo, context: vscode.ExtensionContext, appPath: string, report: (message: string) => void, requested: boolean): Promise<PreparedMac> {
   const zipPath = path.join(workDir, "update.zip");
 
   report("다운로드 중…");
@@ -479,7 +480,7 @@ async function prepareMacUpdateIn(workDir: string, info: UpdateInfo, context: vs
   fs.writeFileSync(quitInstaller, renderInstallerScript({ ...scriptInput, relaunch: false }), { mode: 0o700 });
   const idleInstaller = path.join(workDir, "install-when-idle.sh");
   fs.writeFileSync(idleInstaller, renderInstallerScript({ ...scriptInput, relaunch: "background" }), { mode: 0o700 });
-  const stageId = stagedUpdate(context).stage("darwin", quitInstaller, [newAppPath], info.version, idleInstaller);
+  const stageId = stagedUpdate(context).stage("darwin", quitInstaller, [newAppPath], info.version, idleInstaller, requested);
   return { stageId, installerPath, logPath, currentVersion };
 }
 
@@ -512,7 +513,7 @@ async function runUpdateMac(info: UpdateInfo, deps: UpdateRunnerDeps): Promise<v
     },
     async (progress) => {
       const { stageId, installerPath, logPath, currentVersion } =
-        await prepareMacUpdate(info, deps.context, appPath, message => progress.report({ message }));
+        await prepareMacUpdate(info, deps.context, appPath, message => progress.report({ message }), true);
 
       // 5. Confirmation modal — give the user a clear "this will restart Studio"
       // moment so the auto-quit isn't surprising.
@@ -627,10 +628,10 @@ function windowsUpdateFailureLog(): string {
  * Download, verify and stage a Windows update: the quit wrapper (Setup without relaunch)
  * and the idle wrapper (#3411, Setup relaunches Studio). No UI.
  */
-async function prepareWindowsUpdate(info: UpdateInfo, context: vscode.ExtensionContext, report: (message: string) => void): Promise<{ stageId: string; workDir: string; exePath: string }> {
+async function prepareWindowsUpdate(info: UpdateInfo, context: vscode.ExtensionContext, report: (message: string) => void, requested = false): Promise<{ stageId: string; workDir: string; exePath: string }> {
   const workDir = createUpdateDownloadDir(os.tmpdir(), info.version, appIdentity());
   try {
-    return await prepareWindowsUpdateIn(workDir, info, context, report);
+    return await prepareWindowsUpdateIn(workDir, info, context, report, requested);
   } catch (error) {
     // #5430: a failed download or write leaves nothing behind.
     removeUpdateDownloadDir(workDir, os.tmpdir());
@@ -638,7 +639,7 @@ async function prepareWindowsUpdate(info: UpdateInfo, context: vscode.ExtensionC
   }
 }
 
-async function prepareWindowsUpdateIn(workDir: string, info: UpdateInfo, context: vscode.ExtensionContext, report: (message: string) => void): Promise<{ stageId: string; workDir: string; exePath: string }> {
+async function prepareWindowsUpdateIn(workDir: string, info: UpdateInfo, context: vscode.ExtensionContext, report: (message: string) => void, requested: boolean): Promise<{ stageId: string; workDir: string; exePath: string }> {
   // Preserve the installer's own name (…UserSetup-x64-<ver>.exe) so it's recognizable if the
   // user runs it manually. It comes from the release asset's name: downloadUrl is the REST
   // asset URL (…/assets/<id>), whose basename is a number and has no ".exe" (v2026.1109.0+).
@@ -662,7 +663,7 @@ async function prepareWindowsUpdateIn(workDir: string, info: UpdateInfo, context
     installerArgs: ["/silent", "/mergetasks=runcode", `/LOG="${path.join(workDir, "update-idle.log")}"`],
     cleanupDir: cleanupDirFor(workDir),
   }), "utf8");
-  const stageId = stagedUpdate(context).stage("win32", quitInstaller, [exePath], info.version, idleInstaller);
+  const stageId = stagedUpdate(context).stage("win32", quitInstaller, [exePath], info.version, idleInstaller, requested);
   return { stageId, workDir, exePath };
 }
 
@@ -683,7 +684,7 @@ async function runUpdateWindows(info: UpdateInfo, deps: UpdateRunnerDeps): Promi
       cancellable: false,
     },
     async (progress) => {
-      const { stageId, workDir, exePath } = await prepareWindowsUpdate(info, deps.context, message => progress.report({ message }));
+      const { stageId, workDir, exePath } = await prepareWindowsUpdate(info, deps.context, message => progress.report({ message }), true);
       // 2. Confirmation modal — the installer will close Studio, so warn first.
       const currentVersion = currentBundleVersion();
       const choice = await vscode.window.showInformationMessage(
