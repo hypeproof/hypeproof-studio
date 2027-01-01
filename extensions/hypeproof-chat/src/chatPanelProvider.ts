@@ -4547,8 +4547,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   /** REQ-STUDIO-SEAT-EXTENSIONS — mark the seat for the editor's window (hps-seat-extensions.patch). No settings file is written. */
   private async markSeatExtensions(closed: boolean): Promise<void> {
-    if (this.context.globalState.get(SEAT_EXTENSIONS_KEY) === closed) return;
-    try { await this.context.globalState.update(SEAT_EXTENSIONS_KEY, closed); } catch { /* best-effort: the next profile tries again */ }
+    try { if (this.context.globalState.get(SEAT_EXTENSIONS_KEY) !== closed) await this.context.globalState.update(SEAT_EXTENSIONS_KEY, closed); } catch { /* best-effort: the next profile tries again */ }
   }
 
   /**
