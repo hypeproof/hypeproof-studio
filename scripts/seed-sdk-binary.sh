@@ -55,7 +55,8 @@ pinned_sha512() {
   esac
 }
 
-say() { printf "\n\033[1;35m▶ %s\033[0m\n" "$*"; }
+# say "<Korean>" "<English>": install.sh passes the language of the computer in HPS_LANG.
+say() { _m="$1"; if [ "${HPS_LANG:-}" = "en" ] && [ "$#" -ge 2 ]; then _m="$2"; fi; printf "\n\033[1;35m▶ %s\033[0m\n" "$_m"; }
 err() { printf "\033[1;31mERROR:\033[0m %s\n" "$*" >&2; exit 1; }
 
 # ── Args ─────────────────────────────────────────────────────────────────────
@@ -121,7 +122,7 @@ if [ "$VERSION" = "$PINNED_VERSION" ]; then
   EXPECTED_SHA="$(pinned_sha512 "$PLATFORM")"
   [ -n "$EXPECTED_SHA" ] || err "No pinned sha512 for platform $PLATFORM"
 else
-  say "고정 버전이 아닌 $VERSION — npm 레지스트리에서 확인값을 받는 중"
+  say "고정 버전이 아닌 $VERSION — npm 레지스트리에서 확인값을 받는 중" "$VERSION is not the pinned version, getting its checksum from the npm registry"
   EXPECTED_SHA="$(curl -fsSL "$REGISTRY/$PKG/$VERSION" \
     | sed -n 's|.*"integrity":"\(sha512-[^"]*\)".*|\1|p' | head -n1)"
   [ -n "$EXPECTED_SHA" ] || err "Could not read dist.integrity for $PKG@$VERSION from the registry"
@@ -140,11 +141,11 @@ MARKER="$DEST_BIN.verified.json"
 if [ -z "$DOWNLOAD_ONLY" ] && [ "$FORCE" != "yes" ] && [ -x "$DEST_BIN" ] && [ -f "$MARKER" ]; then
   CUR_SIZE="$(wc -c < "$DEST_BIN" | tr -d ' ')"
   if grep -q "\"sdkVersion\": \"$VERSION\"" "$MARKER" && grep -q "\"size\": $CUR_SIZE" "$MARKER"; then
-    say "AI 코치 실행 파일이 이미 준비되어 있습니다 (확인 완료)"
+    say "AI 코치 실행 파일이 이미 준비되어 있습니다 (확인 완료)" "The AI coach's program is already in place (checked)"
     printf '  binary : %s\n  size   : %s bytes\n  marker : %s\n' "$DEST_BIN" "$CUR_SIZE" "$MARKER"
     exit 0
   fi
-  say "기존 AI 코치 실행 파일($DEST_BIN)이 확인을 통과하지 못해 다시 준비합니다"
+  say "기존 AI 코치 실행 파일($DEST_BIN)이 확인을 통과하지 못해 다시 준비합니다" "The AI coach's program that is already here ($DEST_BIN) did not pass the check, preparing it again"
 fi
 
 TMP="$(mktemp -d)"
@@ -153,16 +154,16 @@ trap 'rm -rf "$TMP"' EXIT
 # ── Obtain the tarball ───────────────────────────────────────────────────────
 if [ -n "$TARBALL" ]; then
   [ -f "$TARBALL" ] || err "Tarball not found: $TARBALL"
-  say "내려받아 둔 파일을 사용합니다: $TARBALL"
+  say "내려받아 둔 파일을 사용합니다: $TARBALL" "Using the file that was already downloaded: $TARBALL"
   TGZ="$TARBALL"
 else
-  say "AI 코치 실행 파일 $PKG@$VERSION 내려받는 중 (약 105-120 MiB)"
+  say "AI 코치 실행 파일 $PKG@$VERSION 내려받는 중 (약 105-120 MiB)" "Downloading the AI coach's program $PKG@$VERSION (about 105-120 MiB)"
   TGZ="$TMP/sdk.tgz"
   curl -fL --retry 3 -o "$TGZ" "$TGZ_URL"
 fi
 
 # ── Verify sha512 (SRI base64 form, same value npm enforces) ─────────────────
-say "파일 확인 중 (sha512)"
+say "파일 확인 중 (sha512)" "Checking the file (sha512)"
 if command -v openssl >/dev/null 2>&1; then
   ACTUAL_SHA="sha512-$(openssl dgst -sha512 -binary "$TGZ" | base64 | tr -d '\n')"
 else
@@ -198,7 +199,7 @@ if [ -n "$DOWNLOAD_ONLY" ]; then
 fi
 
 # ── Extract + install atomically ─────────────────────────────────────────────
-say "압축 푸는 중"
+say "압축 푸는 중" "Unpacking"
 tar -xzf "$TGZ" -C "$TMP" package/claude
 [ -f "$TMP/package/claude" ] || err "Tarball did not contain package/claude"
 mkdir -p "$DEST_DIR"
@@ -219,7 +220,7 @@ cat > "$MARKER" <<EOF
 EOF
 
 # ── Verification printout ────────────────────────────────────────────────────
-say "AI 코치 실행 파일 준비 완료"
+say "AI 코치 실행 파일 준비 완료" "The AI coach's program is ready"
 printf '  binary : %s\n' "$DEST_BIN"
 printf '  size   : %s bytes\n' "$BIN_SIZE"
 printf '  sha512 : %s (tarball, verified)\n' "$ACTUAL_SHA"

@@ -10,13 +10,14 @@ if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
 # Load only the production functions being exercised; never execute Main.
 foreach ($name in @('Read-KitSums', 'Get-KitFile', 'Resolve-KitStudioAsset', 'Use-ClassKit',
                     'Resolve-StudioAsset', 'Install-Studio', 'Get-SeededSdk', 'Seed-Sdk', 'Invoke-ToolPost',
-                    'Invoke-Doctor', 'Test-VersionAtLeast', 'Get-AppSdkVersion')) {
+                    'Invoke-Doctor', 'Test-VersionAtLeast', 'Get-AppSdkVersion', 'Select-Text')) {
     $definition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
     if (-not $definition) { throw "Missing function $name" }
     Invoke-Expression $definition.Extent.Text
 }
 # install.ps1 runs under this setting, so the kit functions are held to it here too.
 Set-StrictMode -Version Latest
+$script:English = $true
 function Write-Info($message) {}
 function Write-Ok($message) {}
 function Write-Warn2($message) {}

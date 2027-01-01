@@ -237,7 +237,7 @@ sandboxed() {
   env -i HOME="$SB_HOME" PATH="$BIN:/usr/bin:/bin:/usr/sbin:/sbin" SHELL=/bin/zsh TERM=dumb \
     TMPDIR="$WORK/tmp" USER="$MEMBER" LOGNAME="$MEMBER" GH_TOKEN="$TOKEN" \
     STUB_LOG="$LOG" STUB_REL="$REL" STUB_REPO="$REPO_ROOT" STUB_TMP="$WORK/tmp" \
-    HPS_APPS_DIR="$apps" HPS_NONINTERACTIVE=1 ${extra[@]+"${extra[@]}"} "$@"
+    HPS_APPS_DIR="$apps" HPS_NONINTERACTIVE=1 HPS_LANG=ko ${extra[@]+"${extra[@]}"} "$@"
 }
 reset_logs() { rm -f "$LOG"/*.log; }
 gh_calls_beyond_version() { grep -v -x -- '--version' "$LOG/gh.log" 2>/dev/null || true; }
@@ -323,6 +323,18 @@ for leak in '수업' 'HypeProof bootstrap' '(unattended mode)' 'class kit verifi
   if printf '%s' "$out" | grep -q -F -- "$leak"; then bad "output still has: $leak"
   else pass "output no longer has: $leak"; fi
 done
+
+# The same install on a computer in another language: English from beginning to end, the seeder included.
+reset_logs
+if out="$(cd "$KIT" && sandboxed "$WORK/apps-en" STUB_GH_FORBID=1 HPS_LANG=en -- bash install.sh --kit . 2>&1)" \
+   && [ -d "$WORK/apps-en/HypeProof Studio.app" ]; then pass "kit install in English exits 0"
+else printf '%s\n' "$out"; bad "kit install in English failed"; fi
+for line in 'Checking the install files' "The AI coach's program is already in place" 'Check (doctor): everything passed' 'HypeProof Studio is installed.'; do
+  if printf '%s' "$out" | grep -q -F "$line"; then pass "English output has: $line"
+  else bad "English output lacks: $line"; fi
+done
+if printf '%s' "$out" | LC_ALL=C grep -q "$(printf '[\352-\355][\200-\277][\200-\277]')"; then bad "English output still has Korean"
+else pass "no Korean in the English output"; fi
 
 reset_logs
 if out="$(sandboxed "$WORK/apps-piped" STUB_GH_FORBID=1 -- bash -s -- --kit "$KIT" < "$KIT/install.sh" 2>&1)" \

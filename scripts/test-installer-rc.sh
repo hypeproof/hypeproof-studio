@@ -47,7 +47,7 @@ in_installer() {
   local home="$WORK/home-$name"
   mkdir -p "$home"
   env -i HOME="$home" PATH="$BIN:/usr/bin:/bin:/usr/sbin:/sbin" TERM=dumb USER=learner \
-    STUB_LOG="$LOG" HPS_LIB_ONLY=1 ${extra[@]+"${extra[@]}"} \
+    STUB_LOG="$LOG" HPS_LANG=ko HPS_LIB_ONLY=1 ${extra[@]+"${extra[@]}"} \
     bash -c '. "$0" >/dev/null; '"$1" "$INSTALLER" 2>&1
 }
 

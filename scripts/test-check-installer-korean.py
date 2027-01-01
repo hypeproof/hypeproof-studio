@@ -81,4 +81,17 @@ assert count(ps_t, "Write-Head") >= 10 and count(ps_t, "Confirm-Or") >= 1, ps_t
 assert count(ps_t, "Write-Host (verdict)") >= 3, ps_t
 assert mod.offending(sh_t) == [], mod.offending(sh_t)
 assert mod.offending(ps_t) == [], mod.offending(ps_t)
+
+# English beside every Korean message, whatever prints it: also with quotes inside $(...), over two lines, in a comment.
+alone = lambda text: [n for n, _ in mod.without_english(text)]
+assert alone('warn "Studio: 설치됨"\n') == [1]
+assert alone('warn "Studio: 설치됨" "Studio: 설치됨"\n') == [1]
+assert alone('warn "Studio: 설치됨" ""\n') == [1]
+assert alone("printf '설치됨\\n'\n") == [1]
+assert alone("Write-Host '설치를 마쳤습니다.'\n") == [1]
+assert alone('ok "Studio: 설치됨" "Studio: installed"\n# 주석\nx=1  # 주석\n') == []
+assert alone('warn "$(ver "$id") 미만" "older: $(ver "$id")"\nmsg \'계속합니다.\' \\\n  \'Going on.\'\n') == []
+assert alone("Write-Host (Select-Text '==> 끝' '==> Done') -ForegroundColor Green\n") == []
+for name in ("install.sh", "install.ps1", "seed-sdk-binary.sh"):
+    assert mod.without_english((HERE / name).read_text(encoding="utf-8-sig")) == [], name
 print("check-installer-korean: positive and negative controls pass")

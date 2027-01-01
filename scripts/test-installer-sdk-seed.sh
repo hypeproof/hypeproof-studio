@@ -62,7 +62,7 @@ run_case() {
   _name="$1"; _seed="$2"; _kit="$3"; _os="${4:-darwin}"
   _home="$WORK/home-$_name"; mkdir -p "$_home"
   (
-    export HOME="$_home" PATH="$BIN:$PATH" XDG_CONFIG_HOME="$_home/.config"
+    export HPS_LANG=ko HOME="$_home" PATH="$BIN:$PATH" XDG_CONFIG_HOME="$_home/.config"
     export HPS_LIB_ONLY=1 HPS_REEXEC=1 HPS_SKIP_STUDIO=0
     unset HPS_SDK_VERSION HPS_KIT_DIR
     set --                                       # install.sh parses "$@" as its flags
