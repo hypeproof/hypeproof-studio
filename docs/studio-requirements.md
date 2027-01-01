@@ -3136,8 +3136,9 @@ Learner (Studio, `extensions/hypeproof-chat/src/safetyNotice.ts`, `webview-ui/sr
 - On a child's seat (`config.reportInstead`, REQ-H17) the screen "수업이 끝났어요" or "지금은 수업이 열려 있지 않아요" covers most of the chat.
   While the newest stop with help lines is among the latest messages (fewer than five requests after it), the two lines stand
   below that screen in the words of the notice and stay in view without scrolling, down to a 400x270 window
-  (`test/class-closed-help-layout.smoke.mjs`), also after 닫기. They are not announced and have nothing to press; they go
-  when the record goes or the class opens again. Other seats and other status screens are unchanged.
+  (`test/class-closed-help-layout.smoke.mjs`). They do not stand there when that notice was closed with 닫기 or folded by its
+  title in this window; opened again, or with a later stop, they do. They are not announced and have nothing to press; they
+  go when the record goes or the class opens again. Other seats and other status screens are unchanged.
 - The notice comes into view by itself when the window is low.
 - Both runtimes get the calm notice and the help lines (CGP-LEARN-R-013). The proxy runtime reads
   `error.category` from the `/v1/chat/completions` body. The agent-sdk runtime sees only the CLI line:

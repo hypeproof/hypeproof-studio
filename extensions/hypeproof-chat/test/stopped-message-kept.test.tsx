@@ -70,12 +70,19 @@ async function closedClass(){
   await send({type:'stoppedMessages',messages:[message]});assert.ok(lines()!==null);
   await send({type:'stoppedMessages',messages:[]});assert.equal(lines(),null,'대화 지우기 and 이 컴퓨터 비우기 take them away');
   await act(async()=>root.unmount());
-  // 닫기 folds the notice; the numbers still come when the class ends.
+  // Closed by 닫기 or folded by its title: the numbers do not come back by themselves. Opened again, or a later stop: they do.
   const second:any=mountPoint(),again=createRoot(second);await act(async()=>again.render(<App/>));await send({type:'config',config:child});
-  await send({type:'history',messages:[...said,{id:'s1',role:'user',content:STOPPED,createdAt:50}]});await send({type:'streamStart',streamId:'s',messageId:'x',userMessageId:'s1'});
-  await send({type:'streamError',streamId:'s',error:notice.message,safetyNotice:notice,retry:false,stopped:{message:{...message,at:50}}});
-  await act(async()=>click(second.querySelector('.hps-safety-dismiss')));await over('class_closed');
-  assert.ok(second.querySelector('.hps-safety-class-closed')?.textContent.includes('109'),'also after 닫기');await act(async()=>again.unmount());
+  const stop=async(id:string,at:number)=>{await send({type:'history',messages:[...said,{id,role:'user',content:STOPPED,createdAt:at}]});await send({type:'streamStart',streamId:id,messageId:`x${id}`,userMessageId:id});
+    await send({type:'streamError',streamId:id,error:notice.message,safetyNotice:notice,retry:false,stopped:{message:{...message,id,at}}})};
+  const shown=async()=>{await over('class_closed');assert.ok(second.querySelector('.hps-activity-status'));const there=!!second.querySelector('.hps-safety-class-closed');await send({type:'config',config:child});return there};
+  const fold=(open:boolean)=>act(async()=>{const kept=second.querySelectorAll('.hps-safety-kept'),last=kept[kept.length-1];last.open=open;last.dispatchEvent({type:'toggle',bubbles:false})});
+  await stop('s1',50);await act(async()=>click(second.querySelector('.hps-safety-dismiss')));
+  assert.equal(await shown(),false,'after 닫기');assert.ok(second.textContent.includes(STOPPED),'the message and its notice stay in the chat');
+  await fold(true);assert.equal(await shown(),true,'opened again by its title');await fold(false);assert.equal(await shown(),false,'folded by its title');
+  await stop('s2',60);await over('class_closed');assert.equal(second.querySelector('.hps-safety-class-closed'),null,'the live notice itself is on screen');
+  await send({type:'config',config:child});await act(async()=>click(second.querySelector('.hps-safety-dismiss')));assert.equal(await shown(),false);
+  await send({type:'stoppedMessages',messages:[{...message,at:50},{...message,id:'s3',at:70}]});assert.equal(await shown(),true,'a later stop shows them');
+  await act(async()=>again.unmount());
 }
 async function main(){
   // A notice about another conversation leaves the kept messages of this one alone: not hidden, not folded by 닫기.

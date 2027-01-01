@@ -22,7 +22,8 @@ const asset = await build({ entryPoints: [`${root}/webview-ui/src/main.tsx`], bu
 const css = asset.outputFiles.find((f) => f.path.endsWith('.css')).text;
 const js = (await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import{ChatPanel}from'./src/ChatPanel';
 const root=createRoot(document.getElementById('root'));const data=${JSON.stringify(data)};
-window.mount=(config,more)=>root.render(<ChatPanel {...data} {...{${callbacks}}} config={config} {...more}/>);`, resolveDir: `${root}/webview-ui`, loader: 'tsx' },
+const Kept=({config,more})=>{const[closed,set]=React.useState([]);return <ChatPanel {...data} {...{${callbacks}}} config={config} {...more} stoppedClosed={closed} onStoppedFold={(id,shut)=>set(shut?[id]:[])}/>};
+window.mount=(config,more)=>root.render(<Kept config={config} more={more}/>);`, resolveDir: `${root}/webview-ui`, loader: 'tsx' },
   bundle: true, write: false, format: 'iife', jsx: 'automatic', loader: { '.svg': 'dataurl', '.css': 'empty' }, logLevel: 'silent' })).outputFiles[0].text;
 
 const notice = safetyNoticeView({ message: '', category: 'self_harm' }, { helpLines: true, audience: 'classroom' });
@@ -68,6 +69,13 @@ try {
       if (!(m.screen && m.numbers.includes('109') && m.numbers.includes('1388') && m.words && m.contrast >= 4.5 && !m.wide && r.headline && r.again)) problems.push(`${tag}: ${JSON.stringify({ ...m, ...r })}`);
       cases++;
     }
+  // The browser's own fold: pressing the title closes the notice, keeps the keyboard there, and the numbers stay away until it is opened again.
+  await open(1024, 621, true);
+  const at = async (over) => { await browser.evaluate(`mount(${JSON.stringify(plain)},${JSON.stringify({ stoppedMessages, ...(over ? { activityUnavailable: { cause: 'class_over', audience: 'classroom' } } : {}) })})`); await delay(); return browser.evaluate(`!!document.querySelector('.hps-safety-class-closed')`); };
+  const press = async () => { await browser.evaluate(`(()=>{const s=document.querySelector('.hps-safety-kept > summary');s.focus();s.click()})()`); await delay(); return browser.evaluate(`[document.querySelector('.hps-safety-kept').open,document.activeElement===document.querySelector('.hps-safety-kept > summary')]`); };
+  await at(false); assert.equal(await at(true), true); await at(false);
+  assert.deepEqual(await press(), [false, true]); assert.equal(await at(true), false, 'folded by its title'); await at(false);
+  assert.deepEqual(await press(), [true, true]); assert.equal(await at(true), true, 'opened again');
 } finally { await browser.close(); }
 assert.deepEqual(problems, [], `the two numbers, the headline and '상태 다시 확인' can be reached:\n${problems.join('\n')}`);
 console.log(`class-closed-help-layout: ${cases} panes PASS`);

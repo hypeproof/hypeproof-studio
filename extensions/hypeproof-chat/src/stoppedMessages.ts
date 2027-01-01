@@ -34,8 +34,8 @@ export function placeStoppedMessages(items: readonly ChatMessage[], stopped: rea
 
 /** A stop counts as one of the latest messages while fewer than this many requests came after it. */
 export const LATEST_REQUESTS = 5;
-/** The help lines of the newest stop that has them, while it is among the latest messages; else null. 닫기 does not matter here. */
-export function latestHelpLines(items: readonly ChatMessage[], stopped: readonly StoppedMessage[]): readonly SafetyHelpLine[] | null {
+/** The help lines of the newest stop that has them, while it is among the latest messages and its notice was not closed; else null. */
+export function latestHelpLines(items: readonly ChatMessage[], stopped: readonly StoppedMessage[], closed: readonly string[] = []): readonly SafetyHelpLine[] | null {
   const newest = stopped.filter(message => message.notice.help?.lines.length).sort((a, b) => b.at - a.at)[0];
-  return newest && items.filter(item => item.role === 'user' && item.createdAt > newest.at).length < LATEST_REQUESTS ? newest.notice.help!.lines : null;
+  return newest && !closed.includes(newest.id) && items.filter(item => item.role === 'user' && item.createdAt > newest.at).length < LATEST_REQUESTS ? newest.notice.help!.lines : null;
 }

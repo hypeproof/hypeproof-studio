@@ -159,6 +159,7 @@ type Action =
   | { type: "config"; config: ChatConfig }
   | { type: "history"; messages: ChatMessage[] }
   | { type: "stoppedMessages"; messages: StoppedMessage[] }
+  | { type: "stoppedFold"; id: string; closed: boolean }
   | { type: "stoppedMessage"; stopped: { message: StoppedMessage; shownAttemptId?: string } }
   | { type: "streamStart"; streamId: string; messageId: string; userMessageId?: string }
   | { type: "streamChunk"; delta: string }
@@ -257,6 +258,8 @@ function reducer(state: State, action: Action): State {
       return { ...state, timeline: { ...state.timeline, items: applyAttemptSelection(state.timeline.items, action.root) } };
     case "stoppedMessages":
       return { ...state, stopped: action.messages };
+    case "stoppedFold":
+      return { ...state, stoppedClosed: [...state.stoppedClosed.filter(id => id !== action.id), ...(action.closed ? [action.id] : [])] };
     case "stoppedMessage":
       return { ...state, timeline: stoppedOut(state.timeline, action.stopped), stopped: withStopped(state.stopped, action.stopped.message), stopResend: false };
     case "history":
@@ -1009,7 +1012,7 @@ export function App() {
         errorRunbookUrl={state.errorRunbookUrl}
         trialEndCard={state.trialEndCard}
         safetyNotice={state.error ? state.safetyNotice : null}
-        stoppedMessages={state.stopped} stoppedClosed={state.stoppedClosed} stoppedLive={state.stoppedLive}
+        stoppedMessages={state.stopped} stoppedClosed={state.stoppedClosed} stoppedLive={state.stoppedLive} onStoppedFold={(id, closed) => dispatch({ type: 'stoppedFold', id, closed })}
         canRetryLast={state.errorRetryable && hasLastUserPrompt && !state.streamId && state.errorRetry}
         errorRetryInline={state.errorRetryInline}
         onSend={send}

@@ -122,5 +122,6 @@ test('the numbers at a closed class: while fewer than five requests came after t
   assert.equal(LATEST_REQUESTS, 5);
   assert.equal(latestHelpLines(later(4), [stop(10, help)]), help.lines); assert.equal(latestHelpLines(later(5), [stop(10, help)]), null);
   assert.equal(latestHelpLines(later(5), [stop(10, help), stop(22, help)]), help.lines, 'the newest one counts');
+  assert.equal(latestHelpLines([], [stop(10, help)], ['s10']), null, 'closed by the person'); assert.equal(latestHelpLines([], [stop(10, help), stop(12, help)], ['s10']), help.lines); assert.equal(latestHelpLines([], [stop(10, help), stop(12, help)], ['s12']), null);
   assert.equal(latestHelpLines([], [stop(10, help), stop(11)]), help.lines); assert.equal(latestHelpLines([], [stop(10)]), null); assert.equal(latestHelpLines([], []), null);
 });
