@@ -16,7 +16,7 @@ export { resolveActivateBranch } from "./initialSurface";
 import { registerExternalSkillCommands } from './externalSkillCommands';
 import { configureGuardianSwitch, configureChildSeat, GUARDIAN_SETTING } from './childProfile';
 import { refuseOnChildSeat } from './childProfileHost';
-import { initializeFilesLayout, closeNativeChatBarOnce, closeRestoredBrowserTabs, resumeKey, consumeActivityResume, activityCheckpoint, type ActivityResume, WORKSPACE_SWITCH_ATTEMPT_KEY } from "./studioNavigation";
+import { initializeFilesLayout, closeNativeChatBarOnce, keepNativeChatOff, closeRestoredBrowserTabs, resumeKey, consumeActivityResume, activityCheckpoint, type ActivityResume, WORKSPACE_SWITCH_ATTEMPT_KEY } from "./studioNavigation";
 import { registerLocalReview } from "./localReviewPanel";
 import { ActivityConnectionError, ActivityConnections, activityConnections, canonicalRoot } from './activityConnections';
 import { fetchProfileResult } from './proxyClient';
@@ -236,6 +236,12 @@ export async function activate(context: vscode.ExtensionContext) {
   // Reset a folder's restored sidebar before network-dependent activity restoration.
   // The explicit file-view actions can open Explorer once the learner asks for it.
   await initializeFilesLayout(command => vscode.commands.executeCommand(command));
+  // REQ-STUDIO-EDITOR-CHAT-OFF: now, for a profile that already changed it, and at every later change.
+  const chatOff = () => keepNativeChatOff(vscode.workspace.getConfiguration('chat'), vscode.ConfigurationTarget);
+  try {
+    context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('chat.disableAIFeatures')) void chatOff(); }));
+    await chatOff();
+  } catch { console.warn('HypeProof: could not check the built-in chat setting.'); }
   // #2787: a profile that persisted the empty native Chat side bar as open gets it closed once.
   await closeNativeChatBarOnce(context.globalState,
     () => vscode.workspace.getConfiguration('chat').get<boolean>('disableAIFeatures') === true,
