@@ -625,18 +625,33 @@ export class TaskWorkspaceStore {
       if (!Array.isArray(messages) || !messages.every(validIncoming)) fail('invalid', '저장할 대화 형식이 올바르지 않습니다.');
       // CGP-CHAT-R-002 — merge into the full conversation, then store the visible part in the task
       // file and the superseded turns in the sidecar.
-      const split = splitVersions(this.mergeMessages(joinVersions(task.messages, versions.tasks[taskId]), messages.map(message => message.tool?.shell ? {
+      this.storeConversation(task, versions, this.mergeMessages(joinVersions(task.messages, versions.tasks[taskId]), messages.map(message => message.tool?.shell ? {
         ...message, tool: { icon: message.tool.icon, label: shellLabel(message.tool.shell), state: message.tool.state },
       } : message)));
-      task.messages = split.visible;
-      if (split.versions.transcript?.length || split.versions.hidden.length || Object.keys(split.versions.groups).length || Object.keys(split.versions.attempts ?? {}).length || split.versions.thinking) versions.tasks[taskId] = split.versions;
-      else delete versions.tasks[taskId];
-      task.messageCount = task.messages.length;
       if (task.titleOrigin === 'default' || task.titleOrigin === 'automatic') {
         const title = suggestTaskTitle(task.messages);
         if (title) { task.title = title; task.titleOrigin = 'automatic'; }
       }
     });
+  }
+  /** REQ-CGP-LEARN-13 — a stopped request saved before its answer was asked for is taken out again, also of an automatic title. */
+  rewriteConversation(taskId: string, change: (messages: ChatMessage[]) => ChatMessage[]): Promise<TaskWorkspaceView> {
+    if (this.isTemporary(taskId)) return this.updateTemporary(task => { task.messages = change(task.messages); });
+    return this.updateTask(taskId, (task, versions) => {
+      this.storeConversation(task, versions, change(joinVersions(task.messages, versions.tasks[taskId])));
+      if (task.titleOrigin === 'automatic') {
+        const title = suggestTaskTitle(task.messages);
+        if (title) task.title = title; else { task.title = '새 작업'; task.titleOrigin = 'default'; }
+      }
+    });
+  }
+  /** The visible part goes to the task file, the superseded turns to the sidecar (CGP-CHAT-R-002). */
+  private storeConversation(task: TaskDocument, versions: VersionsData, messages: ChatMessage[]): void {
+    const split = splitVersions(messages);
+    task.messages = split.visible;
+    if (split.versions.transcript?.length || split.versions.hidden.length || Object.keys(split.versions.groups).length || Object.keys(split.versions.attempts ?? {}).length || split.versions.thinking) versions.tasks[task.id] = split.versions;
+    else delete versions.tasks[task.id];
+    task.messageCount = task.messages.length;
   }
   saveDraft(taskId: string, draft: ActivityDraft): Promise<TaskWorkspaceView> {
     if (this.isTemporary(taskId)) {

@@ -3119,6 +3119,21 @@ Learner (Studio, `extensions/hypeproof-chat/src/safetyNotice.ts`, `webview-ui/sr
   automatic signal (REQ-H10), does not raise the report offer (REQ-H12) and
   closes one that is open (a person's own complaint afterwards can still raise it), is not kept as the last problem, starts no computer
   check, reports no fault to the class board, raises no "not finished" notice while the chat is hidden, and the header and the task rail say 멈춤, not 문제가 생겼어요 or 오류.
+- A stopped message is not part of the conversation the coach gets later (`src/stoppedTurns.ts`). Neither the message nor
+  a part of an answer to it is saved with the conversation, so the next turn, a retry, an edit, the takeaway, the phone
+  share and the task title do not hold it, and a goal summary (REQ-QUEST-ASK) gives back what the turn added. Only the ids
+  of stopped requests are kept (`hypeproofChat.stoppedTurns.v1`, at most 500, in memory for "기록 없이 묻기"), so that a
+  list a screen still holds is cleaned too. A stopped new try of a request goes again: the answer that was on screen comes
+  back, and those same words are not sent with later requests. Other failures keep the partial answer as before.
+- The stopped message stays readable in the chat window, on every seat, also after Studio is opened again
+  (`src/stoppedMessages.ts`, `webview-ui/src/StoppedMessages.tsx`). It is a record beside the conversation, never a line of
+  it: only the chat window reads it, so a request to the coach, "내 질문", 대화 내용 복사, the takeaway, search and the phone share
+  do not hold it. It is kept on this computer only (workspaceState, per open task, else per activity; at most 50), with the
+  words of its notice, at its place in the chat. The notice there is not announced again and has nothing to press but its own
+  title, which folds it; 닫기 at the stop folds it too. `대화 지우기` and deleting the task remove the record, and so does
+  `이 컴퓨터 비우기` (REQ-STUDIO-CLEAR-CLASS-COMPUTER). "기록 없이 묻기" keeps nothing: the message is on screen until the task
+  or the window closes. A part of an answer before the stop leaves the screen.
+- The notice comes into view by itself when the window is low.
 - Both runtimes get the calm notice and the help lines (CGP-LEARN-R-013). The proxy runtime reads
   `error.category` from the `/v1/chat/completions` body. The agent-sdk runtime sees only the CLI line:
   the pinned Agent SDK CLI unwraps a 4xx body to `API Error: 400 <error.message>`
