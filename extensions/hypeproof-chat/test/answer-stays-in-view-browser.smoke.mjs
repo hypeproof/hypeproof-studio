@@ -31,13 +31,13 @@ const conversation = async (turns, offer, body) => {
   host = data => run(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(data)}}))`);
   const card = async () => { await host({ type: 'accuracyEducation', requestId: await run(`window.posted.filter(m=>m.type==='accuracyEducationRequest').at(-1).requestId`), offer }); await wait(250); };
   const config = async value => { await host({ type: 'config', config: value }); await wait(250); };
-  const ask = async answer => {
+  const ask = async (answer, step) => {
     await run(`document.querySelector('.hps-input textarea').focus()`); await browser.send('Input.insertText', { text: '안녕' });
     for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
     await wait(300);
     const sent = JSON.parse(await run(`JSON.stringify(window.posted.filter(m=>m.type==='sendMessage').at(-1)??null)`)); assert.ok(sent, 'the message is sent');
     await host({ type: 'streamStart', streamId: 's1', messageId: 'new', userMessageId: sent.userMessageId });
-    await host({ type: 'streamChunk', streamId: 's1', delta: answer }); await wait(300); await host({ type: 'streamEnd', streamId: 's1' }); await wait(600);
+    await host({ type: 'streamChunk', streamId: 's1', delta: answer }); await wait(300); if (step) await host({ type: 'toolLog', streamId: 's1', ...step }); await host({ type: 'streamEnd', streamId: 's1' }); await wait(600);
   };
   const look = () => run(`(()=>{const n=${LIST},v=n.getBoundingClientRect(),a=[...document.querySelectorAll('[data-message-id] .hps-msg-body')].at(-1).getBoundingClientRect();return {top:Math.round(n.scrollTop),gap:Math.round(n.scrollHeight-n.scrollTop-n.clientHeight),over:n.scrollHeight>n.clientHeight+60,under:Math.round(a.bottom-v.bottom),first:Math.round(a.top-v.top),line:!!document.querySelector('.hps-update-line'),card:!!document.querySelector('.hps-accuracy-card')}})()`);
   try {
@@ -71,10 +71,35 @@ await conversation(1, offer, async ({ card, config, ask, look }) => {
   await config(withLine); await card(); m = await look(); assert.ok(m.card && Math.abs(m.first) <= 1, `card and line come: still at its first line: ${JSON.stringify(m)}`);
   await wheelTo(m.top + 300); const reading = await look(); await config(lesson); await card(); m = await look();
   assert.ok(m.first < -100 && m.gap > 100, `reading on by hand: not taken back to the first line: ${JSON.stringify([reading, m])}`);
+  await wheelTo(99999); await wheelTo((await look()).top - 30); const near = await look(); assert.ok(near.gap > 1 && near.gap <= 48, JSON.stringify(near));
+  await config(withLine); m = await look(); assert.ok(Math.abs(m.first - near.first) <= 1, `a little above the end by hand: the place stays: ${JSON.stringify([near, m])}`);
+  await config(lesson); assert.equal((await look()).card, false); // no card that leaves with the next config: only the line changes the list
   await wheelTo(99999);
   // A scroll event may come after the list became shorter and before its observer: here it always does.
   await run(`new MutationObserver((_,o)=>{if(document.querySelector('.hps-update-line')){o.disconnect();${LIST}.dispatchEvent(new Event('scroll'));}}).observe(document.body,{childList:true,subtree:true})`);
   await config(withLine); m = await look(); assert.ok(m.gap <= 1 && m.under <= 0, `read to its end by hand: the end stays in view: ${JSON.stringify(m)}`);
+});
+// What comes under a finished answer (the card, a running preview, a line above meanwhile) never pushes its first line out, whatever comes first.
+const preview = { type: 'runningProcesses', entries: [{ id: 'p', kind: 'preview', purpose: '미리보기', folder: '.', state: 'running' }] };
+for (const order of ['together', 'together line', 'card', 'preview card', 'card preview', 'card preview line', 'preview card line', 'line card preview']) await conversation(4, { scope: 's', messageId: 'new' }, async ({ card, config, ask, look }) => {
+  // The list as high as in a class window with its own title bar, tabs and help line: answer, card and preview do not fit together.
+  await browser.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 500, deviceScaleFactor: 1, mobile: false }); await wait(400);
+  await ask(SHORT); const before = await look(); assert.ok(before.over && before.first >= 0 && before.under <= 0, JSON.stringify(before));
+  for (const what of order.split(' ')) { if (what === 'card') await card(); else if (what === 'together') {
+    const requestId = await run(`window.posted.filter(m=>m.type==='accuracyEducationRequest').at(-1).requestId`), one = data => `window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(data)}}));`;
+    await run(one(preview) + one({ type: 'accuracyEducation', requestId, offer: { scope: 's', messageId: 'new' } })); await wait(250);
+  } else if (what === 'preview') { await host(preview); await wait(250); } else { await config(withLine); await card(); } }
+  const m = await look(); assert.ok(m.card, 'the card is drawn'); assert.ok(m.first >= -1 && m.under <= 0, `${order}: the answer stays whole in view: ${JSON.stringify([before, m])}`);
+});
+// The same when a line of a step follows the answer: the answer counts, not that line.
+await conversation(4, { scope: 's', messageId: 'new' }, async ({ ask }) => {
+  await browser.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 500, deviceScaleFactor: 1, mobile: false }); await wait(400);
+  await ask('눌러 보세요.', { id: 'reveal-1', icon: '', label: '미리보기를 열었어요', state: 'done' });
+  const first = () => run(`(()=>{const e=[...document.querySelectorAll('[data-message-id] .hps-msg-body')].filter(e=>e.textContent.includes('눌러 보세요.')).at(-1);return Math.round(e.getBoundingClientRect().top-${LIST}.getBoundingClientRect().top)})()`);
+  const before = await first(); assert.ok(before >= 0, `${before}`);
+  const requestId = await run(`window.posted.filter(m=>m.type==='accuracyEducationRequest').at(-1).requestId`), one = data => `window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(data)}}));`;
+  await run(one(preview) + one({ type: 'accuracyEducation', requestId, offer: { scope: 's', messageId: 'new' } })); await wait(250);
+  const now = await first(); assert.ok(now >= -1, `the answer before the step line stays in view: ${before}, then ${now}`);
 });
 // An answer a little taller than the list: it opens at its first line with its last one just under the edge, and stays so.
 await conversation(1, offer, async ({ card, config, ask, look }) => {

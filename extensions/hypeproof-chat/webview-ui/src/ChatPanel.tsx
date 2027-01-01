@@ -1518,7 +1518,10 @@ export function ChatPanel(props: Props) {
     // At the end before the change, and not further from it since: content may have grown with no scroll and no render.
     const stood = height - top - room <= slack && (!resized || scroller.scrollHeight - top - room <= slack);
     if (!stood || personalWorkspace || props.questionPanel) { markSpot(); return; }
-    scroller.scrollTop = scroller.scrollHeight;
+    // What comes under the last message goes as far up as it can without pushing that message's first line out.
+    const last = [...scroller.querySelectorAll<HTMLElement>('[data-message-id] .hps-msg-body')].at(-1);
+    const first = last ? last.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop : -1;
+    scroller.scrollTop = first >= top - 1 ? first : scroller.scrollHeight;
     uncoverConversation(false);
     readerPlace(false);
   };
