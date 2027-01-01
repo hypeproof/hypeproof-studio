@@ -3305,13 +3305,13 @@ a rejected close is neither retried nor blocking).
 ### The editor's built-in chat stays off
 
 **REQ-STUDIO-SEAT-EXTENSIONS.** On a minors' seat (`minor_cohort: true`) the editor takes no
-further extensions. The editor asks its own list `extensions.allowed` before every install (shop,
-link, `.vsix`, command) and before it runs an installed one, so Studio closes that list there
-(`src/extensionInstallLock.ts`) and writes it again when it is changed by hand. Extensions that come
-with Studio are not asked and go on. An installed one stays on the disk, is off on such a seat and is
-back elsewhere. Any other seat, and the instructor's own, gets the person's earlier value back; a
-computer without a minors' seat is never written to. Without a profile the last state stays.
-`scripts/patches/core/hps-seat-extensions.patch` gives the refusal one sentence without a link.
+further extensions. The chat extension marks the seat in its own globalState (`SEAT_EXTENSIONS_KEY`),
+and the editor's window reads that mark (`scripts/patches/core/hps-seat-extensions.patch`) before every
+install (shop, link, `.vsix`, command) and before it runs an installed one. No settings file is written
+or decides. The refusal is one sentence. Extensions that come with Studio are not asked and go on. An
+installed one stays on the disk, does not start on such a seat and is back elsewhere; one that already
+runs ends with the next start of the window. Any other seat, and the instructor's own, opens it. Without a
+profile (also after 연결 해제) the last state stays. "이 컴퓨터 비우기" removes the mark with Studio's data.
 Test: `test/seat-extensions.smoke.mjs`. The built app: NOT RUN.
 
 **REQ-STUDIO-EDITOR-CHAT-OFF.** Studio has its own coach; the chat of the editor it is built on

@@ -7,7 +7,10 @@
     "hps extensions closed": "이 자리에서는 확장을 더하지 않기"
   },
   "vs/workbench/contrib/extensions/browser/extensionsWorkbenchService": {
-    "disallowed extensions": "이 자리에서는 따로 설치한 확장을 쓰지 않아요."
+    "disallowed extensions": "허용하지 않은 확장은 꺼져 있어요."
+  },
+  "vs/workbench/services/extensionManagement/common/extensionManagementService": {
+    "hps extensions closed": "이 자리에서는 확장을 더하지 않아요."
   },
   "vs/workbench/browser/parts/titlebar/menubarControl": {
     "mFile": "파일(&&F)",

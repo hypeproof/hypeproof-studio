@@ -22,6 +22,13 @@ export const withoutReportHint = (text: string, instead: string | null | undefin
 export const LAST_SEAT_CHILD_KEY = "hypeproofChat.lastSeatChild";
 
 /**
+ * globalState: true on a minors' seat, false on any other and on the instructor's own. The editor's window reads it
+ * (scripts/patches/core/hps-seat-extensions.patch) and takes no further extensions while it is true.
+ * `false` is written, not removed: the window asks this editor profile first, then the default one.
+ */
+export const SEAT_EXTENSIONS_KEY = "hypeproofChat.extensionsLock";
+
+/**
  * The sentence that stands in place of the report form, or null where the form stays (adults' classes, the free start,
  * passes, personal work). A loaded profile decides by its own `minor_cohort`; an unknown tier alone is not a child here.
  * Without a profile, what was last served decides: for the seat of the present code, or for this computer when there is
