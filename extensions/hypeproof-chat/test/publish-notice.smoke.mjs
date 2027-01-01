@@ -37,7 +37,7 @@ function world({ token = tok("learner-a"), ledger, store } = {}) {
     ...(own ? { publishNotice: own } : {}),
     previewVisitor: async (s) => { previews.push(s); return true; },
     confirmOutbound: async (m) => { confirms.push(m); return true; },
-    switchOn: () => true, scopeKey: () => "one", token: async () => w.token, base: () => "https://service.invalid/v1/curriculum",
+    newLinkRefusal: () => null, switchOn: () => true, scopeKey: () => "one", token: async () => w.token, base: () => "https://service.invalid/v1/curriculum",
     root: () => root, entry: () => "/index.html", events: async () => [], projectId: () => project.id, setProjectId: async () => {},
     week: () => 1, defaultTitle: () => "t", qr: (u) => u,
     fetchImpl: async (u, i) => {

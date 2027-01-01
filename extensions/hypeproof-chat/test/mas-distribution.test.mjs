@@ -261,7 +261,7 @@ test('MAS refuses curriculum publishing before credentials, even with a served p
       assert.equal(isCurriculumRuntimeEnabled(profile), true, 'non-publishing curriculum tools remain available');
       let credentials = 0;
       const session = new PublishSession({
-        switchOn: () => isCurriculumRuntimeEnabled(profile),
+        newLinkRefusal: () => null, switchOn: () => isCurriculumRuntimeEnabled(profile),
         token: async () => { credentials++; return null; },
         base: () => 'https://service.invalid/v1/curriculum',
         root: () => '/unused', entry: () => '/index.html',
@@ -304,6 +304,7 @@ test('actual host publish message handler closes the MAS panel before invoking a
       postPublishState: async () => calls.push('view'),
       publishReadGate: { open() {}, close() { closed++; }, beginAction() {}, endAction() {} },
       publishSession: {
+        readScope: () => 'fixture',
         setManifest() { calls.push('manifest'); },
         async submit() { calls.push('submit'); return { ok: true, share_url: 'https://example.invalid' }; },
         async link() { calls.push('link'); return { ok: true, share_url: 'https://example.invalid' }; },

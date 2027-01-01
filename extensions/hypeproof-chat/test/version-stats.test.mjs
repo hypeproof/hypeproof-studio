@@ -86,7 +86,7 @@ test('the real PublishSession: never waits for the counts, reads in parallel, ca
   let t = now, changed = 0, tokenThrows = false;
   // Resolves on the next redraw request; gives up after 10 s so a regression fails and exits instead of hanging the run.
   const changes = () => new Promise((r) => { const at = changed, until = Date.now() + 10_000; const tick = () => (changed > at ? r(true) : Date.now() > until ? r(false) : setTimeout(tick, 5)); tick(); });
-  const session = new PublishSession({ switchOn: () => true, token: async () => { if (tokenThrows) throw new Error('secret store unavailable'); return 'tok'; }, scopeKey: () => 's', base: () => 'https://api.test/v1/curriculum', root: () => null, entry: () => null, events: async () => [], projectId: () => 'p', setProjectId: async () => {}, week: () => 1, defaultTitle: () => 'page', qr: (u) => u, now: () => t, fetchImpl, statsChanged: () => { changed++; } });
+  const session = new PublishSession({ newLinkRefusal: () => null, switchOn: () => true, token: async () => { if (tokenThrows) throw new Error('secret store unavailable'); return 'tok'; }, scopeKey: () => 's', base: () => 'https://api.test/v1/curriculum', root: () => null, entry: () => null, events: async () => [], projectId: () => 'p', setProjectId: async () => {}, week: () => 1, defaultTitle: () => 'page', qr: (u) => u, now: () => t, fetchImpl, statsChanged: () => { changed++; } });
 
   // A read that has not answered never holds back the sharing state.
   let next = changes();
@@ -171,7 +171,7 @@ test('a read that settles after the learner changed is not kept and never shown 
     return new Promise((resolve) => waiting.push(() => resolve(new Response(JSON.stringify({ evidence: { sessions: [{ session_id: `ps_of_${who}`, at: now - DAY_MS, product_version: null, tasks: done, pages: 1, clicks: 1 }] } }), { status: 200 }))));
   };
   const settled = () => new Promise((r) => { const at = changed, until = Date.now() + 5_000; const tick = () => (changed > at ? r(true) : Date.now() > until ? r(false) : setTimeout(tick, 5)); tick(); });
-  const session = new PublishSession({ switchOn: () => true, token: async () => token, scopeKey: () => 's', base: () => 'https://api.test/v1/curriculum', root: () => null, entry: () => null, events: async () => [], projectId: () => 'p', setProjectId: async () => {}, week: () => 1, defaultTitle: () => 'page', qr: (u) => u, now: () => now, fetchImpl, statsChanged: () => { changed++; } });
+  const session = new PublishSession({ newLinkRefusal: () => null, switchOn: () => true, token: async () => token, scopeKey: () => 's', base: () => 'https://api.test/v1/curriculum', root: () => null, entry: () => null, events: async () => [], projectId: () => 'p', setProjectId: async () => {}, week: () => 1, defaultTitle: () => 'page', qr: (u) => u, now: () => now, fetchImpl, statsChanged: () => { changed++; } });
   let next = settled();
   assert.equal((await session.view()).stats.v1.state, 'loading');
   await new Promise((r) => setTimeout(r, 20));

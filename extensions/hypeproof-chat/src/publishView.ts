@@ -43,6 +43,8 @@ export interface PublishView {
   /** The last publish's timing (CR-64): under 10 s, or a recorded miss with its cause. */
   timing: { ms: number; ok: boolean; cause: string | null } | null;
   notice: string | null;
+  /** REQ-STUDIO-PUBLISH-RIGHTS: this seat makes no new link; the panel shows this line and the existing links with their off switch. */
+  new_link_refusal?: string | null;
   /** The Service read failed: the sharing state is unknown (never a failed publish). Set with a read-specific `reason`. */
   read_failed?: boolean;
   /** With `read_failed`: the rows above are the last good read, taken at this time. Absent when there was none. */

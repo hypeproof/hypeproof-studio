@@ -62,7 +62,7 @@ const click = async (el: any) => act(() => el.dispatchEvent({ type: 'click', bub
   let scope = 'one', token: string | null = 'token', enabled = true, base = 'https://api.test/v1/curriculum';
   let responseHook = () => {}, failed = false;
   const state = { project: { id: 'p', title: 'page', members: ['a', 'b'] }, test_origin: 'https://test.invalid', versions: [], hypotheses: [], experiments: [exp('e1', 'v1', [])], links: [{ ...link('a'), experiment_id: 'e1' }] };
-  const session = new PublishSession({ switchOn: () => enabled, token: async () => token, scopeKey: () => scope, base: () => base, root: () => null, entry: () => null, events: async () => [], projectId: () => 'p', setProjectId: async () => {}, week: () => 1, defaultTitle: () => 'page', qr: u => u, now: () => now, fetchImpl: async () => { responseHook(); return new Response(JSON.stringify(failed ? { error: 'offline' } : state), { status: failed ? 503 : 200 }); } });
+  const session = new PublishSession({ newLinkRefusal: () => null, switchOn: () => enabled, token: async () => token, scopeKey: () => scope, base: () => base, root: () => null, entry: () => null, events: async () => [], projectId: () => 'p', setProjectId: async () => {}, week: () => 1, defaultTitle: () => 'page', qr: u => u, now: () => now, fetchImpl: async () => { responseHook(); return new Response(JSON.stringify(failed ? { error: 'offline' } : state), { status: failed ? 503 : 200 }); } });
   const writes: string[] = []; const write = async (url: string) => { writes.push(url); };
   assert.equal(await session.copyLink('v1', write), null); assert.deepEqual(writes, ['https://test.invalid/l/a/']);
   writes.length = 0; state.links[0].state = 'revoked';

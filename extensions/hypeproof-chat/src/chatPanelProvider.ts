@@ -211,6 +211,7 @@ import { shellAllowedByFolderConsent, TASK_COMMAND_ALLOW_LABEL, TaskCommandAllow
 import { curriculumBase, extractTitle, galleryPublishAllowed, publishWorldConfirmed, resolveSiteBase, type GalleryRecord } from "./galleryPublish";
 import { readSessionSnapshot, sendSessionSnapshot, snapshotItems, snapshotRecipient } from "./spoolUploader";
 import { PublishSession } from "./publishSession";
+import { newLinkRefusal, PUBLISH_RIGHTS_UNREAD, PUBLISH_SCOPE_CHANGED } from "./publishRights";
 import { PublishNoticeLedger } from "./publishNotice";
 
 /** globalState key: CGP-ART-R-012 responsibility-notice acknowledgments, per owner digest per notice version. */
@@ -2967,6 +2968,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   );
   /** "사용자 테스트용으로 공개": the session over the preview's files, the record and the Service. */
   private readonly publishSession = new PublishSession({
+    newLinkRefusal: () => newLinkRefusal(this.cachedProfile),
     previewVisitor: showVisitorPreview,
     confirmOutbound,
     // Per learner (owner digest, never the identity) per notice version, kept across workspaces.
@@ -3004,14 +3006,30 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   });
 
   private readonly publishReadGate = new PublishReadGate();
+  /** The decision the publish panel was last drawn under; undefined before the first drawing (REQ-STUDIO-PUBLISH-RIGHTS). */
+  private postedLinkRefusal: string | null | undefined;
+  /** What the last action has to say (a refusal, a new link) until a drawing has shown it. */
+  private owedPublishResult: { scope: string; result: { error?: string; errorLines?: string[]; shareUrl?: string } } | null = null;
 
   /** Post the publish panel state (null hides it with the switch off). */
-  private async postPublishState(extra: { error?: string; errorLines?: string[]; shareUrl?: string } = {}): Promise<void> {
+  private async postPublishState(extra: { error?: string; errorLines?: string[]; shareUrl?: string } = {}, scope = this.publishSession.readScope()): Promise<void> {
     if (masDistribution() || !this.isCurriculumRuntimeEnabled()) {
       await this.post({ type: "publishState", view: null, ...extra });
       return;
     }
-    await this.publishReadGate.read(() => this.readPublishView(), async view => { await this.post({ type: "publishState", view, ...extra }); });
+    // A redraw that starts meanwhile replaces this drawing, so the result goes with whichever drawing comes first.
+    if (extra.error || extra.shareUrl) this.owedPublishResult = { scope, result: extra };
+    await this.publishReadGate.read(() => this.readPublishView(), async view => {
+      const owed = this.owedPublishResult;
+      this.owedPublishResult = null;
+      // The decision of the moment of drawing. It is kept as what the open panel shows, also when the rows are old.
+      const refusal = newLinkRefusal(this.cachedProfile);
+      this.postedLinkRefusal = refusal;
+      // Another account or folder than when the action began: neither the address nor the reason, which can name a file.
+      const result: { error?: string; errorLines?: string[]; shareUrl?: string } = !owed ? {} : owed.scope === this.publishSession.readScope() ? { ...owed.result } : owed.result.error ? { error: PUBLISH_SCOPE_CHANGED } : {};
+      if (refusal) delete result.shareUrl; // a seat that may not make links is not handed a new one
+      await this.post({ type: "publishState", view: view.available ? { ...view, new_link_refusal: refusal } : view, ...result });
+    });
   }
 
   /** The last read that answered, kept per scope: a failed read shows it marked stale, never as current. */
@@ -3024,7 +3042,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (view.available) { this.lastGoodPublish = { scope, at: Date.now(), view }; return view; }
     const last = this.lastGoodPublish;
     if (!view.read_failed || !last || last.scope !== scope) { if (!view.read_failed) this.lastGoodPublish = null; return view; }
-    return { ...last.view, read_failed: true, stale_at: last.at, reason: view.reason, notice: view.notice, publish_notice: view.publish_notice ?? null };
+    // The rows are old; whether this seat may make a link is decided now (REQ-STUDIO-PUBLISH-RIGHTS).
+    return { ...last.view, new_link_refusal: newLinkRefusal(this.cachedProfile), read_failed: true, stale_at: last.at, reason: view.reason, notice: view.notice, publish_notice: view.publish_notice ?? null };
   }
 
   /** CR-17 — the "Publish for user test" command: re-checks the served switch, then opens the panel. */
@@ -3037,7 +3056,19 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (refusal) { this.postPageNotice(refusal, "lesson"); return; }
     await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
     this.publishReadGate.open();
+    this.owedPublishResult = null;
     await this.postPublishState();
+  }
+
+  /**
+   * Before a publish action asks the served switch: not loaded yet is not "switched off". Waits for the seat's profile.
+   * False when a signed-in seat's profile cannot be read; the panel then says that, and the action ends here.
+   */
+  private async publishProfileRead(type: WebviewMessage["type"]): Promise<boolean> {
+    if (type === "publishClose" || this.isCurriculumRuntimeEnabled() || this.cachedProfile) return true;
+    if (await this.ensureProfile() || !await this.context.secrets.get(TOKEN_KEY)) return true;
+    await this.post({ type: "publishState", view: null, error: PUBLISH_RIGHTS_UNREAD });
+    return false;
   }
 
   /** One publish action from the panel, each behind the served switch (a message can be posted without the panel). */
@@ -3054,13 +3085,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.publishReadGate.close();
       return;
     }
-    if (msg.type === "publishClose") { this.publishReadGate.close(); return; }
+    if (msg.type === "publishClose") { this.publishReadGate.close(); this.owedPublishResult = null; return; }
     if (msg.type === "publishRefresh") {
       if (this.publishReadGate.canRefresh) await this.postPublishState();
       return;
     }
     if (msg.type === "publishOpen") this.publishReadGate.open();
     this.publishReadGate.beginAction();
+    this.owedPublishResult = null;
+    const scope = this.publishSession.readScope(); // whose action this is, also when the account changes on the way
     try {
       if (msg.type === "publishOpen") {
         if (msg.manifest !== undefined) this.publishSession.setManifest(msg.manifest);
@@ -3068,18 +3101,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
       if (msg.type === "publishCopy") {
         const error = await this.publishSession.copyLink(String(msg.versionId ?? ""), url => vscode.env.clipboard.writeText(url));
-        return this.postPublishState(error ? { error } : {});
+        return this.postPublishState(error ? { error } : {}, scope);
       }
       if (msg.type === "publishSubmit") {
         const r = await this.publishSession.submit(msg.form ?? ({} as import("./publishView").PublishForm));
-        return this.postPublishState(r.ok ? { shareUrl: r.share_url } : { error: r.message, ...(r.lines ? { errorLines: r.lines } : {}) });
+        return this.postPublishState(r.ok ? { shareUrl: r.share_url } : { error: r.message, ...(r.lines ? { errorLines: r.lines } : {}) }, scope);
       }
       if (msg.type === "publishLink") {
         const r = await this.publishSession.link(String(msg.experimentId ?? ""), { channel: msg.channel, expires_in_days: msg.expiresInDays, ...(typeof msg.noticeVersion === "string" ? { notice_version: msg.noticeVersion } : {}) });
-        return this.postPublishState(r.ok ? { shareUrl: r.share_url } : { error: r.message });
+        return this.postPublishState(r.ok ? { shareUrl: r.share_url } : { error: r.message }, scope);
       }
       const r = await this.publishSession.revoke(String(msg.linkId ?? ""));
-      return this.postPublishState(r.ok ? {} : { error: r.message });
+      return this.postPublishState(r.ok ? {} : { error: r.message }, scope);
     } finally { this.publishReadGate.endAction(); }
   }
 
@@ -6733,6 +6766,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         this.cachedProfile = p;
         this.profileFetchPromise = null;
         this.syncPlanFirstWithProfile();
+        // REQ-STUDIO-PUBLISH-RIGHTS — an open panel drawn under another decision is drawn again.
+        if (this.publishReadGate?.canRefresh && this.postedLinkRefusal !== undefined && this.postedLinkRefusal !== newLinkRefusal(p)) void this.postPublishState();
         // #278 — gate the "페이지를 코치에게" toolbar button to opted-in cohorts.
         void vscode.commands.executeCommand(
           "setContext",
@@ -10685,8 +10720,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "publishLink":
       case "publishCopy":
       case "publishRevoke":
-        // cr-publish — CR-only messages (CR-T02 inventory); the handler re-checks the switch first.
-        await this.handlePublishMessage(msg);
+        // cr-publish — CR-only; the handler re-checks the switch first.
+        if (await this.publishProfileRead(msg.type)) await this.handlePublishMessage(msg);
         break;
       case "evidenceOpen":
       case "evidenceNote":
