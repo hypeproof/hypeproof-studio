@@ -101,6 +101,30 @@ await conversation(4, { scope: 's', messageId: 'new' }, async ({ ask }) => {
   await run(one(preview) + one({ type: 'accuracyEducation', requestId, offer: { scope: 's', messageId: 'new' } })); await wait(250);
   const now = await first(); assert.ok(now >= -1, `the answer before the step line stays in view: ${before}, then ${now}`);
 });
+// The first made page: preview, a step, the page's box and the card come around the end of a short or long answer, in any order and close together or not.
+const BOXES = { end: { type: 'streamEnd', streamId: 's1' }, preview, step: { type: 'toolLog', streamId: 's1', id: 't1', icon: '', label: '미리보기를 열었어요', state: 'done' }, line: { type: 'config', config: withLine },
+  page: { type: 'pageCardsState', cards: [{ turnId: 't0', anchorId: 'new', pages: [{ path: 'index.html', kind: 'added' }] }] } };
+for (const text of [SHORT, LONG]) for (const [gap, plan] of [[0, 'preview step page end card'], [60, 'preview step page end card'], [400, 'preview step end card page'], [400, 'preview step end page card'], [60, 'end page preview card'], [400, 'end page preview card'], [60, 'step end preview page card line']])
+  await conversation(1, { scope: 's', messageId: 'new' }, async ({ look }) => {
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 500, deviceScaleFactor: 1, mobile: false }); await wait(400);
+    await run(`document.querySelector('.hps-input textarea').focus()`); await browser.send('Input.insertText', { text: '안녕' });
+    for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
+    await wait(300); await host({ type: 'streamStart', streamId: 's1', messageId: 'new', userMessageId: JSON.parse(await run(`JSON.stringify(window.posted.filter(m=>m.type==='sendMessage').at(-1))`)).userMessageId });
+    await host({ type: 'streamChunk', streamId: 's1', delta: text }); await wait(300);
+    for (const what of plan.split(' ')) {
+      if (what === 'card') await run(`window.dispatchEvent(new MessageEvent('message',{data:{type:'accuracyEducation',requestId:window.posted.filter(m=>m.type==='accuracyEducationRequest').at(-1).requestId,offer:{scope:'s',messageId:'new'}}}))`);
+      else await host(BOXES[what]);
+      await wait(gap);
+    }
+    await wait(700); const m = await look();
+    assert.ok(m.first >= -1 && m.first < 200 && (text === LONG || m.under <= 0), `${plan}, ${gap} ms apart, ${text === LONG ? 'long' : 'short'}: the answer stands at its first line: ${JSON.stringify(m)}`);
+  });
+// Read to its end by hand, its first line a little above the edge: the card under an earlier answer does not bring that line back and hide the last one.
+for (const lines of [8, 10]) await conversation(1, offer, async ({ card, look }) => {
+  await host({ type: 'history', messages: ['다 했어요.', Array.from({ length: lines }, () => '한 줄이에요.').join('\n\n')].flatMap((content, i) => [{ id: `u${i}`, role: 'user', content: '안녕', createdAt: 2 * i + 1 }, { id: `a${i}`, role: 'assistant', content, createdAt: 2 * i + 2 }]) });
+  await wait(500); await wheelTo(99999); const before = await look(); assert.ok(before.first < -1 && before.first > -140 && before.under <= 0, JSON.stringify(before));
+  await card(); const m = await look(); assert.ok(m.card && m.under <= 0, `${lines} lines: the end stays in view: ${JSON.stringify([before, m])}`);
+});
 // An answer a little taller than the list: it opens at its first line with its last one just under the edge, and stays so.
 await conversation(1, offer, async ({ card, config, ask, look }) => {
   await config(withLine); await card(); await ask(Array.from({ length: 6 }, () => '한 줄이에요.').join('\n\n')); let m = await look();

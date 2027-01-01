@@ -82,6 +82,9 @@ html, body, #root {
   --hps-list-gap: var(--ds-c-studio-styles-space-19);
   gap: var(--hps-list-gap);
 }
+/* REQ-STUDIO-ANSWER-STAYS-IN-VIEW: a finished answer stands where it opened. A card that comes between it and a box below
+   would otherwise push it out at the top, because the browser may keep that box in its place instead. */
+.hps-messages[data-answer-held] > :not(.hps-msg-assistant, .hps-msg-user) { overflow-anchor: none; }
 
 /* #2788 / REQ-STUDIO-TOOL-LINE-LABELS — one turn reads as one group: adjacent tool rows sit 4px apart,
    an answer (paragraph + copy row) and the tool row beside it 8px. Only the list gap is pulled in, so
