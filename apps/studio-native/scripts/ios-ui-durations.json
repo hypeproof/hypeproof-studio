@@ -58,6 +58,7 @@
   "HPStudioUITests/StudioJourneyTests/testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID": 62.7,
   "HPStudioUITests/StudioJourneyTests/testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable": 48.5,
   "HPStudioUITests/StudioJourneyTests/testSecondSpokenTurnSendsThroughQuietPeriodicHistoryAndStopKeepsTheNextDraft": 40.6,
+  "HPStudioUITests/StudioJourneyTests/testServiceAnswerShowsAfterSendingAndRelaunchUntilTheNextMessage": 90.9,
   "HPStudioUITests/StudioJourneyTests/testSignInNetworkTimeoutIsNotPresentedAsExpiredLogin": 30.6,
   "HPStudioUITests/StudioJourneyTests/testSingleExplicitRetryQueuesBehindHeldPeriodicHistoryWithoutAutomaticReplay": 74.0,
   "HPStudioUITests/StudioJourneyTests/testSlowVoiceListEndsPlaybackKeepsReplyAndLateListCannotSpeak": 32.1,
