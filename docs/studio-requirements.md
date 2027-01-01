@@ -5054,7 +5054,9 @@ own-file buttons and 상태 다시 확인, and has no list heading, contact line
 the Service named the start, "수업은 오전 10시에 시작해요. 그때 '상태 다시 확인'을 눌러 주세요.". The
 header says "수업 시간이 아니에요", no problem is recorded, and the words just sent go back into the
 input. When the agent program passes on a 403 without a code, the host asks `GET /activity` once
-per refusal (5 s); any other answer changes nothing. 상태 다시 확인 on such a screen asks
+per refusal (5 s); any other answer changes nothing. It asks the same once when a class turn ends because every
+try was refused for 90 s: a pause that came in the middle of an answer then shows the pause screen, and a class that ended
+its own, in place of "AI 서비스가 지금 답하지 못하고 있어요". 상태 다시 확인 on such a screen asks
 `GET /activity` (8 s) and the screen stays until the Service says yes: a refusal of the same kind
 keeps it, with the start time of that answer, and beside the button stands "오후 7:05에 확인했어요.";
 no usable answer keeps it with "오후 7:05에 확인하지 못했어요. 잠시 뒤 다시 눌러 주세요."; another refusal
