@@ -1344,15 +1344,27 @@ export function ChatPanel(props: Props) {
   // Up is a step back right after the reader's own hand (wheel, touch, pointer, key), also while an answer grows. A step without
   // such input, at the same height or not, is the browser moving the place itself (#5354).
   const reader = useRef({ top: 0, height: 0, up: false });
+  // Where the list stood at one moment, all values read together (keepEnd). Apart from `reader`, whose `top` tells the direction of a scroll.
+  const spot = useRef({ top: 0, height: 0, room: 0, first: -2 });
+  const lastFirst = () => { const n = scrollRef.current, last = n && [...n.querySelectorAll<HTMLElement>('[data-message-id] .hps-msg-body')].at(-1); return n && last ? last.getBoundingClientRect().top - n.getBoundingClientRect().top : -2; };
+  const markSpot = () => { const n = scrollRef.current; spot.current = { top: n?.scrollTop ?? 0, height: n?.scrollHeight ?? 0, room: n?.clientHeight ?? 0, first: lastFirst() }; };
+  // The browser moves a list that changed in the same step once more, after the place was set. The scroll event that follows puts it right.
+  const settle = useRef<{ first: number; until: number } | null>(null);
   const readerHand = useRef(-Infinity);
-  const onReaderHand = () => { readerHand.current = performance.now(); };
+  const onReaderHand = () => { readerHand.current = performance.now(); settle.current = null; scrollRef.current?.removeAttribute('data-answer-held'); };
   const [readerUp, setReaderUp] = useState(false);
-  const readerPlace = (up: boolean) => { reader.current = { top: scrollRef.current?.scrollTop ?? 0, height: scrollRef.current?.scrollHeight ?? 0, up }; };
+  const readerPlace = (up: boolean) => { reader.current = { top: scrollRef.current?.scrollTop ?? 0, height: scrollRef.current?.scrollHeight ?? 0, up }; markSpot(); };
+  const keepEnd = useRef((_resized: boolean) => {});
   const readerAt = (up: boolean) => { readerPlace(up); setReaderUp(up); };
   const onTranscriptScroll = () => {
     viewport.onScroll();
     const node = scrollRef.current;
     if (personalWorkspace || !node) return;
+    const set = settle.current;
+    settle.current = null;
+    if (set && performance.now() < set.until && Math.abs(lastFirst() - set.first) > 1) node.scrollTop += lastFirst() - set.first;
+    // A scroll that comes between a change of the size and its observer would record the new size with the old place.
+    if (node.clientHeight !== spot.current.room) keepEnd.current(true);
     const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight <= 48;
     readerAt(!atEnd && (reader.current.up || (performance.now() - readerHand.current < 1000 && node.scrollTop < reader.current.top - 1)));
   };
@@ -1508,6 +1520,31 @@ export function ChatPanel(props: Props) {
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: scrollBehavior() });
     uncoverConversation(false);
   }, [longStepAnnouncement, props.turnDelayed, personalWorkspace]);
+  // A line above the conversation ("새 버전 …") makes it shorter, and the card under an earlier answer leaves during a turn and
+  // comes back after it: both moved the last lines under the edge. Whoever stood at the end stays at the end. Anybody further
+  // up is left alone, and so is a finished answer that stands at its first line (the browser holds that place itself).
+  keepEnd.current = resized => {
+    const scroller = scrollRef.current, { top, height, room } = spot.current; // the place before the change
+    if (!scroller) return;
+    const slack = completedReply.current ? 1 : 48;
+    // At the end before the change, and not further from it since: content may have grown with no scroll and no render.
+    const stood = height - top - room <= slack && (!resized || scroller.scrollHeight - top - room <= slack);
+    if (!stood || personalWorkspace || props.questionPanel) { markSpot(); return; }
+    // What comes under the last message goes as far up as it can without pushing that message's first line out.
+    scroller.scrollTop = spot.current.first >= -1 ? scroller.scrollTop + lastFirst() : scroller.scrollHeight;
+    uncoverConversation(false);
+    readerPlace(false);
+  };
+  useLayoutEffect(() => { keepEnd.current(false); }, [accuracyOffer?.messageId]);
+  // An answer grows without a scroll. A list that has just changed its size keeps the older place for its observer.
+  useLayoutEffect(() => { if (scrollRef.current?.clientHeight === spot.current.room) markSpot(); });
+  useEffect(() => {
+    if (!scrollRef.current || personalWorkspace || typeof ResizeObserver === "undefined") return;
+    // layout-loop-ok: sets no state; scrolling does not change the size of the conversation.
+    const watch = new ResizeObserver(() => { keepEnd.current(true); });
+    watch.observe(scrollRef.current);
+    return () => watch.disconnect();
+  }, [personalWorkspace, needsNaming]);
 
   // NOTE: the early return into the naming card sits **below this component's last
   // hook**. It must not go here (between hooks) — see the "Hook order" comment below.
@@ -1802,7 +1839,7 @@ export function ChatPanel(props: Props) {
     const scope = `${activityId ?? ""}/${taskId ?? ""}`;
     const previous = replyTransition.current;
     replyTransition.current = { streaming, scope };
-    if (streaming || previous.scope !== scope) completedReply.current = null;
+    if (streaming || previous.scope !== scope) { completedReply.current = null; scrollRef.current?.removeAttribute('data-answer-held'); }
     if (!previous.streaming || streaming || previous.scope !== scope || props.lastOutcome !== 'done') return;
     const requestAt = shown.items.map(m => m.role).lastIndexOf('user');
     const answer = [...shown.items.slice(requestAt + 1)].reverse().find(m => m.role === 'assistant' && m.content.trim());
@@ -1815,6 +1852,9 @@ export function ChatPanel(props: Props) {
     // pull a long reply back to its last line. No wrapper or positioned ancestor changes the gutter.
     viewport.pauseFollowing();
     scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    // Until the reader's own hand the browser holds the place at what was said, not at a box below it (styles.css).
+    scroller.setAttribute('data-answer-held', '');
+    settle.current = { first: lastFirst(), until: performance.now() + 200 };
     uncoverConversation(false);
     readerPlace(false); // this step back to the answer's first line is not the reader's own
   }, [streaming, messages, props.lastOutcome, activityId, taskId]);
