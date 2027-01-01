@@ -44,6 +44,9 @@ export const FREE_START_COPY = {
   pausedStart: "지금은 무료 사용을 잠시 멈췄습니다. Studio는 그대로 두고, 나중에 다시 열면 바로 시작할 수 있습니다.",
   under14Title: "보호자와 함께 시작해 주세요",
   under14Body: "만 14세 미만은 보호자의 동의가 있어야 사용할 수 있습니다. 지금은 앱에서 보호자 동의를 받을 수 없어 여기서 시작할 수 없습니다.",
+  under14Class: "수업에서 왔나요? 수업 코드를 넣어 주세요.",
+  under14NoCode: "코드가 없으면 여기로 데려온 어른에게 물어보세요.",
+  under14Again: "나이를 잘못 눌렀어요",
   // REQ-STUDIO-STROKE-ICONS: the "opens elsewhere" arrow is the start page's external icon, not a ↗ in the copy.
   guardianLink: "보호자 안내 보기",
   // REQ-STUDIO-MAS-FREE-START — the store build asks for the folder first (App Sandbox).

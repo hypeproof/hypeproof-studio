@@ -40,7 +40,7 @@ function pageHtml() {
 
 // `answer` is what GET /trial/offer does: { body }, { status }, { thrown: true }, { html: true }, and optionally { held: promise }.
 const CLASS = { activity_kind: 'classroom', profile_id: 'synthetic', display_name: 'Synthetic class', ux: { coach: { naming_mode: 'fixed', fallback_name: 'Coach' } }, welcome: {}, series_index: 1, series_total: 1 };
-async function openStartPage(answer, { width = 800, height = 900 } = {}) {
+async function openStartPage(answer, { width = 800, height = 900, age, account } = {}) {
   const reads = [], failures = [];
   const service = async (url, init = {}) => {
     const u = new URL(url);
@@ -52,13 +52,14 @@ async function openStartPage(answer, { width = 800, height = 900 } = {}) {
     if (answer.html) return new Response('<html>Wi-Fi</html>', { status: 200 });
     return answer.body ? new Response(JSON.stringify(answer.body), { status: 200 }) : new Response('{}', { status: answer.status ?? 404 });
   };
-  const ctx = { workspaceState: { keys: () => [], get: (_k, d) => d, update: async () => {} }, secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} }, extension: { packageJSON: { version: 'test' } }, subscriptions: [] };
+  const saved = new Map(age ? [['hypeproofChat.freeStart.age.v1', age]] : []);
+  const ctx = { globalState: { get: (k, d) => saved.has(k) ? saved.get(k) : d, update: async (k, v) => { if (v === undefined) saved.delete(k); else saved.set(k, v); } }, workspaceState: { keys: () => [], get: (_k, d) => d, update: async () => {} }, secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} }, extension: { packageJSON: { version: 'test' } }, subscriptions: [] };
   const chat = { openInEditor: async () => {}, ensureProfile: async () => null, profileFailure: () => null, invalidateProfile() {}, refreshConfig() {}, hasActiveStream: () => false, setConnectionChanging() {}, coachDisplayName: () => 'Coach', coachNameIsChosen: () => true };
   const vscodeStub = { workspace: { workspaceFolders: [], getConfiguration: () => ({ get: (key, fallback) => key === 'proxyUrl' ? 'https://service.test/v1' : fallback }) }, window: {}, commands: { executeCommand: async () => {} }, Uri: { parse: s => s }, env: {} };
   const hostTimer = (fn, ms, ...args) => { const t = setTimeout(fn, ms, ...args); t.unref?.(); return t; };
   const module = { exports: {} };
-  vm.runInNewContext(hostCode, { module, exports: module.exports, require: id => id === 'vscode' ? vscodeStub : require(id), console, Buffer, AbortSignal, URL, process, TextEncoder, fetch: service, Response, Headers, Date, JSON, setTimeout: hostTimer, clearTimeout });
-  const host = new module.exports.StartPage(ctx, chat, async () => false);
+  vm.runInNewContext(hostCode, { module, exports: module.exports, require: id => id === 'vscode' ? vscodeStub : require(id), console, Buffer, AbortSignal, URL, process, TextEncoder, fetch: service, Response, Headers, Date, JSON, structuredClone, setTimeout: hostTimer, clearTimeout });
+  const host = new module.exports.StartPage(ctx, chat, async () => false, undefined, account ? { view: () => account, refreshView: async () => {}, approvalIdentity: () => undefined } : undefined);
   let live = true;
   host.panel = { webview: { postMessage: async msg => { if (live) await browser.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(msg)}}))`); return true; } } };
   await browser.load(pageHtml(), { width, height, dark: true, appReady: 'start' });
@@ -235,5 +236,51 @@ test('a code being typed stays when the slow answer brings the free start', brow
     assert.deepEqual([typed.typed, typed.focused], ['synthetic-class-code', 'course-code']);
     await pressButton('코드 확인하기');
     await cardWhen(c => c.text.includes(CLASS.display_name), 'the class is found');
+  } finally { release(); await page.close(); }
+});
+
+// TUX-SP-15 with #4287 — "under 14" was answered on this computer, and the offer has no answer (yet).
+const SIGNED_OUT = { status: 'signedOut' };
+const PAGE = `(()=>({google:/Google/.test(document.body.innerText),question:/나의 질문/.test(document.body.innerText),primary:[...document.querySelectorAll('.studio-start .studio-primary')].map(b=>b.textContent.replace('→','').trim()),card:document.querySelector('.studio-connect')?.innerText??''}))()`;
+async function pageWhen(done, label) {
+  let seen;
+  for (const end = Date.now() + 8000; Date.now() < end; await sleep(25)) { seen = await browser.evaluate(PAGE); if (seen && done(seen)) return seen; }
+  assert.fail(`${label}: ${JSON.stringify(seen)}`);
+}
+
+test('after "under 14" a start without a connection shows the code field and nothing that leads to Google', browserTest, async () => {
+  for (const [width, height] of [[1280, 800], [390, 844]]) {
+    const other = await openStartPage({ thrown: true }, { width, height, account: SIGNED_OUT });
+    try { assert.equal((await pageWhen(p => p.card.includes(OFFLINE_LINE), 'control')).google, true, 'control: without that answer the sign-in is there'); } finally { await other.close(); }
+    const answer = { thrown: true };
+    const page = await openStartPage(answer, { width, height, account: SIGNED_OUT, age: 'under14' });
+    try {
+      await expectOfflineCard('under 14, offline');
+      if (process.env.UNDER14_SHOT) writeFileSync(`${process.env.UNDER14_SHOT}-${width}.png`, Buffer.from((await browser.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+      const seen = await browser.evaluate(PAGE);
+      assert.deepEqual([seen.google, seen.question, seen.primary], [false, false, ['코드 확인하기']], `${width}px`);
+      // The connection is back: the page says why this person needs a class code, and has the way back.
+      Object.assign(answer, { thrown: false, body: { entry: 'open', claim: '/v1/free/claim', available: true } });
+      await browser.evaluate(`window.dispatchEvent(new Event('online'))`);
+      const back = await pageWhen(p => p.card.includes('보호자와 함께 시작해 주세요'), 'under 14, connected');
+      assert.deepEqual([back.google, back.question, back.primary], [false, false, ['참여 코드가 있어요']], `${width}px`);
+      await pressButton('나이를 잘못 눌렀어요');
+      assert.equal((await pageWhen(p => p.card.includes('만 14세 이상인가요?'), 'the question again')).google, true, 'and the sign-in with it');
+    } finally { await page.close(); }
+  }
+});
+
+test('after "under 14" nothing leads to Google while a slow Service has not answered', browserTest, async () => {
+  let release;
+  const held = new Promise(r => { release = r; });
+  const page = await openStartPage({ held, body: { entry: 'open', claim: '/v1/free/claim', available: true } }, { account: SIGNED_OUT, age: 'under14' });
+  try {
+    // The host's first paint comes after its short wait for the offer; only then does it name the account.
+    for (const end = Date.now() + 8000; Date.now() < end && await browser.evaluate(`document.getElementById('course-code')?.disabled !== false`); await sleep(20));
+    const seen = await browser.evaluate(PAGE);
+    assert.deepEqual([seen.google, seen.question, seen.primary], [false, false, ['코드 확인하기']]);
+    assert.ok(!seen.card.includes('연결이 되지 않아요'), 'no claim that the connection failed');
+    release();
+    await pageWhen(p => p.card.includes('보호자와 함께 시작해 주세요'), 'the under-14 card');
   } finally { release(); await page.close(); }
 });

@@ -9,6 +9,8 @@ Object.assign(globalThis, { window: dom.window, document: dom.window.document, H
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
 dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
 dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
+// React asks a focused field for these in jsdom.
+(dom.window.HTMLElement.prototype as any).attachEvent = () => {}; (dom.window.HTMLElement.prototype as any).detachEvent = () => {};
 const posts: any[] = [];
 (window as any).acquireVsCodeApi = () => ({ postMessage: (m: any) => posts.push(m), getState: () => undefined, setState: () => {} });
 
@@ -38,6 +40,38 @@ async function main() {
     assert.match(document.body.textContent!, FOLDER_FIRST); assert.ok(button(FREE));
     await act(async () => button(FREE)!.click());
     assert.deepEqual(posts.at(-1), { type: 'freeStartClaim' }, 'the same message; the host opens the panel');
+    // "Under 14" and no answer about the offer: there is no code field here, so the under-14 card stays, without a sign-in.
+    await update({ ...store, freeStart: undefined, offerUnreadable: true });
+    assert.match(document.body.textContent!, /Google/, 'control: without that answer the sign-in is there');
+    await update({ ...store, freeStart: undefined, offerUnreadable: true, under14: true });
+    assert.match(document.body.textContent!, /보호자와 함께 시작해 주세요/); assert.ok(button(/보호자 안내 보기/)); assert.ok(button(/나이를 잘못 눌렀어요/));
+    assert.doesNotMatch(document.body.textContent!, /Google/); assert.equal(button(CODE), undefined);
+
+    // Signing out from the account view after "under 14": the view was opened with a sign-in and must not outlive it.
+    const signedIn = { status: 'signedIn', account: { id: 'a', display_name: '테스트', email: 'fixture@example.test' }, passes: [] };
+    const LOGOUT = /^로그아웃$/, ACCOUNT = /^내 계정 · 이용권$/, NO_GOOGLE = 'no Google sign-in on the way out';
+    for (const [name, young] of [['with the offer', { freeStart: { age: 'under14' }, under14: true }], ['without an answer about it', { freeStart: undefined, offerUnreadable: true, under14: true }]] as const) {
+      await act(async () => root.render(<StartPage key={name} />));
+      await update({ ...direct, ...young, account: signedIn });
+      await act(async () => button(ACCOUNT)!.click());
+      assert.match(document.body.textContent!, /내 계정으로 시작하기/, `${name}: the account view`); assert.ok(button(LOGOUT), `${name}: the account view is open`);
+      await act(async () => button(LOGOUT)!.click());
+      assert.deepEqual(posts.at(-1), { type: 'accountSignOut' });
+      for (const account of [{ status: 'signedOut' }, { status: 'waiting' }, { status: 'signedOut' }]) {
+        await update({ ...direct, ...young, account });
+        assert.doesNotMatch(document.body.textContent!, /Google/, `${name}: ${NO_GOOGLE}`); assert.equal(document.querySelector('.studio-google'), null, `${name}: ${NO_GOOGLE}`);
+        assert.ok(button(CODE) || document.querySelector('#course-code'), `${name}: the class code is there`);
+      }
+      // The old choice is gone: taking the age back shows the plain start page, not the account view.
+      await update({ ...direct, freeStart: { age: '14+' } });
+      assert.ok(button(FREE), `${name}: the start page is back`); assert.ok(button(CODE));
+      // Control: an account that signs out without that answer still finds the sign-in.
+      await update({ ...direct, account: signedIn }); await act(async () => button(ACCOUNT)!.click());
+      await act(async () => button(LOGOUT)!.click()); await update(direct);
+      assert.match(document.body.textContent!, /Google/, 'control: 14 and older signs in again');
+    }
+    await act(async () => root.render(<StartPage key="store" />));
+
     await update(store);
     await act(async () => button(CONSENT)!.click());
     assert.deepEqual(posts.at(-1), { type: 'aiConsentReview' });
