@@ -1,0 +1,162 @@
+Studio REQ-STUDIO-SEAT-EXTENSIONS: on a minors' seat a window takes no further extensions and does not run the ones added before; built-in ones go on.
+The chat extension marks the seat in its own globalState (extensions/hypeproof-chat/src/childSeatReport.ts, SEAT_EXTENSIONS_KEY). The window asks that mark, not a settings file, as hps-safe-session.patch does for the browser.
+Applied after hps-mas-sandbox.patch, which changes allowedExtensionsService.ts too. Hand-maintained: see scripts/patches/core/upstream/README.md.
+
+diff --git a/src/vs/platform/extensionManagement/common/allowedExtensionsService.ts b/src/vs/platform/extensionManagement/common/allowedExtensionsService.ts
+index 7b7b51d..729515c 100644
+--- a/src/vs/platform/extensionManagement/common/allowedExtensionsService.ts
++++ b/src/vs/platform/extensionManagement/common/allowedExtensionsService.ts
+@@ -13,6 +13,7 @@ import { createCommandUri, IMarkdownString, MarkdownString } from '../../../base
+ import { IConfigurationService } from '../../configuration/common/configuration.js';
+ import { isBoolean, isObject, isUndefined } from '../../../base/common/types.js';
+ import { Emitter } from '../../../base/common/event.js';
++import { IStorageService, StorageScope } from '../../storage/common/storage.js';
+ 
+ function isGalleryExtension(extension: unknown): extension is IGalleryExtension {
+ 	return (extension as IGalleryExtension).type === 'gallery';
+@@ -35,7 +36,7 @@ export class AllowedExtensionsService extends Disposable implements IAllowedExte
+ 	get allowedExtensionsConfigValue(): AllowedExtensionsConfigValueType | undefined {
+ 		return this._allowedExtensionsConfigValue;
+ 	}
+-	private _onDidChangeAllowedExtensions = this._register(new Emitter<void>());
++	protected _onDidChangeAllowedExtensions = this._register(new Emitter<void>());
+ 	readonly onDidChangeAllowedExtensionsConfigValue = this._onDidChangeAllowedExtensions.event;
+ 
+ 	constructor(
+@@ -148,3 +149,48 @@ export class AllowedExtensionsService extends Disposable implements IAllowedExte
+ 		return extensionReason;
+ 	}
+ }
++
++/**
++ * HypeProof Studio: whether this seat takes no further extensions. The chat extension writes this mark into its own
++ * globalState (only the extension host writes it; settings files cannot), as it does for the browser settings lock.
++ * The profile's answer first, then the default profile's, so a new profile does not drop it. No mark: nothing changes.
++ */
++export function hpExtensionsClosed(storageService: IStorageService): boolean {
++	for (const scope of [StorageScope.PROFILE, StorageScope.APPLICATION]) {
++		try {
++			const mark = JSON.parse(storageService.get('hypeproof.hypeproof-chat', scope, '{}'))?.['hypeproofChat.extensionsLock'];
++			if (isBoolean(mark)) {
++				return mark;
++			}
++		} catch { /* not readable: the next one */ }
++	}
++	return false;
++}
++
++/** HypeProof Studio: the service of a window. Shared process, command line and server have no such storage and keep the class above. */
++export class HpWindowAllowedExtensionsService extends AllowedExtensionsService {
++
++	private closed: boolean;
++
++	constructor(
++		@IProductService productService: IProductService,
++		@IConfigurationService configurationService: IConfigurationService,
++		@IStorageService storageService: IStorageService
++	) {
++		super(productService, configurationService);
++		this.closed = hpExtensionsClosed(storageService);
++		for (const scope of [StorageScope.PROFILE, StorageScope.APPLICATION]) {
++			this._register(storageService.onDidChangeValue(scope, 'hypeproof.hypeproof-chat', this._store)(() => {
++				const closed = hpExtensionsClosed(storageService);
++				if (closed !== this.closed) {
++					this.closed = closed;
++					this._onDidChangeAllowedExtensions.fire();
++				}
++			}));
++		}
++	}
++
++	override isAllowed(extension: Parameters<AllowedExtensionsService['isAllowed']>[0]): true | IMarkdownString {
++		return this.closed ? new MarkdownString(nls.localize('hps extensions closed', "extensions are not added on this seat")) : super.isAllowed(extension);
++	}
++}
+diff --git a/src/vs/sessions/sessions.common.main.ts b/src/vs/sessions/sessions.common.main.ts
+index 9f5be21..5a64a33 100644
+--- a/src/vs/sessions/sessions.common.main.ts
++++ b/src/vs/sessions/sessions.common.main.ts
+@@ -164,7 +164,7 @@ import { IgnoredExtensionsManagementService, IIgnoredExtensionsManagementService
+ import { ExtensionStorageService, IExtensionStorageService } from '../platform/extensionManagement/common/extensionStorage.js';
+ import { IUserDataSyncLogService } from '../platform/userDataSync/common/userDataSync.js';
+ import { UserDataSyncLogService } from '../platform/userDataSync/common/userDataSyncLog.js';
+-import { AllowedExtensionsService } from '../platform/extensionManagement/common/allowedExtensionsService.js';
++import { HpWindowAllowedExtensionsService } from '../platform/extensionManagement/common/allowedExtensionsService.js';
+ import { IAllowedMcpServersService, IMcpGalleryService } from '../platform/mcp/common/mcpManagement.js';
+ import { McpGalleryService } from '../platform/mcp/common/mcpGalleryService.js';
+ import { AllowedMcpServersService } from '../platform/mcp/common/allowedMcpServersService.js';
+@@ -172,7 +172,7 @@ import { IWebWorkerService } from '../platform/webWorker/browser/webWorkerServic
+ import { WebWorkerService } from '../platform/webWorker/browser/webWorkerServiceImpl.js';
+ 
+ registerSingleton(IUserDataSyncLogService, UserDataSyncLogService, InstantiationType.Delayed);
+-registerSingleton(IAllowedExtensionsService, AllowedExtensionsService, InstantiationType.Delayed);
++registerSingleton(IAllowedExtensionsService, HpWindowAllowedExtensionsService, InstantiationType.Delayed);
+ registerSingleton(IIgnoredExtensionsManagementService, IgnoredExtensionsManagementService, InstantiationType.Delayed);
+ registerSingleton(IGlobalExtensionEnablementService, GlobalExtensionEnablementService, InstantiationType.Delayed);
+ registerSingleton(IExtensionStorageService, ExtensionStorageService, InstantiationType.Delayed);
+diff --git a/src/vs/workbench/services/extensionManagement/common/extensionManagementService.ts b/src/vs/workbench/services/extensionManagement/common/extensionManagementService.ts
+index e60991a..ace4d11 100644
+--- a/src/vs/workbench/services/extensionManagement/common/extensionManagementService.ts
++++ b/src/vs/workbench/services/extensionManagement/common/extensionManagementService.ts
+@@ -40,6 +40,7 @@ import { CancellationError, getErrorMessage } from '../../../../base/common/erro
+ import { IUserDataProfileService } from '../../userDataProfile/common/userDataProfile.js';
+ import { IWorkspaceContextService, WorkbenchState } from '../../../../platform/workspace/common/workspace.js';
+ import { IExtensionsScannerService, IScannedExtension } from '../../../../platform/extensionManagement/common/extensionsScannerService.js';
++import { hpExtensionsClosed } from '../../../../platform/extensionManagement/common/allowedExtensionsService.js';
+ import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
+ import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentity.js';
+ import { ITelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
+@@ -314,7 +315,15 @@ export class ExtensionManagementService extends CommontExtensionManagementServic
+ 		return this.installVSIX(vsix, manifest, options);
+ 	}
+ 
++	/** HypeProof Studio: the shared process does not know the seat, so a window asks before it hands an install over. */
++	private hpRefuseOnClosedSeat(): void {
++		if (hpExtensionsClosed(this.storageService)) {
++			throw new Error(localize('hps extensions closed', "Extensions are not added on this seat."));
++		}
++	}
++
+ 	async installVSIX(vsix: URI, manifest: IExtensionManifest, options?: InstallOptions): Promise<ILocalExtension> {
++		this.hpRefuseOnClosedSeat();
+ 		const serversToInstall = this.getServersToInstall(manifest);
+ 		if (serversToInstall?.length) {
+ 			await this.checkForWorkspaceTrust(manifest, false);
+@@ -444,6 +453,7 @@ export class ExtensionManagementService extends CommontExtensionManagementServic
+ 	}
+ 
+ 	async installGalleryExtensions(extensions: InstallExtensionInfo[]): Promise<InstallExtensionResult[]> {
++		this.hpRefuseOnClosedSeat();
+ 		const results = new Map<string, InstallExtensionResult>();
+ 
+ 		const extensionsByServer = new Map<IExtensionManagementServer, InstallExtensionInfo[]>();
+@@ -510,6 +520,7 @@ export class ExtensionManagementService extends CommontExtensionManagementServic
+ 	}
+ 
+ 	async installFromGallery(gallery: IGalleryExtension, installOptions?: InstallOptions, servers?: IExtensionManagementServer[]): Promise<ILocalExtension> {
++		this.hpRefuseOnClosedSeat();
+ 		const manifest = await this.extensionGalleryService.getManifest(gallery, CancellationToken.None);
+ 		if (!manifest) {
+ 			throw new Error(localize('Manifest is not found', "Installing Extension {0} failed: Manifest is not found.", gallery.displayName || gallery.name));
+diff --git a/src/vs/workbench/workbench.common.main.ts b/src/vs/workbench/workbench.common.main.ts
+index f3499b1..a84511f 100644
+--- a/src/vs/workbench/workbench.common.main.ts
++++ b/src/vs/workbench/workbench.common.main.ts
+@@ -157,7 +157,7 @@ import { IgnoredExtensionsManagementService, IIgnoredExtensionsManagementService
+ import { ExtensionStorageService, IExtensionStorageService } from '../platform/extensionManagement/common/extensionStorage.js';
+ import { IUserDataSyncLogService } from '../platform/userDataSync/common/userDataSync.js';
+ import { UserDataSyncLogService } from '../platform/userDataSync/common/userDataSyncLog.js';
+-import { AllowedExtensionsService } from '../platform/extensionManagement/common/allowedExtensionsService.js';
++import { HpWindowAllowedExtensionsService } from '../platform/extensionManagement/common/allowedExtensionsService.js';
+ import { IAllowedMcpServersService, IMcpGalleryService } from '../platform/mcp/common/mcpManagement.js';
+ import { McpGalleryService } from '../platform/mcp/common/mcpGalleryService.js';
+ import { AllowedMcpServersService } from '../platform/mcp/common/allowedMcpServersService.js';
+@@ -165,7 +165,7 @@ import { IWebWorkerService } from '../platform/webWorker/browser/webWorkerServic
+ import { WebWorkerService } from '../platform/webWorker/browser/webWorkerServiceImpl.js';
+ 
+ registerSingleton(IUserDataSyncLogService, UserDataSyncLogService, InstantiationType.Delayed);
+-registerSingleton(IAllowedExtensionsService, AllowedExtensionsService, InstantiationType.Delayed);
++registerSingleton(IAllowedExtensionsService, HpWindowAllowedExtensionsService, InstantiationType.Delayed);
+ registerSingleton(IIgnoredExtensionsManagementService, IgnoredExtensionsManagementService, InstantiationType.Delayed);
+ registerSingleton(IGlobalExtensionEnablementService, GlobalExtensionEnablementService, InstantiationType.Delayed);
+ registerSingleton(IExtensionStorageService, ExtensionStorageService, InstantiationType.Delayed);
