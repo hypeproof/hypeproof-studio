@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -317,6 +318,17 @@ def main() -> int:
     parser.add_argument("--min-score", type=int, default=95)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    # A sibling crate keeps Cargo outputs outside the vendored docs-harness tree.
+    crate = Path(__file__).resolve().parents[1] / "harness-docs"
+    native = crate / "target/release/harness-docs"
+    if native.is_file() and not native.is_symlink() and all(
+        (crate / name).stat().st_mtime_ns <= native.stat().st_mtime_ns
+        for name in ("Cargo.lock", "Cargo.toml", "src/main.rs")
+    ):
+        command = [str(native), "--repo", args.repo, "--min-score", str(args.min_score)]
+        if args.json:
+            command.append("--json")
+        os.execv(native, command)
     return run(Path(args.repo).resolve(), args.min_score, args.json)
 
 

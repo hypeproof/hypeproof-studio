@@ -138,13 +138,18 @@ def atomic_write(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+def lock_file():
+    """Open the common lock inode for blocking or deadline-based acquisition."""
+    check_durable_home()
+    root = home()
+    root.mkdir(parents=True, exist_ok=True)
+    return open(root / ".lock", "w")
+
+
 @contextlib.contextmanager
 def locked(loop_id: str | None = None):
     """Serialize every mutation under one lock file in HYPE_LOOP_HOME."""
-    check_durable_home()  # refuse a volatile home before creating anything under it
-    root = home()
-    root.mkdir(parents=True, exist_ok=True)
-    with open(root / ".lock", "w") as fh:
+    with lock_file() as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         try:
             yield

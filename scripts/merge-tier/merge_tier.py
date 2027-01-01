@@ -81,6 +81,8 @@ class Policy:
     # logins (beyond human_approvers and repository members) whose findings count.
     review_lease_minutes: int = 30
     objection_reviewers: frozenset[str] = frozenset()
+    # `tier_a_merge`: a bot may merge a tier-A head that a human approver approved.
+    bot_merges_approved_tier_a: bool = False
 
     def classified(self, repo: str) -> bool:
         return repo in self.repos
@@ -172,7 +174,10 @@ def load_policy(path: Path = POLICY, root: Path | None = None) -> Policy:
     lease = objections.get("review_lease_minutes", 30)
     if type(lease) is not int or not 1 <= lease <= 240:
         raise TierError("objections.review_lease_minutes: expected an integer from 1 to 240")
-    return Policy(repos=repos,
+    tier_a_merge = doc.get("tier_a_merge", "human")
+    if tier_a_merge not in ("human", "bot_after_human_approval"):
+        raise TierError(f"tier_a_merge: expected human or bot_after_human_approval, got {tier_a_merge!r}")
+    return Policy(repos=repos, bot_merges_approved_tier_a=tier_a_merge == "bot_after_human_approval",
                   human_approvers=_logins(doc.get("human_approvers"), "human_approvers"),
                   automation_actors=_logins(doc.get("automation_actors"), "automation_actors"),
                   path=path, review_lease_minutes=lease,
@@ -352,6 +357,25 @@ def _iso(value: datetime | None) -> str:
 def identity(login: str) -> str:
     """A login with GitHub's bot spellings folded: app/x, x[bot] and x are one actor."""
     return (login or "").lower().removeprefix("app/").removesuffix("[bot]")
+
+
+# "A person merges this one", "a person decides on the merge", "사람이 병합": the author asks for
+# a human merge. Wide on purpose: a false match costs one click, a miss merges against the request.
+_PERSON = r"(?<![a-z])(?:persons?|humans?|people|maintainers?|owner|jay)(?![a-z'\u2019])"
+_IN = r"(?:[^.\n]|\.(?=\S))"  # inside one sentence; the dot in `admin.ts` does not end it
+_HUMAN_MERGE = re.compile(
+    rf"{_PERSON}{_IN}{{0,60}}(?<![a-z])merg(?:e|es|ing)(?![a-z])"
+    rf"|(?<![a-z])merged?(?![a-z]){_IN}{{0,30}}(?<![a-z])by (?:an? )?{_PERSON}"
+    r"|(?<![a-z])needs an? (?:person|human)(?![a-z])"
+    r"|(?<![a-z])(?:do not|don't|never|no) auto-?merge|manual merge only|merge: (?:human|person|manual)"
+    rf"|(?:사람|담당자|제이|(?<![a-z])jay){_IN}{{0,20}}(?:병합|머지|merge)|(?:병합|머지)[은는]? 사람", re.IGNORECASE)
+
+
+def asks_for_human_merge(body: str | None) -> bool:
+    """The PR body asks for a person to merge. Every bot merge path reads this one function."""
+    text = re.sub(r"<!--.*?-->|```.*?```", " ", (body or "").replace("\r", ""), flags=re.DOTALL)
+    text = re.sub(r"(?<!\n)\n(?!\s*(?:\n|[-*#|>]|\d+\.))", " ", text)  # a wrapped line, not a new paragraph or item
+    return bool(_HUMAN_MERGE.search(re.sub(r"[*_`~]", "", text)))
 
 
 def own_lines(body: str | None) -> tuple[list[str], list[str]]:
