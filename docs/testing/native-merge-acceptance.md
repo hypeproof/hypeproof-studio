@@ -29,8 +29,14 @@ simulator job follows the same scope on manual dispatch, its only trigger since
 2026-12-03. The main push `paths:` filter lists the
 same native inputs, and a test keeps the two lists equal.
 
+GitHub builds the tested merge on the newest base branch, which can be ahead of
+the base named in the event. Both jobs then use the merge's first parent as the
+base, but only when the second parent is the pull request head and the first
+parent is on the base branch, at or after the event's base. In every other case
+the event's base stays, the parents do not match and full native runs (#5192).
+
 Both scope and aggregate execute the helper and existing native identity module
-from the immutable event base. The helper embeds its versioned conservative
+from that trusted base, never from the pull request. The helper embeds its versioned conservative
 allowlist; its Git blob ID and the identity module's ID are in the receipt.
 Both complete differences, modes/blob IDs, source head, tested checkout, native
 tree/workflow, run and attempt are bound. An edited helper/workflow cannot exempt
