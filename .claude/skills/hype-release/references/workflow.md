@@ -483,7 +483,10 @@ Connect refuses to attach an `INTERNAL_ONLY` build to an App Store version.
 - Reconciliation requires the `distribution` decision that Studio records in both
   `native-release-gate.json` and `upload-receipt.json` (Studio #4114) to match the
   request. The `audience` must be equal, `testflight_internal_only` must be true
-  exactly for internal, and the two records must be identical. Records without
+  exactly for internal, and the two records must be identical. An external record
+  must also show the gate's grant: `signed_in_journey` PASS and
+  `external_distribution_eligible` true; an external export flag alone is refused.
+  Internal records may carry PARTIAL or NOT_RUN. Records without
   `distribution` (Studio sources before #4114) are accepted only for internal
   requests. A collected external package carries `provenance.distributionAudience`.
 - The receipt records the export choice, not Apple's result. Read the build's

@@ -367,15 +367,36 @@ _HUMAN_MERGE = re.compile(
     rf"{_PERSON}{_IN}{{0,60}}(?<![a-z])merg(?:e|es|ing)(?![a-z])"
     rf"|(?<![a-z])merged?(?![a-z]){_IN}{{0,30}}(?<![a-z])by (?:an? )?{_PERSON}"
     r"|(?<![a-z])needs an? (?:person|human)(?![a-z])"
-    r"|(?<![a-z])(?:do not|don't|never|no) auto-?merge|manual merge only|merge: (?:human|person|manual)"
+    r"|manual merge only|merge: (?:human|person|manual)"
     rf"|(?:사람|담당자|제이|(?<![a-z])jay){_IN}{{0,20}}(?:병합|머지|merge)|(?:병합|머지)[은는]? 사람", re.IGNORECASE)
+
+# "Do not merge automatically", "please merge manually", "do not merge yet", "자동 병합 금지": the author forbids a bot merge.
+_NOT = r"(?:not|n't|cannot|never|no|without|avoid|disable)"
+_THIS = r"(?: (?:this|it|that|these|the|pr|one|pull request)){0,3}"
+_NO_BOT_MERGE = re.compile(
+    rf"(?<![a-z])(?:do|must|should|may|can|ca|will)? ?{_NOT}(?: (?:be|for|to be|enable|use|schedule|turn on|an?))*"
+    r" auto(?:matic(?:ally)?)?[- ]?merg(?:es?|ed|ing)(?![a-z])"
+    rf"|(?:not|n't|cannot|never)(?: to)?(?: be)? merged?{_THIS} automatically"
+    rf"|(?<![a-z])(?:do not|don't) merge{_THIS}(?: (?:yet|before|until|unless|while)(?![a-z])| ?[-\u2014.!;:,)]|$)"
+    r"|(?<![a-z])auto-?merge(?: is| must stay| must be|:)? (?:off|no|not allowed|disabled)(?![a-z])|(?<![a-z])keep auto-?merge off"
+    r"|(?<![a-z])(?:no|not for|do not) bot[- ]merge(?![a-z])|(?<![a-z])manually merged(?![a-z])"
+    rf"|(?<![a-z])merged?{_THIS} (?:manually|by hand)(?![a-z])|(?<![a-z])manually merge (?:this|it|the pr)"
+    r"|(?:needs|requires?)(?: an?)? manual merge|manual merge (?:is )?(?:needed|required)"
+    r"|(?<![a-z])bots? (?:(?:must|should|may|can|ca|do|does) ?(?:not|n't)|cannot) merge|not let (?:the|an?) bot merge"
+    r"|(?:자동(?:으로)?|오토|auto-?|봇(?:이)?) ?(?:병합|머지|merge)(?:[은는을를]|하면|되면|을 하면)? ?"
+    r"(?:금지|불가|제외|끄기|꺼|대상(?:이)? 아|안 ?(?:됨|돼|됩|함|합)|(?:하지|되지|켜지|걸지) ?(?:마|말|않))"
+    r"|(?:병합|머지)(?:하지 ?(?:마세요|말)| ?금지)|(?:병합|머지)[은는]? 봇이 하지|(?:수동|손)(?:으로)? ?(?:병합|머지)",
+    re.IGNORECASE | re.MULTILINE)
 
 
 def asks_for_human_merge(body: str | None) -> bool:
-    """The PR body asks for a person to merge. Every bot merge path reads this one function."""
+    """The PR body asks for a person to merge, or forbids a bot merge. Every bot merge path reads this one function."""
     text = re.sub(r"<!--.*?-->|```.*?```", " ", (body or "").replace("\r", ""), flags=re.DOTALL)
+    text = re.sub(r"(?m)^[ \t]*>[ \t]?", "", text).translate({0x2010: "-", 0x2011: "-", 0x2013: "-", 0x2019: "'"})
+    text = re.sub(r"(?im)^([ \t*_]*do not merge[ \t*_]*)$", r"\1.", text)  # a line of its own is a whole sentence
     text = re.sub(r"(?<!\n)\n(?!\s*(?:\n|[-*#|>]|\d+\.))", " ", text)  # a wrapped line, not a new paragraph or item
-    return bool(_HUMAN_MERGE.search(re.sub(r"[*_`~]", "", text)))
+    text = re.sub(r"[^\S\n]+", " ", re.sub(r"[*_`~]", "", text))
+    return bool(_HUMAN_MERGE.search(text) or _NO_BOT_MERGE.search(text))
 
 
 def own_lines(body: str | None) -> tuple[list[str], list[str]]:
