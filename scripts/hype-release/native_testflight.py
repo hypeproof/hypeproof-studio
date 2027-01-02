@@ -39,7 +39,10 @@ def check_distribution(document, req, label):
     The gate and upload receipt both carry `distribution`, whose
     `testflight_internal_only` is the export flag the upload used. Records from
     before #4114 have none and could only be internal. Whether external is
-    allowed stays the Studio gate's decision; it is not re-derived here.
+    allowed stays the Studio gate's decision; it is not re-derived here, but an
+    external record must carry that decision as granted: a PASS signed-in journey
+    and `external_distribution_eligible` true. An external export flag alone is
+    not enough.
     """
     audience = request_audience(req)
     if 'distribution' not in document and audience == 'internal':
@@ -48,6 +51,9 @@ def check_distribution(document, req, label):
     require(isinstance(decision, dict) and decision.get('audience') == audience
             and decision.get('testflight_internal_only') is (audience == 'internal'),
             f'native {label} distribution audience differs from the request ({audience})')
+    if audience == 'external':
+        require(decision.get('external_distribution_eligible') is True and decision.get('signed_in_journey') == 'PASS',
+                f'native {label} external distribution is not eligible (needs a PASS signed-in journey)')
     return decision
 
 
